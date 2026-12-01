@@ -11,6 +11,7 @@ interface DraftNumberInputProps {
   placeholder?: string;
   className?: string;
   ariaLabel?: string;
+  readOnly?: boolean;
 }
 
 /** Edits locally and commits only when the user leaves the cell or presses Enter. */
@@ -22,6 +23,7 @@ export const DraftNumberInput = React.memo<DraftNumberInputProps>(({
   placeholder,
   className = '',
   ariaLabel,
+  readOnly = false,
 }) => {
   const [draft, setDraft] = useState(() => (value > 0 ? formatIndianCommas(value) : ''));
   const isFocused = useRef(false);
@@ -47,10 +49,13 @@ export const DraftNumberInput = React.memo<DraftNumberInputProps>(({
       value={draft}
       placeholder={placeholder}
       aria-label={ariaLabel}
+      readOnly={readOnly}
       onFocus={() => {
         isFocused.current = true;
       }}
-      onChange={(event) => setDraft(event.currentTarget.value.replace(/[^0-9.]/g, ''))}
+      onChange={(event) => {
+        if (!readOnly) setDraft(event.currentTarget.value.replace(/[^0-9.]/g, ''));
+      }}
       onBlur={commit}
       onKeyDown={(event) => {
         if (event.key === 'Enter') {
@@ -59,7 +64,7 @@ export const DraftNumberInput = React.memo<DraftNumberInputProps>(({
           onEnter?.();
         }
       }}
-      className={className}
+      className={`${className}${readOnly ? ' cursor-default text-slate-500' : ''}`}
     />
   );
 });

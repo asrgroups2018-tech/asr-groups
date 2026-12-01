@@ -26,6 +26,7 @@ function normalizeEntry(value: unknown, index: number): BalanceSheetEntry {
     groupName: String(item.groupName || 'Other Accounts').trim().slice(0, 120) || 'Other Accounts',
     label: String(item.label || 'New Ledger').trim().slice(0, 160) || 'New Ledger',
     amount: sourceKey === 'CALCULATED' ? rawAmount : Math.max(0, rawAmount),
+    companyId: item.companyId ? String(item.companyId) : undefined,
     openingBalance: Math.max(0, Number(item.openingBalance) || 0),
     openingBalanceType: String(item.openingBalanceType || 'DEBIT').toUpperCase() === 'CREDIT' ? 'CREDIT' : 'DEBIT',
     sortOrder: Number.isFinite(Number(item.sortOrder)) ? Number(item.sortOrder) : index + 1,

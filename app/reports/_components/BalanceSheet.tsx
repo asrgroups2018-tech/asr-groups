@@ -24,8 +24,13 @@ import { BalanceSheetDocument, BalanceSheetEntry, BalanceSheetSide, sumBalanceSh
 import { formatINR } from '@/lib/utils/formatCurrency';
 import { numberToIndianWords } from '@/lib/utils/numberToWords';
 import { AccountingLine } from '@/lib/reportAccounting';
-import { buildBalanceSheetAccounting } from '@/lib/balanceSheetAccounting';
-import { ManualReceipt } from '@/lib/types';
+import {
+  buildBalanceSheetAccounting,
+  buildCompanyScopedBalanceSheetEntries,
+  buildCompanyScopedLoans,
+  buildCompanyScopedReceipts,
+} from '@/lib/balanceSheetAccounting';
+import { Company, ManualReceipt } from '@/lib/types';
 import { DraftNumberInput } from '@/components/ui/DraftNumberInput';
 import { ModalFrame } from '@/components/ui/ModalFrame';
 import { Loan } from '@/lib/types';
@@ -98,11 +103,15 @@ function normalizeManualCapitalEntries(entries: BalanceSheetEntry[]) {
   return manualEntries;
 }
 
-function mergeLiveBalanceSheet(document: BalanceSheetDocument, accounting: ReturnType<typeof buildBalanceSheetAccounting>): BalanceSheetDocument {
+function mergeLiveBalanceSheet(
+  document: BalanceSheetDocument,
+  accounting: ReturnType<typeof buildBalanceSheetAccounting>,
+  manualEntriesOverride?: BalanceSheetEntry[],
+): BalanceSheetDocument {
   // Only entries explicitly marked manual survive the live overlay. This
   // removes legacy calculated IDs as well as old capital/receivable rows,
   // preventing stale values from being counted alongside the current period.
-  const manualEntries = normalizeManualCapitalEntries(document.entries);
+  const manualEntries = manualEntriesOverride || normalizeManualCapitalEntries(document.entries);
   const generatedEntries: BalanceSheetEntry[] = [...accounting.balanceSheetLiabilities, ...accounting.balanceSheetAssets].map((line: AccountingLine) => ({
     id: line.id,
     side: line.side,
@@ -116,7 +125,7 @@ function mergeLiveBalanceSheet(document: BalanceSheetDocument, accounting: Retur
 }
 
 export const BalanceSheet: React.FC = () => {
-  const { showToast, loans, systemSettings } = useApp();
+  const { showToast, loans, companies, systemSettings } = useApp();
   const [savedDocument, setSavedDocument] = useState<BalanceSheetDocument | null>(null);
   const [documents, setDocuments] = useState<BalanceSheetDocument[]>([]);
   const [manualReceipts, setManualReceipts] = useState<ManualReceipt[]>([]);
@@ -128,12 +137,42 @@ export const BalanceSheet: React.FC = () => {
   const [newBalanceSheetTitle, setNewBalanceSheetTitle] = useState('');
   const [isReceivablesLedgerOpen, setIsReceivablesLedgerOpen] = useState(false);
   const [isCashLedgerOpen, setIsCashLedgerOpen] = useState(false);
+  const [selectedCompanyId, setSelectedCompanyId] = useState<string | null>(null);
   const period = useReportPeriod();
   const companyProfile = systemSettings.companyProfile;
-  const companyName = companyProfile.legalEntityName || companyProfile.companyName || APP_BRAND;
-  const companyAddress = companyProfile.registeredAddress || '';
-  const accounting = useMemo(() => buildBalanceSheetAccounting(loans, manualReceipts, period, savedDocument?.entries || []), [loans, manualReceipts, period, savedDocument?.entries]);
-  const document = useMemo(() => savedDocument ? mergeLiveBalanceSheet(savedDocument, accounting) : null, [accounting, savedDocument]);
+  const selectedCompany = useMemo<Company | null>(
+    () => companies.find((company) => company.id === selectedCompanyId) || null,
+    [companies, selectedCompanyId],
+  );
+  const isCompanyView = Boolean(selectedCompany);
+  const reportCompanyName = selectedCompany?.name || companyProfile.legalEntityName || companyProfile.companyName || APP_BRAND;
+  const reportCompanyAddress = selectedCompany ? '' : companyProfile.registeredAddress || '';
+  const scopedLoans = useMemo(
+    () => selectedCompany ? buildCompanyScopedLoans(loans, selectedCompany) : loans,
+    [loans, selectedCompany],
+  );
+  const scopedReceipts = useMemo(
+    () => selectedCompany ? buildCompanyScopedReceipts(manualReceipts, loans, selectedCompany) : manualReceipts,
+    [loans, manualReceipts, selectedCompany],
+  );
+  const scopedEntries = useMemo(
+    () => selectedCompany && savedDocument
+      ? buildCompanyScopedBalanceSheetEntries(savedDocument.entries, loans, selectedCompany)
+      : savedDocument?.entries || [],
+    [loans, savedDocument, selectedCompany],
+  );
+  const accounting = useMemo(
+    () => buildBalanceSheetAccounting(scopedLoans, scopedReceipts, period, scopedEntries),
+    [period, scopedEntries, scopedLoans, scopedReceipts],
+  );
+  const manualEntriesForView = useMemo(
+    () => isCompanyView ? normalizeManualCapitalEntries(scopedEntries) : undefined,
+    [isCompanyView, scopedEntries],
+  );
+  const document = useMemo(
+    () => savedDocument ? mergeLiveBalanceSheet(savedDocument, accounting, manualEntriesForView) : null,
+    [accounting, manualEntriesForView, savedDocument],
+  );
 
   const load = useCallback(async (documentId?: string) => {
     setIsLoading(true);
@@ -200,6 +239,7 @@ export const BalanceSheet: React.FC = () => {
   }, [document]);
 
   const editDocument = (update: (current: BalanceSheetDocument) => BalanceSheetDocument) => {
+    if (isCompanyView) return;
     setSavedDocument((current) => current ? update(current) : current);
     setIsDirty(true);
   };
@@ -250,7 +290,7 @@ export const BalanceSheet: React.FC = () => {
   };
 
   const save = useCallback(async () => {
-    if (!document || isSaving) return;
+    if (isCompanyView || !document || isSaving) return;
     setIsSaving(true);
     try {
       const response = await fetch('/api/reports/balance-sheet', {
@@ -272,13 +312,13 @@ export const BalanceSheet: React.FC = () => {
     } finally {
       setIsSaving(false);
     }
-  }, [document, isSaving, period.toDate, showToast]);
+  }, [document, isCompanyView, isSaving, period.toDate, showToast]);
 
   useEffect(() => {
-    if (!shouldAutoSaveCapital.current || !document || !isDirty || isSaving) return;
+    if (isCompanyView || !shouldAutoSaveCapital.current || !document || !isDirty || isSaving) return;
     shouldAutoSaveCapital.current = false;
     void save();
-  }, [document, isDirty, isSaving, save]);
+  }, [document, isCompanyView, isDirty, isSaving, save]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -302,7 +342,7 @@ export const BalanceSheet: React.FC = () => {
     ]);
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(rows), 'Balance Sheet');
-    XLSX.writeFile(workbook, `ASR_${safeFileName(document.title)}_${document.asOfDate}.xlsx`);
+    XLSX.writeFile(workbook, `ASR_${safeFileName(`${document.title}_${reportCompanyName}`)}_${document.asOfDate}.xlsx`);
     showToast('Excel downloaded', 'The edited balance sheet was exported.', 'success');
   };
 
@@ -314,10 +354,10 @@ export const BalanceSheet: React.FC = () => {
     pdf.setTextColor(0, 0, 0);
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(15);
-    pdf.text(companyName.toUpperCase(), pageWidth / 2, 38, { align: 'center' });
+    pdf.text(reportCompanyName.toUpperCase(), pageWidth / 2, 38, { align: 'center' });
     pdf.setFont('helvetica', 'normal');
     pdf.setFontSize(9.5);
-    const addressLines = companyAddress ? pdf.splitTextToSize(companyAddress, pageWidth - 150) : [];
+    const addressLines = reportCompanyAddress ? pdf.splitTextToSize(reportCompanyAddress, pageWidth - 150) : [];
     addressLines.forEach((line: string, index: number) => pdf.text(line, pageWidth / 2, 53 + index * 12, { align: 'center' }));
     const addressBottom = 53 + Math.max(0, addressLines.length - 1) * 12;
     pdf.setFont('helvetica', 'bold');
@@ -376,7 +416,7 @@ export const BalanceSheet: React.FC = () => {
     pdf.setFontSize(8);
     pdf.setTextColor(90, 90, 90);
     pdf.text(`Balance check: ${totals.balanced ? 'In balance' : `Difference ${pdfMoney(Math.abs(totals.difference))}`}`, pageWidth / 2, pageHeight - 28, { align: 'center' });
-    pdf.save(`ASR_${safeFileName(document.title)}_${document.asOfDate}.pdf`);
+    pdf.save(`ASR_${safeFileName(`${document.title}_${reportCompanyName}`)}_${document.asOfDate}.pdf`);
     showToast('PDF downloaded', 'The edited balance sheet was exported.', 'success');
   };
 
@@ -389,11 +429,23 @@ export const BalanceSheet: React.FC = () => {
       <section className="border border-slate-300 bg-white p-5 shadow-sm sm:p-7">
         <div className="flex flex-col gap-5 xl:flex-row xl:items-start xl:justify-between">
           <div className="min-w-0 flex-1">
-            <p className="text-center text-[15px] font-bold uppercase tracking-wide text-slate-900">{companyName}</p>
-            {companyAddress && <p className="mt-1 text-center text-xs text-slate-600">{companyAddress}</p>}
+            <p className="text-center text-[15px] font-bold uppercase tracking-wide text-slate-900">{reportCompanyName}</p>
+            {reportCompanyAddress && <p className="mt-1 text-center text-xs text-slate-600">{reportCompanyAddress}</p>}
             <p className="mt-2 text-center text-sm font-bold text-slate-900">{document.title} · {formatTallyDate(period.fromDate)} to {formatTallyDate(period.toDate)}</p>
             <div className="mt-2 flex flex-col gap-3 sm:flex-row sm:items-center">
               <Scale className="hidden h-7 w-7 shrink-0 text-[#701A35] sm:block" />
+              <label className="flex shrink-0 flex-col gap-1 text-[9px] font-bold uppercase tracking-[0.08em] text-slate-500">
+                Company view
+                <select
+                  value={selectedCompanyId || ''}
+                  onChange={(event) => setSelectedCompanyId(event.target.value || null)}
+                  aria-label="Select company balance sheet"
+                  className="max-w-[230px] rounded-lg border border-[#D9D2C7] bg-[#FCFBF9] px-2.5 py-2 text-xs font-bold normal-case tracking-normal text-[#24131B] outline-none focus:border-[#C5A059]"
+                >
+                  <option value="">All companies · Existing balance sheet</option>
+                  {companies.map((company) => <option key={company.id} value={company.id}>{company.shortCode} · {company.name}</option>)}
+                </select>
+              </label>
               <select
                 value={document.id || ''}
                 onChange={(event) => void load(event.target.value)}
@@ -404,23 +456,24 @@ export const BalanceSheet: React.FC = () => {
               </select>
               <input
                 value={document.title}
+                readOnly={isCompanyView}
                 onChange={(event) => editDocument((current) => ({ ...current, title: event.target.value }))}
                 aria-label="Balance sheet title"
-                className="min-w-0 flex-1 border-b-2 border-transparent bg-transparent text-2xl font-bold tracking-tight text-[#24131B] outline-none hover:border-[#E7DFD2] focus:border-[#C5A059]"
+                className={`min-w-0 flex-1 border-b-2 border-transparent bg-transparent text-2xl font-bold tracking-tight text-[#24131B] outline-none ${isCompanyView ? 'cursor-default' : 'hover:border-[#E7DFD2] focus:border-[#C5A059]'}`}
               />
               <span className="shrink-0 rounded-lg border border-[#D9D2C7] bg-[#FCFBF9] px-2.5 py-2 text-xs font-semibold text-slate-600">As at {formatAsOfDate(period.toDate)}</span>
             </div>
-            <p className="mt-2 max-w-3xl text-sm text-slate-500">Editable Tally-style statement. Click any group, ledger or amount to change it; totals and balance status update instantly.</p>
+            <p className="mt-2 max-w-3xl text-sm text-slate-500">{isCompanyView ? `Company-only calculated view for ${reportCompanyName}. Only this company's existing loan and installment splits are included.` : 'Editable Tally-style statement. Click any group, ledger or amount to change it; totals and balance status update instantly.'}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2 xl:max-w-[430px] xl:justify-end">
-            <button type="button" onClick={() => setIsCreatingBalanceSheet((open) => !open)} className="inline-flex items-center gap-1.5 rounded-xl border border-[#C5A059] bg-[#FFF9EC] px-3 py-2.5 text-xs font-bold text-[#701A35] hover:bg-[#FFF2CF]"><Plus className="h-4 w-4" /> New balance sheet</button>
+            {!isCompanyView && <button type="button" onClick={() => setIsCreatingBalanceSheet((open) => !open)} className="inline-flex items-center gap-1.5 rounded-xl border border-[#C5A059] bg-[#FFF9EC] px-3 py-2.5 text-xs font-bold text-[#701A35] hover:bg-[#FFF2CF]"><Plus className="h-4 w-4" /> New balance sheet</button>}
             <button type="button" onClick={exportPdf} className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-white px-3 py-2.5 text-xs font-bold text-rose-700 hover:bg-rose-50"><FileText className="h-4 w-4" /> PDF</button>
             <button type="button" onClick={exportExcel} className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-white px-3 py-2.5 text-xs font-bold text-emerald-700 hover:bg-emerald-50"><FileSpreadsheet className="h-4 w-4" /> Excel</button>
             <button type="button" onClick={() => window.print()} className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"><Printer className="h-4 w-4" /> Print</button>
-            <button type="button" onClick={() => void save()} disabled={!isDirty || isSaving} className="inline-flex items-center gap-1.5 rounded-xl bg-[#701A35] px-3 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-[#5c142b] disabled:cursor-not-allowed disabled:opacity-45"><Save className="h-4 w-4" /> {isSaving ? 'Saving…' : 'Save changes'}</button>
+            {!isCompanyView && <button type="button" onClick={() => void save()} disabled={!isDirty || isSaving} className="inline-flex items-center gap-1.5 rounded-xl bg-[#701A35] px-3 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-[#5c142b] disabled:cursor-not-allowed disabled:opacity-45"><Save className="h-4 w-4" /> {isSaving ? 'Saving…' : 'Save changes'}</button>}
           </div>
         </div>
-        {isCreatingBalanceSheet && <div className="mt-5 flex flex-col gap-2 rounded-2xl border border-[#E7D3A6] bg-[#FFF9EC] p-3 sm:flex-row sm:items-end">
+        {isCreatingBalanceSheet && !isCompanyView && <div className="mt-5 flex flex-col gap-2 rounded-2xl border border-[#E7D3A6] bg-[#FFF9EC] p-3 sm:flex-row sm:items-end">
           <label className="flex-1 text-[10px] font-bold uppercase tracking-wide text-[#701A35]">Report name<input value={newBalanceSheetTitle} onChange={(event) => setNewBalanceSheetTitle(event.target.value)} placeholder="e.g. October 2026 Balance Sheet" className="mt-1 h-9 w-full rounded-lg border border-[#E7D3A6] bg-white px-2.5 text-xs font-semibold text-slate-800 outline-none focus:border-[#C5A059]" /></label>
           <span className="rounded-lg border border-[#E7D3A6] bg-white px-3 py-2 text-xs font-semibold text-[#701A35]">As at {formatAsOfDate(period.toDate)}</span>
           <button type="button" onClick={() => void createNewBalanceSheet()} disabled={!newBalanceSheetTitle.trim()} className="h-9 rounded-lg bg-[#701A35] px-3 text-xs font-bold text-white disabled:opacity-50">Create</button>
@@ -430,7 +483,7 @@ export const BalanceSheet: React.FC = () => {
           <SummaryCard label="Total assets" value={totals.assets} tone="blue" />
           <SummaryCard label={totals.balanced ? 'Balance check' : 'Difference'} value={totals.balanced ? totals.assets : Math.abs(totals.difference)} tone={totals.balanced ? 'green' : 'red'} status={totals.balanced ? 'In balance' : 'Needs review'} />
         </div>
-        {isDirty && <p className="mt-3 text-right text-[11px] font-semibold text-amber-700">Unsaved edits · Ctrl/Cmd + S to save</p>}
+        {isDirty && !isCompanyView && <p className="mt-3 text-right text-[11px] font-semibold text-amber-700">Unsaved edits · Ctrl/Cmd + S to save</p>}
       </section>
 
       <ReportPeriodBar />
@@ -450,14 +503,15 @@ export const BalanceSheet: React.FC = () => {
             onRenameGroup={renameGroup}
             onOpenReceivables={() => setIsReceivablesLedgerOpen(true)}
             onOpenCashLedger={() => setIsCashLedgerOpen(true)}
+            readOnly={isCompanyView}
           />
         ))}
       </section>
 
       {isReceivablesLedgerOpen && (
         <ReceivablesLedgerDrawer
-          loans={loans}
-          receipts={manualReceipts}
+          loans={scopedLoans}
+          receipts={scopedReceipts}
           asOfDate={accounting.period.toDate}
           onClose={() => setIsReceivablesLedgerOpen(false)}
         />
@@ -465,7 +519,7 @@ export const BalanceSheet: React.FC = () => {
 
       {isCashLedgerOpen && (
         <CashLedgerDrawer
-          receipts={manualReceipts}
+          receipts={scopedReceipts}
           asOfDate={accounting.period.toDate}
           onClose={() => setIsCashLedgerOpen(false)}
         />
@@ -494,6 +548,7 @@ function BalanceSide({
   onRenameGroup,
   onOpenReceivables,
   onOpenCashLedger,
+  readOnly = false,
 }: {
   side: BalanceSheetSide;
   entries: BalanceSheetEntry[];
@@ -506,6 +561,7 @@ function BalanceSide({
   onRenameGroup: (side: BalanceSheetSide, currentName: string, nextName: string) => void;
   onOpenReceivables: () => void;
   onOpenCashLedger: () => void;
+  readOnly?: boolean;
 }) {
   const groups = groupEntries(entries, side);
   const accent = { header: 'bg-white', soft: 'bg-white', text: 'text-slate-900' };
@@ -514,7 +570,7 @@ function BalanceSide({
     <section className="overflow-hidden border border-slate-300 bg-white shadow-sm">
       <div className="flex items-center justify-between border-b border-slate-300 bg-white px-4 py-3 text-slate-900">
         <div><h2 className="text-sm font-bold uppercase tracking-[0.12em]">{SIDE_LABELS[side]}</h2><p className="mt-0.5 text-[10px] text-slate-500">as at {formatTallyDate(asOfDate)}</p></div>
-        <button type="button" onClick={onAddGroup} className="inline-flex items-center gap-1 rounded border border-slate-400 px-2.5 py-1.5 text-[10px] font-bold text-slate-800 hover:bg-slate-50"><Plus className="h-3.5 w-3.5" /> Add group</button>
+        {!readOnly && <button type="button" onClick={onAddGroup} className="inline-flex items-center gap-1 rounded border border-slate-400 px-2.5 py-1.5 text-[10px] font-bold text-slate-800 hover:bg-slate-50"><Plus className="h-3.5 w-3.5" /> Add group</button>}
       </div>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[430px] border-collapse text-xs">
@@ -524,7 +580,7 @@ function BalanceSide({
               const groupTotal = groupEntriesForSide.reduce((sum, entry) => sum + entry.amount, 0);
               return <React.Fragment key={groupName}>
                 <tr className={`border-b border-slate-200 ${accent.soft}`}>
-                  <td className="px-4 py-2.5"><input defaultValue={groupName} onFocus={(event) => event.currentTarget.select()} onBlur={(event) => onRenameGroup(side, groupName, event.target.value)} aria-label={`${SIDE_LABELS[side]} group name`} className={`w-full bg-transparent font-bold ${accent.text} outline-none`} /></td>
+                  <td className="px-4 py-2.5"><input defaultValue={groupName} readOnly={readOnly} onFocus={(event) => event.currentTarget.select()} onBlur={(event) => onRenameGroup(side, groupName, event.target.value)} aria-label={`${SIDE_LABELS[side]} group name`} className={`w-full bg-transparent font-bold ${accent.text} outline-none ${readOnly ? 'cursor-default' : ''}`} /></td>
                   <td className={`px-4 py-2.5 text-right font-bold ${accent.text}`}>{formatBalanceAmount(groupTotal)}</td>
                   <td />
                 </tr>
@@ -538,7 +594,7 @@ function BalanceSide({
                       <button type="button" onClick={onOpenReceivables} className="w-full text-left text-xs font-semibold text-[#245B9B] underline decoration-dotted underline-offset-4 hover:text-[#1B4779]" title="Open Customer Receivables ledger history">
                         {entry.label}
                       </button>
-                    ) : <input value={entry.label} readOnly={isLive} onFocus={(event) => event.currentTarget.select()} onChange={(event) => onUpdateEntry(entry.id, { label: event.target.value })} aria-label={`${groupName} ledger name`} className={`w-full bg-transparent text-xs font-semibold italic outline-none placeholder:text-slate-300 focus:rounded-md focus:bg-slate-50 focus:ring-1 focus:ring-slate-400 ${isLive ? 'cursor-not-allowed text-slate-500' : 'text-slate-700'}`} placeholder="Ledger name" />}
+                    ) : <input value={entry.label} readOnly={isLive || readOnly} onFocus={(event) => event.currentTarget.select()} onChange={(event) => onUpdateEntry(entry.id, { label: event.target.value })} aria-label={`${groupName} ledger name`} className={`w-full bg-transparent text-xs font-semibold italic outline-none placeholder:text-slate-300 focus:rounded-md focus:bg-slate-50 focus:ring-1 focus:ring-slate-400 ${isLive || readOnly ? 'cursor-not-allowed text-slate-500' : 'text-slate-700'}`} placeholder="Ledger name" />}
                   </td>
                   <td className="px-4 py-2.5">
                     {isLive ? (
@@ -546,13 +602,13 @@ function BalanceSide({
                         {formatBalanceAmount(entry.amount)}
                       </button>
                     ) : (
-                      <DraftNumberInput value={entry.amount} onCommit={(amount) => onUpdateEntry(entry.id, { amount: Math.max(0, amount) })} ariaLabel={`${entry.label} amount`} className="w-full rounded-md bg-transparent px-2 py-1 text-right text-xs italic tabular-nums text-slate-800 outline-none focus:bg-slate-50 focus:ring-1 focus:ring-slate-400" />
+                      <DraftNumberInput value={entry.amount} readOnly={readOnly} onCommit={(amount) => onUpdateEntry(entry.id, { amount: Math.max(0, amount) })} ariaLabel={`${entry.label} amount`} className="w-full rounded-md bg-transparent px-2 py-1 text-right text-xs italic tabular-nums text-slate-800 outline-none focus:bg-slate-50 focus:ring-1 focus:ring-slate-400" />
                     )}
                   </td>
-                  <td className="px-2 py-2.5 text-center">{entry.sourceKey && entry.sourceKey !== 'MANUAL' ? <span className="text-[9px] font-semibold text-slate-400">Live</span> : <button type="button" onClick={() => onRemoveEntry(entry.id)} aria-label={`Delete ${entry.label}`} title="Delete ledger" className="rounded-md p-1.5 text-slate-300 hover:bg-rose-50 hover:text-rose-600"><Trash2 className="h-3.5 w-3.5" /></button>}</td>
+                  <td className="px-2 py-2.5 text-center">{entry.sourceKey && entry.sourceKey !== 'MANUAL' ? <span className="text-[9px] font-semibold text-slate-400">Live</span> : !readOnly && <button type="button" onClick={() => onRemoveEntry(entry.id)} aria-label={`Delete ${entry.label}`} title="Delete ledger" className="rounded-md p-1.5 text-slate-300 hover:bg-rose-50 hover:text-rose-600"><Trash2 className="h-3.5 w-3.5" /></button>}</td>
                 </tr>;
                 })}
-                <tr><td colSpan={3} className="px-4 py-2"><button type="button" onClick={() => onAddEntry(groupName)} className={`inline-flex items-center gap-1 text-[10px] font-bold ${accent.text} hover:underline`}><Plus className="h-3 w-3" /> Add ledger under {groupName}</button></td></tr>
+                {!readOnly && <tr><td colSpan={3} className="px-4 py-2"><button type="button" onClick={() => onAddEntry(groupName)} className={`inline-flex items-center gap-1 text-[10px] font-bold ${accent.text} hover:underline`}><Plus className="h-3 w-3" /> Add ledger under {groupName}</button></td></tr>}
               </React.Fragment>;
             })}
           </tbody>

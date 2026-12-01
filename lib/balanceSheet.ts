@@ -10,6 +10,7 @@ export interface BalanceSheetEntry {
   groupName: string;
   label: string;
   amount: number;
+  companyId?: string;
   openingBalance?: number;
   openingBalanceType?: 'DEBIT' | 'CREDIT';
   sortOrder: number;

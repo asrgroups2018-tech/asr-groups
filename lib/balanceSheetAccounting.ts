@@ -1,4 +1,4 @@
-import { Loan, ManualReceipt } from '@/lib/types';
+import { Company, Loan, ManualReceipt } from '@/lib/types';
 import { isPaidStatus } from '@/lib/utils/statusMapping';
 import { AccountingLine, ReportPeriod, dateKey, getLoanInterest, getLoanPrincipal, getLoanRepayable } from '@/lib/reportAccounting';
 import type { BalanceSheetEntry } from '@/lib/balanceSheet';
@@ -16,6 +16,140 @@ export interface BalanceSheetAccounting {
 }
 
 const money = (value: unknown) => Math.max(0, Number(value) || 0);
+
+function matchingCompanySplit(loan: Loan, company: Company) {
+  const companyId = String(company.id || '').toUpperCase();
+  const companyCode = String(company.shortCode || '').toUpperCase();
+  return (loan.splits || []).find((split) => (
+    String(split.companyId || '').toUpperCase() === companyId
+    || String(split.companyCode || '').toUpperCase() === companyCode
+  ));
+}
+
+function companyLoanProportion(loan: Loan, company: Company): number {
+  const split = matchingCompanySplit(loan, company);
+  if (!split) return 0;
+  const repayable = money(loan.totalAmount);
+  return repayable > 0
+    ? money(split.splitAmount) / repayable
+    : money(split.splitPercent) / 100;
+}
+
+function installmentCompanyAmount(
+  installment: Loan['installments'][number],
+  company: Company,
+  loanProportion: number,
+): number {
+  const companySplits = installment.companySplits || {};
+  const keys = Object.keys(companySplits);
+  if (keys.length > 0) {
+    const companyCode = String(company.shortCode || '').toUpperCase();
+    const key = keys.find((candidate) => String(candidate).toUpperCase() === companyCode);
+    return key ? money(companySplits[key]) : 0;
+  }
+  return money(installment.amountDue) * loanProportion;
+}
+
+/**
+ * Projects the existing loan objects onto one funding company. The accounting
+ * formula is intentionally unchanged; only each loan's existing split share is
+ * carried into the same calculator used by the overall balance sheet.
+ */
+export function buildCompanyScopedLoans(loans: Loan[], company: Company): Loan[] {
+  return loans.flatMap((loan) => {
+    const proportion = companyLoanProportion(loan, company);
+    if (proportion <= 0) return [];
+
+    const installments = (loan.installments || []).map((installment) => {
+      const amountDue = installmentCompanyAmount(installment, company, proportion);
+      return {
+        ...installment,
+        amountDue,
+        companySplits: { [company.shortCode]: amountDue },
+      };
+    });
+    const scopedTotal = installments.length > 0
+      ? installments.reduce((sum, installment) => sum + money(installment.amountDue), 0)
+      : money(loan.totalAmount) * proportion;
+    const scopedDisbursed = loan.disbursedAmount == null
+      ? loan.disbursedAmount
+      : money(loan.disbursedAmount) * proportion;
+    const scopedInterest = loan.interestAmount == null
+      ? loan.interestAmount
+      : money(loan.interestAmount) * proportion;
+
+    return [{
+      ...loan,
+      totalAmount: scopedTotal,
+      disbursedAmount: scopedDisbursed,
+      interestAmount: scopedInterest,
+      openingBalance: money(loan.openingBalance) * proportion,
+      installments,
+      splits: loan.splits.filter((split) => (
+        String(split.companyId || '').toUpperCase() === String(company.id || '').toUpperCase()
+        || String(split.companyCode || '').toUpperCase() === String(company.shortCode || '').toUpperCase()
+      )),
+    }];
+  });
+}
+
+export function buildCompanyScopedReceipts(
+  receipts: ManualReceipt[],
+  loans: Loan[],
+  company: Company,
+): ManualReceipt[] {
+  const loansById = new Map(loans.map((loan) => [loan.id, loan]));
+  return receipts.flatMap((receipt) => {
+    // A standalone receipt has no company relationship. Keeping it out of a
+    // company statement prevents another company's cash movement leaking in.
+    if (!receipt.loanId) return [];
+    const loan = loansById.get(receipt.loanId);
+    if (!loan) return [];
+    const proportion = companyLoanProportion(loan, company);
+    if (proportion <= 0) return [];
+    return [{ ...receipt, transactionAmount: money(receipt.transactionAmount) * proportion }];
+  });
+}
+
+function isManualCapitalEntry(entry: BalanceSheetEntry): boolean {
+  const group = entry.groupName.trim().toLowerCase();
+  const label = entry.label.trim().toLowerCase();
+  return entry.side === 'liabilities' && (
+    group === 'capital account'
+    || (group === 'loans (liability)' && label.includes('capital') && !label.includes('funding'))
+  );
+}
+
+/**
+ * Keeps only company-owned manual ledgers. Legacy capital entries had no
+ * company id, so they are allocated using the same principal share used by
+ * the existing company accounting report. Other unassigned manual ledgers
+ * remain overall-company ledgers and are deliberately excluded here.
+ */
+export function buildCompanyScopedBalanceSheetEntries(
+  entries: BalanceSheetEntry[],
+  loans: Loan[],
+  company: Company,
+): BalanceSheetEntry[] {
+  const scopedLoans = buildCompanyScopedLoans(loans, company);
+  const companyPrincipal = scopedLoans.reduce((sum, loan) => sum + getLoanPrincipal(loan), 0);
+  const totalAllocatedPrincipal = loans.reduce((sum, loan) => (
+    sum + (loan.splits || []).reduce((splitSum, split) => {
+      const repayable = money(loan.totalAmount);
+      const proportion = repayable > 0 ? money(split.splitAmount) / repayable : money(split.splitPercent) / 100;
+      return splitSum + getLoanPrincipal(loan) * proportion;
+    }, 0)
+  ), 0);
+  const capitalAllocation = totalAllocatedPrincipal > 0 ? companyPrincipal / totalAllocatedPrincipal : 0;
+
+  return entries
+    .filter((entry) => !entry.sourceKey || entry.sourceKey === 'MANUAL')
+    .flatMap((entry) => {
+      if (entry.companyId) return entry.companyId === company.id ? [entry] : [];
+      if (!isManualCapitalEntry(entry)) return [];
+      return [{ ...entry, amount: money(entry.amount) * capitalAllocation }];
+    });
+}
 
 function isWithin(value: string, period: ReportPeriod): boolean {
   return Boolean(value) && value >= period.fromDate && value <= period.toDate;
