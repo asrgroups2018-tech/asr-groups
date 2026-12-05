@@ -64,7 +64,9 @@ export const ScheduleView: React.FC = () => {
     showToast,
     isLoading,
     hasModulePermission,
+    currentActor,
   } = useApp();
+  const isPartnerView = Boolean(currentActor.partnerCompanyId);
   const canExportSchedule = hasModulePermission('loans', 'export');
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -553,6 +555,10 @@ export const ScheduleView: React.FC = () => {
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
+                          if (isPartnerView) {
+                            toggleExpandLoan(loan.id);
+                            return;
+                          }
                           setSelectedLoanId(loan.id);
                           setActiveMainTab('loans');
                           router.push(`/loans/${loan.id}`);
@@ -581,7 +587,7 @@ export const ScheduleView: React.FC = () => {
                                   <th className="p-2.5 border-r border-slate-200 w-28">Recd Date</th>
                                   <th className="p-2.5 border-r border-slate-200 w-24">Dep / Mode</th>
                                   <th className="p-2.5 border-r border-slate-200">Remarks</th>
-                                  <th className="p-2.5 text-right w-28">Action</th>
+                                  {!isPartnerView && <th className="p-2.5 text-right w-28">Action</th>}
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-slate-100 font-mono">
@@ -619,7 +625,7 @@ export const ScheduleView: React.FC = () => {
                                       <td className="p-2.5 border-r border-slate-200 text-slate-500 font-sans truncate max-w-[150px]">
                                         {row.remarks || '—'}
                                       </td>
-                                      <td className="p-2.5 text-right">
+                                      {!isPartnerView && <td className="p-2.5 text-right">
                                         <button
                                           type="button"
                                           onClick={async () => {
@@ -638,7 +644,7 @@ export const ScheduleView: React.FC = () => {
                                         >
                                           {isPaid ? 'Undo' : 'Mark Cleared'}
                                         </button>
-                                      </td>
+                                      </td>}
                                     </tr>
                                   );
                                 })}

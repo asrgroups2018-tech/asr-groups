@@ -3,7 +3,6 @@
 import "./login.css";
 import { useState, useEffect } from "react";
 import Image from "next/image";
-import { useRouter } from "next/navigation";
 import { Eye, EyeOff, Lock, User, ArrowRight } from "lucide-react";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 
@@ -26,8 +25,6 @@ const BG_IMAGES = [
 ];
 
 export default function LoginPage() {
-  const router = useRouter();
-
   const [animPhase, setAnimPhase] = useState<"intro" | "reveal">("intro");
   const [currentBgIndex, setCurrentBgIndex] = useState(0);
 
@@ -110,9 +107,13 @@ export default function LoginPage() {
       }
 
       const res = payload.data;
-      const storage = form.rememberMe ? localStorage : sessionStorage;
-      storage.setItem("asr_token", res.token);
-      storage.setItem("asr_user", JSON.stringify(res.user));
+      // Keep the active tab isolated even when another account is open in a
+      // different tab. Tokens stay in sessionStorage so they cannot be shared
+      // through the browser's origin-wide localStorage or cookie jar.
+      sessionStorage.setItem("asr_token", res.token);
+      sessionStorage.setItem("asr_user", JSON.stringify(res.user));
+      localStorage.removeItem("asr_token");
+      localStorage.removeItem("asr_user");
 
       setSuccess(true);
       const requestedPath = new URLSearchParams(window.location.search).get("next");
@@ -121,7 +122,9 @@ export default function LoginPage() {
         : requestedPath && requestedPath.startsWith("/") && !requestedPath.startsWith("//")
           ? requestedPath
           : res.redirectTo || "/dashboard";
-      router.replace(target);
+      // Reload the protected shell after the tab token is stored so the auth
+      // bootstrap always starts with the correct account context.
+      window.location.replace(target);
     } catch (err: unknown) {
       if (err instanceof DOMException && err.name === "AbortError") {
         setError("The sign-in service took too long to respond. Please try again.");
@@ -278,7 +281,7 @@ export default function LoginPage() {
                     disabled={loading || success}
                   />
                   <span className="asr-checkbox-box" />
-                  <span className="asr-checkbox-text">Keep me signed in</span>
+                  <span className="asr-checkbox-text">Keep this tab signed in</span>
                 </label>
               </div>
 

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/server/db';
 import { authorizeRouteRequest } from '@/lib/server/authorization';
 import { queueMutationForApproval } from '@/lib/server/approvalWorkflow';
+import { getAssignedPartnerLoans } from '@/lib/server/partnerScope';
 
 export async function GET(req: NextRequest) {
   const auth = await authorizeRouteRequest(req);
@@ -9,6 +10,13 @@ export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const q = searchParams.get('q') || undefined;
+    if (auth.user.partnerCompanyId) {
+      const scoped = await getAssignedPartnerLoans(auth.user, q);
+      if (!scoped) return NextResponse.json({ success: false, error: 'The assigned partner company is unavailable.' }, { status: 404 });
+      const customerIds = new Set(scoped.loans.map((loan) => loan.customerId));
+      const customers = await db.getCustomers(q);
+      return NextResponse.json({ success: true, data: customers.filter((customer) => customerIds.has(customer.id)) });
+    }
     const customers = await db.getCustomers(q);
     return NextResponse.json({ success: true, data: customers });
   } catch (err: any) {

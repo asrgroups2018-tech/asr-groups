@@ -1,9 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/server/db';
+import { getRequestUser } from '@/lib/server/authorization';
 
 export async function POST(request: NextRequest) {
   try {
-    await db.revokeAuthSession(request.cookies.get('asr_session')?.value);
+    const sessionToken = request.headers.get('x-asr-session')?.trim();
+    if (sessionToken && await getRequestUser(request)) {
+      await db.revokeAuthSession(sessionToken);
+    }
   } catch (error) {
     console.error('Logout error:', error);
   }

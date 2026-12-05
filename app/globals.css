@@ -623,6 +623,42 @@ tbody tr {
   }
 }
 
+/* Partner pages use the active application theme rather than forcing dark
+ * surfaces. This scope keeps the partner presentation isolated from admin
+ * report styling while preserving the same light/dark preference. */
+html[data-theme='light'] .partner-portal .bg-slate-900 {
+  background-color: #ffffff !important;
+  border-color: #e2e8f0 !important;
+}
+html[data-theme='light'] .partner-portal .bg-slate-800,
+html[data-theme='light'] .partner-portal .bg-slate-800\/80 {
+  background-color: #f8fafc !important;
+}
+html[data-theme='light'] .partner-portal .border-slate-700,
+html[data-theme='light'] .partner-portal .border-slate-600,
+html[data-theme='light'] .partner-portal .divide-slate-800 > :not([hidden]) ~ :not([hidden]) {
+  border-color: #e2e8f0 !important;
+}
+html[data-theme='light'] .partner-portal .text-white { color: #0f172a !important; }
+html[data-theme='light'] .partner-portal .text-slate-200 { color: #334155 !important; }
+html[data-theme='light'] .partner-portal .text-slate-300 { color: #475569 !important; }
+html[data-theme='light'] .partner-portal .text-slate-400 { color: #64748b !important; }
+html[data-theme='light'] .partner-portal .bg-rose-950\/25 { background-color: #fff1f2 !important; }
+html[data-theme='light'] .partner-portal .bg-sky-950\/25 { background-color: #eff6ff !important; }
+html[data-theme='light'] .partner-portal .bg-emerald-950\/25 { background-color: #ecfdf5 !important; }
+html[data-theme='light'] .partner-portal .bg-amber-950\/20 { background-color: #fffbeb !important; }
+html[data-theme='light'] .partner-portal .border-rose-900\/70 { border-color: #fda4af !important; }
+html[data-theme='light'] .partner-portal .border-sky-900\/70 { border-color: #93c5fd !important; }
+html[data-theme='light'] .partner-portal .border-emerald-900\/70 { border-color: #86efac !important; }
+html[data-theme='light'] .partner-portal .border-amber-800\/70 { border-color: #fbbf24 !important; }
+html[data-theme='light'] .partner-portal .text-rose-200 { color: #be123c !important; }
+html[data-theme='light'] .partner-portal .text-sky-200 { color: #1d4ed8 !important; }
+html[data-theme='light'] .partner-portal .text-emerald-200 { color: #047857 !important; }
+html[data-theme='light'] .partner-portal .text-amber-200 { color: #b45309 !important; }
+html[data-theme='light'] .partner-portal .text-emerald-300 { color: #047857 !important; }
+html[data-theme='light'] .partner-portal .text-rose-300 { color: #be123c !important; }
+html[data-theme='light'] .partner-portal .text-amber-300 { color: #b45309 !important; }
+
 /* ═════════════════════════════════════════════════════════════════════════
    PREFERS-REDUCED-MOTION ZERO-DURATION FALLBACK (MANDATORY ACCESSIBILITY)
    ═════════════════════════════════════════════════════════════════════════ */

@@ -112,6 +112,7 @@ export async function getPartnerPortalData(companyId: string): Promise<PartnerPo
     totalScheduledReturn,
     totalReceivedReturn,
     remainingScheduledReturn: Math.max(0, totalScheduledReturn - totalReceivedReturn),
+    cashInHand: Math.max(0, Math.max(0, -openingBalance) + totalFunded - capitalDeployed + totalReceivedReturn),
     capitalSharePercent: relatedPortfolioAmount > 0 ? (totalFunded / relatedPortfolioAmount) * 100 : 0,
     recoveryPercent: totalScheduledReturn > 0 ? (totalReceivedReturn / totalScheduledReturn) * 100 : 0,
     projectedProfitLoss,

@@ -46,6 +46,7 @@ const AreaWiseReport = dynamic(() => import('./AreaWiseReport').then((module) =>
 const ForeclosureStatement = dynamic(() => import('./ForeclosureStatement').then((module) => module.ForeclosureStatement), { loading: reportLoading });
 const CompanySyndicationReport = dynamic(() => import('./CompanySyndicationReport').then((module) => module.CompanySyndicationReport), { loading: reportLoading });
 const BalanceSheet = dynamic(() => import('./BalanceSheet').then((module) => module.BalanceSheet), { loading: reportLoading });
+const JournalBook = dynamic(() => import('./JournalBook').then((module) => module.JournalBook), { loading: reportLoading });
 
 interface LedgerRow {
   id: string;
@@ -144,13 +145,14 @@ function reportForTransactions(report: CustomerReport, transactions: LedgerRow[]
   };
 }
 
-type ReportTab = 'master' | 'balance-sheet' | 'trial-balance' | 'day-book' | 'ageing' | 'monthly' | 'statement' | 'company-ledger' | 'pnl' | 'receipt-book' | 'loan-ledger' | 'bounce-register' | 'area-wise' | 'foreclosure';
+type ReportTab = 'master' | 'balance-sheet' | 'trial-balance' | 'day-book' | 'journal-book' | 'ageing' | 'monthly' | 'statement' | 'company-ledger' | 'pnl' | 'receipt-book' | 'loan-ledger' | 'bounce-register' | 'area-wise' | 'foreclosure';
 
 const TABS: { id: ReportTab; label: string; icon: React.ReactNode; description: string; dividerBefore?: boolean }[] = [
   { id: 'master', label: 'Master Report', icon: <FileBarChart className="h-3.5 w-3.5" />, description: 'Customer-wise ledger statements' },
   { id: 'balance-sheet', label: 'Balance Sheet', icon: <Scale className="h-3.5 w-3.5" />, description: 'Editable Tally-style assets and liabilities' },
   { id: 'trial-balance', label: 'Trial Balance', icon: <Scale className="h-3.5 w-3.5" />, description: 'Dr vs Cr balance check' },
   { id: 'day-book', label: 'Day Book', icon: <BookOpen className="h-3.5 w-3.5" />, description: 'Daily collection register' },
+  { id: 'journal-book', label: 'Journal Book', icon: <BookOpen className="h-3.5 w-3.5" />, description: 'Tally-style double-entry journal' },
   { id: 'ageing', label: 'Ageing Report', icon: <AlertTriangle className="h-3.5 w-3.5" />, description: 'Outstanding receivables' },
   { id: 'monthly', label: 'Monthly Summary', icon: <BarChart3 className="h-3.5 w-3.5" />, description: 'Month-wise collection rates' },
   { id: 'statement', label: 'Account Statement', icon: <User className="h-3.5 w-3.5" />, description: 'Print-ready customer statement' },
@@ -279,6 +281,7 @@ export const ReportsView: React.FC = () => {
     {activeReportTab === 'balance-sheet' && <BalanceSheet />}
     {activeReportTab === 'trial-balance' && <TrialBalance />}
     {activeReportTab === 'day-book' && <DayBook />}
+    {activeReportTab === 'journal-book' && <JournalBook />}
     {activeReportTab === 'ageing' && <AgeingReport />}
     {activeReportTab === 'monthly' && <MonthlyCollectionSummary />}
     {activeReportTab === 'statement' && <AccountStatement />}

@@ -2,6 +2,7 @@ import { Company, Loan, ManualReceipt } from '@/lib/types';
 import { isPaidStatus } from '@/lib/utils/statusMapping';
 import { AccountingLine, ReportPeriod, dateKey, getLoanInterest, getLoanPrincipal, getLoanRepayable } from '@/lib/reportAccounting';
 import type { BalanceSheetEntry } from '@/lib/balanceSheet';
+import type { JournalLedgerType, JournalVoucher } from '@/lib/journalBook';
 
 export interface BalanceSheetAccounting {
   period: ReportPeriod;
@@ -114,40 +115,25 @@ export function buildCompanyScopedReceipts(
 function isManualCapitalEntry(entry: BalanceSheetEntry): boolean {
   const group = entry.groupName.trim().toLowerCase();
   const label = entry.label.trim().toLowerCase();
-  return entry.side === 'liabilities' && (
+  return entry.side === 'liabilities' && (entry.accountType === 'CAPITAL' || (
     group === 'capital account'
+    || group.startsWith('capital ')
     || (group === 'loans (liability)' && label.includes('capital') && !label.includes('funding'))
-  );
+  ));
 }
 
-/**
- * Keeps only company-owned manual ledgers. Legacy capital entries had no
- * company id, so they are allocated using the same principal share used by
- * the existing company accounting report. Other unassigned manual ledgers
- * remain overall-company ledgers and are deliberately excluded here.
- */
+/** Keeps only company-owned manual ledgers. Company capital comes from the
+ * selected company's stored opening balance, never from loan split amounts. */
 export function buildCompanyScopedBalanceSheetEntries(
   entries: BalanceSheetEntry[],
-  loans: Loan[],
   company: Company,
 ): BalanceSheetEntry[] {
-  const scopedLoans = buildCompanyScopedLoans(loans, company);
-  const companyPrincipal = scopedLoans.reduce((sum, loan) => sum + getLoanPrincipal(loan), 0);
-  const totalAllocatedPrincipal = loans.reduce((sum, loan) => (
-    sum + (loan.splits || []).reduce((splitSum, split) => {
-      const repayable = money(loan.totalAmount);
-      const proportion = repayable > 0 ? money(split.splitAmount) / repayable : money(split.splitPercent) / 100;
-      return splitSum + getLoanPrincipal(loan) * proportion;
-    }, 0)
-  ), 0);
-  const capitalAllocation = totalAllocatedPrincipal > 0 ? companyPrincipal / totalAllocatedPrincipal : 0;
-
   return entries
     .filter((entry) => !entry.sourceKey || entry.sourceKey === 'MANUAL')
     .flatMap((entry) => {
       if (entry.companyId) return entry.companyId === company.id ? [entry] : [];
-      if (!isManualCapitalEntry(entry)) return [];
-      return [{ ...entry, amount: money(entry.amount) * capitalAllocation }];
+      if (isManualCapitalEntry(entry)) return [];
+      return [];
     });
 }
 
@@ -260,11 +246,86 @@ function openingBalanceSigned(loan: Loan): number {
   return loan.openingBalanceType === 'CREDIT' ? -amount : amount;
 }
 
+interface JournalAccountingAdjustment {
+  cash: number;
+  customer: number;
+  customerLedgers: Map<string, { ledger: string; ledgerId?: string | null; amount: number }>;
+  profit: number;
+  assets: Map<string, number>;
+  liabilities: number;
+  capital: number;
+}
+
+function journalAdjustmentThrough(vouchers: JournalVoucher[], asOfDate: string): JournalAccountingAdjustment {
+  const result: JournalAccountingAdjustment = {
+    cash: 0,
+    customer: 0,
+    customerLedgers: new Map(),
+    profit: 0,
+    assets: new Map<string, number>(),
+    liabilities: 0,
+    capital: 0,
+  };
+  vouchers.forEach((voucher) => {
+    if (!isOnOrBefore(dateKey(voucher.date), asOfDate)) return;
+    voucher.lines.forEach((line) => {
+      const type: JournalLedgerType | undefined = line.ledgerType;
+      const debit = money(line.debit);
+      const credit = money(line.credit);
+      if (!type || (!debit && !credit)) return;
+      if (type === 'CASH') result.cash += debit - credit;
+      else if (type === 'CUSTOMER') {
+        const key = String(line.ledgerId || line.ledger).trim().toLowerCase();
+        const current = result.customerLedgers.get(key) || { ledger: line.ledger, ledgerId: line.ledgerId, amount: 0 };
+        result.customerLedgers.set(key, { ...current, amount: current.amount + debit - credit });
+        result.customer += debit - credit;
+      }
+      else if (type === 'ASSET') result.assets.set(line.ledger, (result.assets.get(line.ledger) || 0) + debit - credit);
+      else if (type === 'LIABILITY') result.liabilities += credit - debit;
+      else if (type === 'CAPITAL') result.capital += credit - debit;
+      else if (type === 'INCOME') result.profit += credit - debit;
+      else if (type === 'EXPENSE') result.profit += debit - credit;
+    });
+  });
+  return result;
+}
+
+function journalAdjustmentInPeriod(vouchers: JournalVoucher[], period: ReportPeriod): JournalAccountingAdjustment {
+  const prior = journalAdjustmentThrough(vouchers, previousDate(period.fromDate));
+  const closing = journalAdjustmentThrough(vouchers, period.toDate);
+  const result: JournalAccountingAdjustment = {
+    cash: closing.cash - prior.cash,
+    customer: closing.customer - prior.customer,
+    customerLedgers: new Map(),
+    profit: closing.profit - prior.profit,
+    assets: new Map<string, number>(),
+    liabilities: closing.liabilities - prior.liabilities,
+    capital: closing.capital - prior.capital,
+  };
+  closing.assets.forEach((value, key) => result.assets.set(key, value - (prior.assets.get(key) || 0)));
+  prior.assets.forEach((value, key) => {
+    if (!result.assets.has(key)) result.assets.set(key, -value);
+  });
+  const customerKeys = new Set([...closing.customerLedgers.keys(), ...prior.customerLedgers.keys()]);
+  customerKeys.forEach((key) => {
+    const closingLedger = closing.customerLedgers.get(key);
+    const priorLedger = prior.customerLedgers.get(key);
+    result.customerLedgers.set(key, {
+      ledger: closingLedger?.ledger || priorLedger?.ledger || key,
+      ledgerId: closingLedger?.ledgerId || priorLedger?.ledgerId,
+      amount: (closingLedger?.amount || 0) - (priorLedger?.amount || 0),
+    });
+  });
+  return result;
+}
+
 export function buildBalanceSheetAccounting(
   loans: Loan[],
   receipts: ManualReceipt[],
   period: ReportPeriod,
   balanceSheetEntries: BalanceSheetEntry[] = [],
+  company?: Company,
+  journalVouchers: JournalVoucher[] = [],
 ): BalanceSheetAccounting {
   const requestedPeriod = {
     fromDate: dateKey(period.fromDate),
@@ -291,19 +352,21 @@ export function buildBalanceSheetAccounting(
   const totalCollected = activeLoans.reduce((sum, loan) => sum + paidAmountThrough(loan, safePeriod.toDate), 0);
   const totalRepayable = normalRepayable + openingDebitBalance;
   const normalReceivables = Math.max(0, normalRepayable - normalCollected);
-  const receivables = normalReceivables + openingDebitBalance;
   const priorDate = previousDate(safePeriod.fromDate);
   const excludedReceiptIds = loanDisbursementReceiptIds(receipts, loans, safePeriod.toDate);
   const generalAdvanceIds = generalAdvanceReceiptIds(receipts);
   const profitReceiptIds = new Set([...excludedReceiptIds, ...generalAdvanceIds]);
   const openingProfit = bookedInterestThrough(loans, priorDate) + receiptNetThrough(receipts, priorDate, profitReceiptIds);
   const currentProfit = bookedInterestInPeriod(loans, safePeriod) + receiptNetInPeriod(receipts, safePeriod, profitReceiptIds);
-  const closingProfit = openingProfit + currentProfit;
   const manualCapitalCredit = balanceSheetEntries
     .filter((entry) => (
       entry.side === 'liabilities'
+      && (company ? entry.companyId === company.id : !entry.companyId)
       && (
+        entry.accountType === 'CAPITAL'
+        ||
         entry.groupName.trim().toLowerCase() === 'capital account'
+        || entry.groupName.trim().toLowerCase().startsWith('capital ')
         || (
           entry.groupName.trim().toLowerCase() === 'loans (liability)'
           && entry.label.trim().toLowerCase().includes('capital')
@@ -313,6 +376,15 @@ export function buildBalanceSheetAccounting(
       && (!entry.sourceKey || entry.sourceKey === 'MANUAL')
     ))
     .reduce((sum, entry) => sum + Math.max(0, Number(entry.amount) || 0), 0);
+  const companyOpeningBalance = company ? money(company.openingBalance) : 0;
+  const companyOpeningCredit = company?.openingBalanceType === 'CREDIT' ? companyOpeningBalance : 0;
+  const companyOpeningDebit = company?.openingBalanceType === 'DEBIT' ? companyOpeningBalance : 0;
+  const companyCapitalOverride = company && balanceSheetEntries.some((entry) => (
+    entry.overridesId === 'liability-company-opening-capital'
+  ));
+  const capitalCredit = company
+    ? (companyCapitalOverride ? manualCapitalCredit : companyOpeningCredit + manualCapitalCredit)
+    : manualCapitalCredit;
   const principalFunded = normalLoans.reduce((sum, loan) => sum + getLoanPrincipal(loan), 0);
   const receiptNet = receiptNetThrough(receipts, safePeriod.toDate, excludedReceiptIds);
   const generalAdvanceBalance = receipts.reduce((sum, receipt) => {
@@ -320,44 +392,89 @@ export function buildBalanceSheetAccounting(
     const amount = money(receipt.transactionAmount);
     return sum + (receipt.debitCredit === 'DEBIT' ? amount : -amount);
   }, 0);
-  const availableFunding = manualCapitalCredit + openingCreditBalance;
+  const availableFunding = capitalCredit + openingCreditBalance;
   // Cash is the net result of all funding and cash movements. Do not clamp the
   // funding position before collections are added: a collection can settle a
   // temporary funding shortfall in the same period.
   const netCashPosition = availableFunding - principalFunded + totalCollected + receiptNet;
-  const cashBalance = Math.max(0, netCashPosition);
-  const bankOverdraft = Math.max(0, -netCashPosition);
+  const journalClosing = journalAdjustmentThrough(journalVouchers, safePeriod.toDate);
+  const journalPrior = journalAdjustmentThrough(journalVouchers, previousDate(safePeriod.fromDate));
+  const journalCurrent = journalAdjustmentInPeriod(journalVouchers, safePeriod);
+  const adjustedNetCashPosition = netCashPosition + journalClosing.cash;
+  const cashBalance = Math.max(0, adjustedNetCashPosition);
+  const bankOverdraft = Math.max(0, -adjustedNetCashPosition);
+  const customerBalancesById = new Map<string, number>();
+  const customerBalancesByName = new Map<string, number>();
+  normalLoans.forEach((loan) => {
+    const balance = Math.max(0, getLoanRepayable(loan) - paidAmountThrough(loan, safePeriod.toDate));
+    customerBalancesById.set(loan.customerId, (customerBalancesById.get(loan.customerId) || 0) + balance);
+    const nameKey = String(loan.customerName || '').trim().toLowerCase();
+    if (nameKey) customerBalancesByName.set(nameKey, (customerBalancesByName.get(nameKey) || 0) + balance);
+  });
+  let matchedCustomerAdjustment = 0;
+  const unmatchedCustomerLedgers: { ledger: string; amount: number }[] = [];
+  journalClosing.customerLedgers.forEach((entry) => {
+    const nameKey = entry.ledger.trim().toLowerCase();
+    const hasIdMatch = Boolean(entry.ledgerId && customerBalancesById.has(entry.ledgerId));
+    const hasNameMatch = customerBalancesByName.has(nameKey);
+    if (hasIdMatch || hasNameMatch) {
+      matchedCustomerAdjustment += entry.amount;
+    } else if (Math.abs(entry.amount) > 0.005) {
+      unmatchedCustomerLedgers.push({ ledger: entry.ledger, amount: entry.amount });
+    }
+  });
+  const matchedReceivables = normalReceivables + matchedCustomerAdjustment;
+  const adjustedReceivables = Math.max(0, matchedReceivables);
+  const customerCreditBalance = openingCreditBalance + Math.max(0, -matchedReceivables);
+  const adjustedOpeningProfit = openingProfit + journalPrior.profit;
+  const adjustedCurrentProfit = currentProfit + journalCurrent.profit;
+  const adjustedClosingProfit = adjustedOpeningProfit + adjustedCurrentProfit;
 
   const assets: AccountingLine[] = [
-    { id: 'asset-receivables', side: 'assets', groupName: 'Loans & Advances', label: 'Customer Receivables', amount: normalReceivables, sortOrder: 10, sourceKey: 'CUSTOMER_RECEIVABLES' },
+    { id: 'asset-receivables', side: 'assets', groupName: 'Loans & Advances', label: 'Customer Receivables', amount: adjustedReceivables, sortOrder: 10, sourceKey: 'CUSTOMER_RECEIVABLES' },
     { id: 'asset-cash-bank', side: 'assets', groupName: 'Current Assets', label: 'Cash-in-Hand & Bank', amount: cashBalance, sortOrder: 20, sourceKey: 'COLLECTIONS' },
   ];
+  if (companyOpeningDebit > 0) {
+    assets.push({ id: 'asset-company-opening-capital', side: 'assets', groupName: 'Capital Account', label: 'Debit Balance', amount: companyOpeningDebit, sortOrder: 25, sourceKey: 'CALCULATED' });
+  }
   if (generalAdvanceBalance > 0) {
     assets.push({ id: 'asset-general-advances', side: 'assets', groupName: 'Loans & Advances', label: 'General Advances', amount: generalAdvanceBalance, sortOrder: 20, sourceKey: 'CALCULATED' });
   }
   if (openingDebitBalance > 0) {
     assets.push({ id: 'asset-opening-receivables', side: 'assets', groupName: 'Loans & Advances', label: 'Opening Customer Balances', amount: openingDebitBalance, sortOrder: 15, sourceKey: 'CALCULATED' });
   }
-  if (closingProfit < 0) {
-    assets.push({ id: 'asset-profit-debit', side: 'assets', groupName: 'Profit & Loss A/c', label: 'Debit Balance', amount: Math.abs(closingProfit), sortOrder: 30, sourceKey: 'CALCULATED' });
-  } else if (openingProfit < 0) {
-    assets.push({ id: 'asset-profit-opening-debit', side: 'assets', groupName: 'Profit & Loss A/c', label: 'Opening Balance', amount: Math.abs(openingProfit), sortOrder: 29, sourceKey: 'CALCULATED' });
+  if (adjustedClosingProfit < 0) {
+    assets.push({ id: 'asset-profit-debit', side: 'assets', groupName: 'Profit & Loss A/c', label: 'Debit Balance', amount: Math.abs(adjustedClosingProfit), sortOrder: 30, sourceKey: 'CALCULATED' });
+  } else if (adjustedOpeningProfit < 0) {
+    assets.push({ id: 'asset-profit-opening-debit', side: 'assets', groupName: 'Profit & Loss A/c', label: 'Opening Balance', amount: Math.abs(adjustedOpeningProfit), sortOrder: 29, sourceKey: 'CALCULATED' });
   }
 
+  journalClosing.assets.forEach((value, label) => {
+    if (value > 0) assets.push({ id: `asset-journal-${label}`, side: 'assets', groupName: 'Current Assets', label, amount: value, sortOrder: 22, sourceKey: 'CALCULATED' });
+  });
+  unmatchedCustomerLedgers.forEach((entry, index) => {
+    if (entry.amount > 0) assets.push({ id: `asset-journal-customer-${index}`, side: 'assets', groupName: 'Loans & Advances', label: entry.ledger, amount: entry.amount, sortOrder: 12, sourceKey: 'CALCULATED' });
+  });
+
   const liabilities: AccountingLine[] = [];
-  if (closingProfit >= 0) {
-    if (openingProfit > 0) {
-      liabilities.push({ id: 'liability-profit-opening', side: 'liabilities', groupName: 'Profit & Loss A/c', label: 'Opening Balance', amount: openingProfit, sortOrder: 30, sourceKey: 'CALCULATED' });
+  if (adjustedClosingProfit >= 0) {
+    if (adjustedOpeningProfit > 0) {
+      liabilities.push({ id: 'liability-profit-opening', side: 'liabilities', groupName: 'Profit & Loss A/c', label: 'Opening Balance', amount: adjustedOpeningProfit, sortOrder: 30, sourceKey: 'CALCULATED' });
     }
-    if (currentProfit !== 0) {
-      liabilities.push({ id: 'liability-profit-current', side: 'liabilities', groupName: 'Profit & Loss A/c', label: 'Current Period', amount: currentProfit, sortOrder: 31, sourceKey: 'CALCULATED' });
+    if (adjustedCurrentProfit !== 0) {
+      liabilities.push({ id: 'liability-profit-current', side: 'liabilities', groupName: 'Profit & Loss A/c', label: 'Current Period', amount: adjustedCurrentProfit, sortOrder: 31, sourceKey: 'CALCULATED' });
     }
   }
-  if (openingDebitAdjustment > 0) {
+  if (!company && openingDebitAdjustment > 0) {
     liabilities.push({ id: 'liability-opening-adjustment', side: 'liabilities', groupName: 'Capital Account', label: 'Opening Balance Adjustment', amount: openingDebitAdjustment, sortOrder: 25, sourceKey: 'CALCULATED' });
   }
+  if (companyOpeningCredit > 0) {
+    liabilities.push({ id: 'liability-company-opening-capital', side: 'liabilities', groupName: 'Capital Account', label: 'Capital Amount', amount: companyOpeningCredit, sortOrder: 10, sourceKey: 'CALCULATED' });
+  }
   if (openingCreditBalance > 0) {
-    liabilities.push({ id: 'liability-customer-credit', side: 'liabilities', groupName: 'Current Liabilities', label: 'Customer Credit Balances', amount: openingCreditBalance, sortOrder: 41, sourceKey: 'CALCULATED' });
+    liabilities.push({ id: 'liability-customer-credit', side: 'liabilities', groupName: 'Current Liabilities', label: 'Customer Credit Balances', amount: customerCreditBalance, sortOrder: 41, sourceKey: 'CALCULATED' });
+  } else if (customerCreditBalance > 0) {
+    liabilities.push({ id: 'liability-customer-credit', side: 'liabilities', groupName: 'Current Liabilities', label: 'Customer Credit Balances', amount: customerCreditBalance, sortOrder: 41, sourceKey: 'CALCULATED' });
   }
   if (bankOverdraft > 0) {
     liabilities.push({ id: 'liability-bank-overdraft', side: 'liabilities', groupName: 'Current Liabilities', label: 'Bank Overdraft', amount: bankOverdraft, sortOrder: 40, sourceKey: 'CALCULATED' });
@@ -365,15 +482,32 @@ export function buildBalanceSheetAccounting(
   if (generalAdvanceBalance < 0) {
     liabilities.push({ id: 'liability-general-advance-credit', side: 'liabilities', groupName: 'Current Liabilities', label: 'General Advance Credits', amount: Math.abs(generalAdvanceBalance), sortOrder: 42, sourceKey: 'CALCULATED' });
   }
+  if (journalClosing.liabilities > 0) {
+    liabilities.push({ id: 'liability-journal', side: 'liabilities', groupName: 'Current Liabilities', label: 'Journal Liabilities', amount: journalClosing.liabilities, sortOrder: 43, sourceKey: 'CALCULATED' });
+  }
+  if (journalClosing.capital > 0) {
+    liabilities.push({ id: 'liability-journal-capital', side: 'liabilities', groupName: 'Capital Account', label: 'Journal Capital', amount: journalClosing.capital, sortOrder: 11, sourceKey: 'CALCULATED' });
+  } else if (journalClosing.capital < 0) {
+    assets.push({ id: 'asset-journal-capital-debit', side: 'assets', groupName: 'Capital Account', label: 'Journal Capital Debit Balance', amount: Math.abs(journalClosing.capital), sortOrder: 26, sourceKey: 'CALCULATED' });
+  }
+  if (journalClosing.liabilities < 0) {
+    assets.push({ id: 'asset-journal-liability-debit', side: 'assets', groupName: 'Current Assets', label: 'Journal Liability Debit Balance', amount: Math.abs(journalClosing.liabilities), sortOrder: 27, sourceKey: 'CALCULATED' });
+  }
+  unmatchedCustomerLedgers.forEach((entry, index) => {
+    if (entry.amount < 0) liabilities.push({ id: `liability-journal-customer-${index}`, side: 'liabilities', groupName: 'Current Liabilities', label: entry.ledger, amount: Math.abs(entry.amount), sortOrder: 42, sourceKey: 'CALCULATED' });
+  });
+  journalClosing.assets.forEach((value, label) => {
+    if (value < 0) liabilities.push({ id: `liability-journal-asset-${label}`, side: 'liabilities', groupName: 'Current Liabilities', label: `${label} (Credit Balance)`, amount: Math.abs(value), sortOrder: 44, sourceKey: 'CALCULATED' });
+  });
 
   return {
     period: safePeriod,
     totalRepayable,
     totalCollected,
-    receivables,
-    openingProfit,
-    currentProfit,
-    closingProfit,
+    receivables: adjustedReceivables,
+    openingProfit: adjustedOpeningProfit,
+    currentProfit: adjustedCurrentProfit,
+    closingProfit: adjustedClosingProfit,
     balanceSheetAssets: assets,
     balanceSheetLiabilities: liabilities,
   };

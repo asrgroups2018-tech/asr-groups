@@ -109,7 +109,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpenMobile, onCloseMobile })
   // for its effective role. The database seed provides the default customer
   // pages; any additional saved page access is picked up here automatically.
   const navItems = currentActor.partnerCompanyId
-    ? allNavItems.filter((item) => item.id === 'partner')
+    ? allNavItems.filter((item) => item.id === 'partner' || item.id === 'schedule' || item.id === 'reports')
     : allNavItems.filter((item) => {
     if (currentActor.assignedRoleIds.includes(0)) return true;
     return hasModulePermission(item.id, 'view');

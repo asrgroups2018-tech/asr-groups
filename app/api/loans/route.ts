@@ -3,6 +3,7 @@ import { db } from '@/lib/server/db';
 import { CUSTOMER_ROLE_ID } from '@/lib/types';
 import { authorizeRouteRequest } from '@/lib/server/authorization';
 import { queueMutationForApproval } from '@/lib/server/approvalWorkflow';
+import { getAssignedPartnerLoans } from '@/lib/server/partnerScope';
 
 export async function GET(req: NextRequest) {
   const auth = await authorizeRouteRequest(req);
@@ -11,6 +12,11 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const q = searchParams.get('q') || undefined;
     const user = auth.user;
+    if (user.partnerCompanyId) {
+      const scoped = await getAssignedPartnerLoans(user, q);
+      if (!scoped) return NextResponse.json({ success: false, error: 'The assigned partner company is unavailable.' }, { status: 404 });
+      return NextResponse.json({ success: true, data: scoped.loans });
+    }
     const isCustomer = user?.isCustomer || user?.primaryRoleId === CUSTOMER_ROLE_ID;
     if (isCustomer && !user?.customerId) {
       return NextResponse.json({ success: false, error: 'This customer account is not mapped to a customer record.' }, { status: 403 });

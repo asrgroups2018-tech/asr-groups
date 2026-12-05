@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { Sidebar } from './Sidebar';
 import { Footer } from './Footer';
 import { ToastContainer } from '@/components/ui/Toast';
@@ -14,12 +14,17 @@ interface AppShellProps {
 
 export const AppShell: React.FC<AppShellProps> = ({ children }) => {
   const router = useRouter();
-  const { authReady, isAuthenticated } = useApp();
+  const pathname = usePathname();
+  const { authReady, isAuthenticated, currentActor } = useApp();
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
 
   useEffect(() => {
     if (authReady && !isAuthenticated) router.replace('/login');
-  }, [authReady, isAuthenticated, router]);
+    if (authReady && isAuthenticated && currentActor.partnerCompanyId) {
+      const partnerRoutes = pathname === '/partner' || pathname === '/reports' || pathname.startsWith('/reports/') || pathname === '/schedule' || pathname.startsWith('/schedule/');
+      if (!partnerRoutes) router.replace('/partner');
+    }
+  }, [authReady, currentActor.partnerCompanyId, isAuthenticated, pathname, router]);
 
   if (!authReady || !isAuthenticated) {
     return <div className="flex h-screen w-screen items-center justify-center bg-[#F8F6F1]"><div className="rounded-2xl border border-[#E7DFD2] bg-white px-6 py-5 text-sm font-semibold text-slate-600 shadow-sm">Loading your ASR account…</div></div>;

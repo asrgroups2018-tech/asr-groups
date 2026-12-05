@@ -338,6 +338,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [isSavingReceipt, setIsSavingReceipt] = useState<boolean>(false);
   const loadedDataScopeRef = React.useRef<'core' | 'full' | 'partner' | null>(null);
 
+  // Keep each browser tab tied to its own authenticated session. The server
+  // still validates the token; this header prevents a shared cookie from
+  // making an admin tab inherit a partner tab after a refresh.
+  useEffect(() => {
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+      const requestUrl = new URL(input instanceof Request ? input.url : String(input), window.location.href);
+      const token = sessionStorage.getItem('asr_token');
+      if (!token || requestUrl.origin !== window.location.origin) return originalFetch(input, init);
+      const headers = new Headers(input instanceof Request ? input.headers : undefined);
+      new Headers(init?.headers).forEach((value, key) => headers.set(key, value));
+      headers.set('x-asr-session', token);
+      return originalFetch(input, { ...init, headers });
+    };
+    return () => { window.fetch = originalFetch; };
+  }, []);
+
   const resetSessionData = useCallback(() => {
     // These collections are session-scoped. Never allow records loaded for a
     // previous administrator or customer to remain visible during a new login.
@@ -380,7 +397,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const controller = new AbortController();
     const timeoutId = window.setTimeout(() => controller.abort(), 12000);
     let cancelled = false;
-    fetch('/api/auth/me', { cache: 'no-store', signal: controller.signal })
+    const sessionToken = sessionStorage.getItem('asr_token');
+    fetch('/api/auth/me', {
+      cache: 'no-store',
+      signal: controller.signal,
+      headers: sessionToken ? { 'x-asr-session': sessionToken } : undefined,
+    })
       .then((response) => (response.ok ? response.json() : { success: false }))
       .then((json) => {
         if (cancelled) return;
@@ -481,8 +503,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setCheques([]);
       setReceipts([]);
       setDashboardData(null);
-      loadedDataScopeRef.current = 'partner';
-      setIsLoading(false);
+      setIsLoading(true);
+      try {
+        const requestScoped = (url: string) => fetch(url, { cache: 'no-store' })
+          .then((response) => (response.ok ? response.json() : { success: false }))
+          .catch(() => ({ success: false }));
+        const [companiesRes, customersRes, loansRes] = await Promise.all([
+          requestScoped('/api/companies'),
+          requestScoped('/api/customers'),
+          requestScoped('/api/loans'),
+        ]);
+        if (companiesRes.success && Array.isArray(companiesRes.data)) setCompanies(companiesRes.data);
+        if (customersRes.success && Array.isArray(customersRes.data)) setCustomers(customersRes.data);
+        if (loansRes.success && Array.isArray(loansRes.data)) setLoans(loansRes.data);
+        loadedDataScopeRef.current = 'partner';
+      } finally {
+        setIsLoading(false);
+      }
       return;
     }
 

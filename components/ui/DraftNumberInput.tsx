@@ -12,6 +12,7 @@ interface DraftNumberInputProps {
   className?: string;
   ariaLabel?: string;
   readOnly?: boolean;
+  commitOnChange?: boolean;
 }
 
 /** Edits locally and commits only when the user leaves the cell or presses Enter. */
@@ -24,13 +25,16 @@ export const DraftNumberInput = React.memo<DraftNumberInputProps>(({
   className = '',
   ariaLabel,
   readOnly = false,
+  commitOnChange = false,
 }) => {
   const [draft, setDraft] = useState(() => (value > 0 ? formatIndianCommas(value) : ''));
   const isFocused = useRef(false);
+  const committedValue = useRef(value);
 
   useEffect(() => {
     if (!isFocused.current) {
       setDraft(value > 0 ? formatIndianCommas(value) : '');
+      committedValue.current = value;
     }
   }, [value]);
 
@@ -38,7 +42,10 @@ export const DraftNumberInput = React.memo<DraftNumberInputProps>(({
     isFocused.current = false;
     const nextValue = parseFormattedNumber(draft);
     setDraft(nextValue > 0 ? formatIndianCommas(nextValue) : '');
-    onCommit(nextValue);
+    if (nextValue !== committedValue.current) {
+      committedValue.current = nextValue;
+      onCommit(nextValue);
+    }
   };
 
   return (
@@ -54,7 +61,15 @@ export const DraftNumberInput = React.memo<DraftNumberInputProps>(({
         isFocused.current = true;
       }}
       onChange={(event) => {
-        if (!readOnly) setDraft(event.currentTarget.value.replace(/[^0-9.]/g, ''));
+        if (!readOnly) {
+          const nextDraft = event.currentTarget.value.replace(/[^0-9.]/g, '');
+          setDraft(nextDraft);
+          if (commitOnChange) {
+            const nextValue = parseFormattedNumber(nextDraft);
+            committedValue.current = nextValue;
+            onCommit(nextValue);
+          }
+        }
       }}
       onBlur={commit}
       onKeyDown={(event) => {

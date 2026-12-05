@@ -179,6 +179,9 @@ export type AuditActionType =
   | 'Changed Password'
   | 'Updated Settings'
   | 'Updated Balance Sheet'
+  | 'Created Journal Voucher'
+  | 'Updated Journal Voucher'
+  | 'Deleted Journal Voucher'
   | 'Triggered Backup'
   | 'Modified Shareholder Split'
   | 'Updated Approval Rule'
@@ -385,6 +388,7 @@ export interface PartnerPortalData {
   totalScheduledReturn: number;
   totalReceivedReturn: number;
   remainingScheduledReturn: number;
+  cashInHand: number;
   capitalSharePercent: number;
   recoveryPercent: number;
   projectedProfitLoss: number;

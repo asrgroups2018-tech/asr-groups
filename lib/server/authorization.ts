@@ -14,7 +14,8 @@ export interface AuthorizationContext {
 }
 
 export async function getRequestUser(request: NextRequest): Promise<User | null> {
-  return db.getUserBySessionToken(request.cookies.get('asr_session')?.value);
+  const tabToken = request.headers.get('x-asr-session')?.trim();
+  return db.getUserBySessionToken(tabToken);
 }
 
 export async function authorizeRequest(
@@ -32,8 +33,18 @@ export async function authorizeRequest(
   }
 
   if (user.partnerCompanyId) {
-    const isPartnerPortalRead = request.nextUrl.pathname === '/api/partner/portal' && request.method === 'GET';
-    if (isPartnerPortalRead) return { ok: true, user };
+    const path = request.nextUrl.pathname;
+    const isPartnerRead = request.method === 'GET' && (
+      path === '/api/partner/portal'
+      || path === '/api/companies'
+      || path === '/api/customers'
+      || path === '/api/loans'
+      || path === '/api/exports/loans'
+      || path === '/api/manual-receipts'
+      || path === '/api/reports/balance-sheet'
+      || path === '/api/reports/journal-book'
+    );
+    if (isPartnerRead) return { ok: true, user };
     return {
       ok: false,
       response: NextResponse.json({ success: false, error: 'This account can only access its assigned company portal.' }, { status: 403 }),

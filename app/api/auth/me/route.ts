@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getRequestUser } from '@/lib/server/authorization';
 import { db } from '@/lib/server/db';
 import { toPublicUser } from '@/lib/server/administration';
 
 export async function GET(request: NextRequest) {
   try {
-    const user = await db.getUserBySessionToken(request.cookies.get('asr_session')?.value);
+    const user = await getRequestUser(request);
     if (!user) {
       return NextResponse.json({ success: false, error: 'Not authenticated.' }, { status: 401 });
     }

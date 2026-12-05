@@ -73,14 +73,6 @@ export async function POST(request: NextRequest) {
       },
     });
 
-    response.cookies.set('asr_session', token, {
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: process.env.NODE_ENV === 'production',
-      path: '/',
-      maxAge,
-    });
-
     return response;
   } catch (error) {
     console.error('Login error:', error);

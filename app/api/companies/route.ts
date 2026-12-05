@@ -2,11 +2,16 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/server/db';
 import { authorizeRouteRequest } from '@/lib/server/authorization';
 import { queueMutationForApproval } from '@/lib/server/approvalWorkflow';
+import { getAssignedPartnerCompany } from '@/lib/server/partnerScope';
 
 export async function GET(request: NextRequest) {
   const auth = await authorizeRouteRequest(request);
   if (!auth.ok) return auth.response;
   try {
+    if (auth.user.partnerCompanyId) {
+      const company = await getAssignedPartnerCompany(auth.user);
+      return NextResponse.json({ success: true, data: company ? [company] : [] });
+    }
     const companies = await db.getCompanies();
     return NextResponse.json({ success: true, data: companies });
   } catch (err: unknown) {

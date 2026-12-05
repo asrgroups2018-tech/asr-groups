@@ -11,6 +11,12 @@ export interface BalanceSheetEntry {
   label: string;
   amount: number;
   companyId?: string;
+  overridesId?: string;
+  hidden?: boolean;
+  capitalDate?: string;
+  capitalContributor?: string;
+  capitalReference?: string;
+  accountType?: 'CAPITAL';
   openingBalance?: number;
   openingBalanceType?: 'DEBIT' | 'CREDIT';
   sortOrder: number;

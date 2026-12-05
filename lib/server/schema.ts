@@ -318,7 +318,35 @@ export const SCHEMA_STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS idx_manual_receipts_date ON manual_receipts(transaction_date);`,
   `CREATE INDEX IF NOT EXISTS idx_manual_receipts_mode ON manual_receipts(payment_mode);`,
 
-  // 17. Editable Tally-style balance sheet
+  // 17. User-entered double-entry Journal Book vouchers
+  `CREATE TABLE IF NOT EXISTS journal_vouchers (
+    id TEXT PRIMARY KEY,
+    company_id TEXT REFERENCES companies(id),
+    entry_date TEXT NOT NULL,
+    voucher_number TEXT NOT NULL,
+    voucher_type TEXT NOT NULL,
+    narration TEXT NOT NULL DEFAULT '',
+    reference TEXT NOT NULL DEFAULT '',
+    lines TEXT NOT NULL,
+    created_by_id TEXT,
+    created_by_name TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );`,
+  `CREATE INDEX IF NOT EXISTS idx_journal_vouchers_date ON journal_vouchers(entry_date);`,
+  `CREATE INDEX IF NOT EXISTS idx_journal_vouchers_company ON journal_vouchers(company_id);`,
+  `CREATE TABLE IF NOT EXISTS journal_voucher_splits (
+    id TEXT PRIMARY KEY,
+    voucher_id TEXT NOT NULL REFERENCES journal_vouchers(id) ON DELETE CASCADE,
+    company_id TEXT NOT NULL REFERENCES companies(id),
+    split_percent REAL NOT NULL DEFAULT 0,
+    split_amount REAL NOT NULL DEFAULT 0,
+    UNIQUE(voucher_id, company_id)
+  );`,
+  `CREATE INDEX IF NOT EXISTS idx_journal_voucher_splits_voucher ON journal_voucher_splits(voucher_id);`,
+  `CREATE INDEX IF NOT EXISTS idx_journal_voucher_splits_company ON journal_voucher_splits(company_id);`,
+
+  // 18. Editable Tally-style balance sheet
   `CREATE TABLE IF NOT EXISTS balance_sheet_documents (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     title TEXT NOT NULL,

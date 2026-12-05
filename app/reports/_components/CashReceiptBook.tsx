@@ -118,7 +118,8 @@ function groupByMode(entries: ReceiptEntry[]): ModeGroup[] {
 }
 
 export const CashReceiptBook: React.FC = () => {
-  const { loans, isLoading, showToast } = useApp();
+  const { loans, isLoading, showToast, currentActor } = useApp();
+  const isPartnerView = Boolean(currentActor.partnerCompanyId);
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [modeFilter, setModeFilter] = useState('ALL');
@@ -300,9 +301,9 @@ export const CashReceiptBook: React.FC = () => {
                 All collections filtered by date, mode (CASH/NEFT/PASS/CLS), or customer. Mode-wise subtotals included.
               </p>
             </div>
-            <button type="button" onClick={() => setIsCreateReceiptOpen(true)} className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-[#701A35] px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-[#5C142B]">
+            {!isPartnerView && <button type="button" onClick={() => setIsCreateReceiptOpen(true)} className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-[#701A35] px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-[#5C142B]">
               <Plus className="h-4 w-4" /> Create New Receipt
-            </button>
+            </button>}
           </div>
 
           {/* Filters */}
@@ -410,9 +411,9 @@ export const CashReceiptBook: React.FC = () => {
                   <button type="button" onClick={() => void downloadManualReceiptImage(receipt)} className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-50">
                     <Download className="h-3.5 w-3.5" /> Image
                   </button>
-                  <button type="button" onClick={() => void handleDeleteManualReceipt(receipt)} className="inline-flex items-center justify-center gap-2 rounded-xl border border-rose-200 bg-white px-3 py-2 text-xs font-bold text-rose-700 transition hover:bg-rose-50" aria-label={`Delete receipt ${receipt.receiptNumber}`}>
+                  {!isPartnerView && <button type="button" onClick={() => void handleDeleteManualReceipt(receipt)} className="inline-flex items-center justify-center gap-2 rounded-xl border border-rose-200 bg-white px-3 py-2 text-xs font-bold text-rose-700 transition hover:bg-rose-50" aria-label={`Delete receipt ${receipt.receiptNumber}`}>
                     <Trash2 className="h-3.5 w-3.5" /> Delete
-                  </button>
+                  </button>}
                 </div>
               </div>
             ))}
@@ -420,12 +421,12 @@ export const CashReceiptBook: React.FC = () => {
         )}
       </section>
 
-      <CreateReceiptModal
+      {!isPartnerView && <CreateReceiptModal
         isOpen={isCreateReceiptOpen}
         onClose={() => setIsCreateReceiptOpen(false)}
         loans={loans}
         onSaved={(receipt) => setManualReceipts((current) => [receipt, ...current.filter((item) => item.id !== receipt.id)])}
-      />
+      />}
 
       {/* Table */}
       <section className="overflow-hidden rounded-3xl border border-[#E7DFD2] bg-white shadow-[0_12px_32px_rgba(58,34,22,0.04)]">

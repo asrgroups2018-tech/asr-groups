@@ -25,9 +25,14 @@ export async function proxy(request: NextRequest) {
     return NextResponse.redirect(url, 308);
   }
 
+  // Browser page navigations cannot carry sessionStorage headers. Page access
+  // is therefore resolved by AppShell using the active tab session, while all
+  // data/API access remains enforced below with the tab-specific header.
+  if (!pathname.startsWith('/api/')) return NextResponse.next();
+
   let user;
   try {
-    user = await db.getUserBySessionToken(request.cookies.get('asr_session')?.value);
+    user = await db.getUserBySessionToken(request.headers.get('x-asr-session')?.trim());
   } catch (error) {
     console.error('Session validation failed:', error);
     if (pathname.startsWith('/api/')) {
@@ -55,16 +60,20 @@ export async function proxy(request: NextRequest) {
   }
 
   if (user.partnerCompanyId) {
-    if (pathname === '/partner') return NextResponse.next();
-    if (pathname === '/api/partner/portal' && request.method === 'GET') return NextResponse.next();
+    const isPartnerRead = request.method === 'GET' && (
+      pathname === '/api/partner/portal' ||
+      pathname === '/api/companies' ||
+      pathname === '/api/customers' ||
+      pathname === '/api/loans' ||
+      pathname === '/api/exports/loans' ||
+      pathname === '/api/manual-receipts' ||
+      pathname === '/api/reports/balance-sheet'
+    );
+    if (isPartnerRead) return NextResponse.next();
     if (pathname.startsWith('/api/')) {
       return NextResponse.json({ success: false, error: 'This account can only access its assigned company portal.' }, { status: 403 });
     }
-    return NextResponse.redirect(new URL('/partner', request.url));
-  }
-
-  if (pathname === '/partner' || pathname.startsWith('/partner/')) {
-    return NextResponse.redirect(new URL('/dashboard', request.url));
+    return NextResponse.next();
   }
 
   const isAdministratorRoute =
