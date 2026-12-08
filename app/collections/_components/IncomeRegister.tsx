@@ -8,8 +8,9 @@ import * as XLSX from 'xlsx';
 import { useApp } from '@/lib/store';
 import { APP_BRAND } from '@/lib/branding';
 import { formatINR } from '@/lib/utils/formatCurrency';
-import { isPaid, dateKey } from './CollectionsView';
+import { companyInstallmentShare, isPaid, dateKey } from './CollectionsView';
 import type { DateRange, Period } from './CollectionsView';
+import type { Company } from '@/lib/types';
 
 const fmtDate = (v: string) => {
   const d = new Date(`${dateKey(v)}T00:00:00`);
@@ -44,8 +45,8 @@ const modeColor = (m: string) => MODE_COLORS[m] || 'bg-slate-100 text-slate-700 
 
 const MODE_ORDER = ['CASH', 'NEFT', 'PASS', 'CLS'];
 
-export const IncomeRegister: React.FC<{ dateRange: DateRange; period: Period; periodLabel: string }> = ({
-  dateRange, periodLabel,
+export const IncomeRegister: React.FC<{ dateRange: DateRange; period: Period; periodLabel: string; selectedCompany?: Company | null }> = ({
+  dateRange, periodLabel, selectedCompany,
 }) => {
   const { loans, isLoading, showToast, systemSettings } = useApp();
   const [query, setQuery] = useState('');
@@ -66,6 +67,9 @@ export const IncomeRegister: React.FC<{ dateRange: DateRange; period: Period; pe
           if (!rDate || rDate < from || rDate > to) continue;
         }
 
+        const credit = companyInstallmentShare(loan, inst, selectedCompany);
+        if (credit <= 0) continue;
+
         result.push({
           sNo: 0,
           recdDate: inst.recdDate || '',
@@ -78,7 +82,7 @@ export const IncomeRegister: React.FC<{ dateRange: DateRange; period: Period; pe
           mode: String(inst.status || 'CASH').trim().toUpperCase(),
           reference: inst.chqNo || '',
           depositAccount: inst.depName || '',
-          credit: Number(inst.amountDue || 0),
+          credit,
           remarks: inst.remarks || '',
         });
       }
@@ -90,7 +94,7 @@ export const IncomeRegister: React.FC<{ dateRange: DateRange; period: Period; pe
     });
 
     return result.map((r, i) => ({ ...r, sNo: i + 1 }));
-  }, [loans, dateRange]);
+  }, [loans, dateRange, selectedCompany]);
 
   const allModes = useMemo(() =>
     Array.from(new Set(rows.map((r) => r.mode))).sort((a, b) =>

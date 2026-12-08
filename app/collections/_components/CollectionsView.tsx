@@ -15,7 +15,7 @@ import { useApp } from '@/lib/store';
 import { formatINR } from '@/lib/utils/formatCurrency';
 import { DateRangePicker } from '@/components/ui/DateRangePicker';
 import { getTodayIsoDate } from '@/components/ui/DatePicker';
-import type { Loan } from '@/lib/types';
+import type { Company, Installment, Loan } from '@/lib/types';
 import { isBounceStatus, isPaidStatus } from '@/lib/utils/statusMapping';
 
 const tabLoading = () => <div className="rounded-2xl border border-slate-200/60 bg-white p-6 text-sm text-slate-500">Loading view…</div>;
@@ -37,6 +37,43 @@ export interface CollectionStats {
   pendingToday: number; pendingThisMonth: number;
   disbursedThisMonth: number; disbursedTotal: number;
   bounceTotal: number; bounceThisMonth: number;
+  pendingTodayPercent: number;
+}
+
+const amount = (value: unknown) => Math.max(0, Number(value) || 0);
+
+function matchesCompany(value: string, company: Company): boolean {
+  const normalized = String(value || '').trim().toUpperCase();
+  return normalized === String(company.id || '').trim().toUpperCase()
+    || normalized === String(company.shortCode || '').trim().toUpperCase();
+}
+
+/** Returns the installment amount belonging to one funding company. */
+export function companyInstallmentShare(loan: Loan, installment: Installment, company?: Company | null): number {
+  const installmentAmount = amount(installment.amountDue);
+  if (!company) return installmentAmount;
+
+  const installmentSplit = Object.entries(installment.companySplits || {})
+    .find(([key]) => matchesCompany(key, company));
+  if (installmentSplit) return Math.min(installmentAmount, amount(installmentSplit[1]));
+
+  const loanSplit = (loan.splits || []).find((split) => matchesCompany(split.companyId, company) || matchesCompany(split.companyCode, company));
+  if (!loanSplit) return 0;
+  const repayable = amount(loan.totalAmount);
+  const ratio = repayable > 0 ? amount(loanSplit.splitAmount) / repayable : amount(loanSplit.splitPercent) / 100;
+  return Math.min(installmentAmount, Math.max(0, installmentAmount * ratio));
+}
+
+export function companyLoanShare(loan: Loan, company?: Company | null): number {
+  const principal = loan.isOpeningBalanceOnly
+    ? 0
+    : amount(loan.disbursedAmount) || Math.max(0, amount(loan.totalAmount) - amount(loan.interestAmount));
+  if (!company) return principal;
+  const loanSplit = (loan.splits || []).find((split) => matchesCompany(split.companyId, company) || matchesCompany(split.companyCode, company));
+  if (!loanSplit) return 0;
+  const repayable = amount(loan.totalAmount);
+  const ratio = repayable > 0 ? amount(loanSplit.splitAmount) / repayable : amount(loanSplit.splitPercent) / 100;
+  return Math.max(0, principal * ratio);
 }
 
 function addDays(date: string, n: number): string {
@@ -57,7 +94,7 @@ function monthEnd(dateStr: string): string {
   return d.toISOString().slice(0, 10);
 }
 
-export function buildStats(loans: Loan[]): CollectionStats {
+export function buildStats(loans: Loan[], company?: Company | null): CollectionStats {
   const today = getTodayIsoDate();
   const wStart = weekStart(today); const wEnd = addDays(wStart, 6);
   const mStart = monthStart(today); const mEnd = monthEnd(today);
@@ -67,13 +104,12 @@ export function buildStats(loans: Loan[]): CollectionStats {
   let bounceTotal = 0, bounceThisMonth = 0, disbursedThisMonth = 0, disbursedTotal = 0;
   for (const loan of loans) {
     const loanStart = dateKey(loan.startDate || '');
-    const disbursed = loan.isOpeningBalanceOnly
-      ? 0
-      : Number(loan.disbursedAmount || 0) || Math.max(0, Number(loan.totalAmount || 0) - Number(loan.interestAmount || 0));
+    const disbursed = companyLoanShare(loan, company);
     disbursedTotal += disbursed;
     if (loanStart >= mStart && loanStart <= mEnd) disbursedThisMonth += disbursed;
     for (const inst of loan.installments || []) {
-      const due = Number(inst.amountDue || 0);
+      const due = companyInstallmentShare(loan, inst, company);
+      if (due <= 0) continue;
       const dDate = dateKey(inst.dueDate || ''); const rDate = dateKey(inst.recdDate || '');
       if (dDate === today) dueToday += due;
       if (dDate >= wStart && dDate <= wEnd) dueThisWeek += due;
@@ -94,7 +130,11 @@ export function buildStats(loans: Loan[]): CollectionStats {
       }
     }
   }
-  return { dueToday, dueThisWeek, dueThisMonth, collectedToday, collectedThisWeek, collectedThisMonth, pendingToday, pendingThisMonth, disbursedThisMonth, disbursedTotal, bounceTotal, bounceThisMonth };
+  return {
+    dueToday, dueThisWeek, dueThisMonth, collectedToday, collectedThisWeek, collectedThisMonth,
+    pendingToday, pendingThisMonth, disbursedThisMonth, disbursedTotal, bounceTotal, bounceThisMonth,
+    pendingTodayPercent: dueToday > 0 ? (pendingToday / dueToday) * 100 : 0,
+  };
 }
 
 export function getDateRange(period: Period, anchor: string, custom?: { from: string; to: string }): DateRange {
@@ -165,7 +205,7 @@ export const CollectionsView: React.FC = () => {
       {/* ── Compact Page Header ── */}
       <div className="rounded-2xl border border-[#E7DFD2] bg-white shadow-[0_4px_16px_rgba(58,34,22,0.05)]">
         {/* Title row */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-[#EEE8DE]">
+        <div className="flex items-center justify-between border-b border-[#EEE8DE] px-5 py-4">
           <div className="flex items-center gap-3">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#701A35]">
               <Banknote className="h-5 w-5 text-white" />
@@ -176,8 +216,7 @@ export const CollectionsView: React.FC = () => {
             </div>
           </div>
 
-          {/* Period controls */}
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
             {/* Period type toggle */}
             <div className="flex rounded-xl border border-slate-200 bg-[#FCFBF9] p-0.5 text-[11px] font-bold">
               {(['all', 'daily', 'weekly', 'monthly', 'custom'] as Period[]).map((p) => (

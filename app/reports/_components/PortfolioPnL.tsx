@@ -19,6 +19,9 @@ import { useApp } from '@/lib/store';
 import { APP_BRAND } from '@/lib/branding';
 import { formatINR } from '@/lib/utils/formatCurrency';
 import { Company, Loan, ManualReceipt } from '@/lib/types';
+import type { BalanceSheetEntry } from '@/lib/balanceSheet';
+import { buildBalanceSheetAccounting, buildCompanyScopedBalanceSheetEntries, buildCompanyScopedLoans, buildCompanyScopedReceipts } from '@/lib/balanceSheetAccounting';
+import { scopeJournalVouchers, type JournalVoucher } from '@/lib/journalBook';
 import { CustomSelect } from '@/components/ui/CustomSelect';
 import { buildReportAccounting, getLoanInterest, getLoanPrincipal, ReportPeriod } from '@/lib/reportAccounting';
 import { ReportPeriodBar, useReportPeriod } from './ReportPeriodBar';
@@ -76,10 +79,38 @@ interface CompanyPnL {
   totalCollected: number;         // from installment splits
   outstanding: number;
   recoveryRate: number;
+  profitLoss: number;
 }
 
-function buildPnL(loans: Loan[], companies: Company[], receipts: ManualReceipt[], period: ReportPeriod): PnLSummary {
-  const accounting = buildReportAccounting(loans, companies, receipts, period);
+function reconcileWithBalanceSheet(
+  accounting: ReturnType<typeof buildReportAccounting>,
+  balanceSheetAccounting?: ReturnType<typeof buildBalanceSheetAccounting>,
+) {
+  if (!balanceSheetAccounting) return accounting;
+  const adjustment = balanceSheetAccounting.currentProfit - accounting.netProfit;
+  const indirectIncome = [...accounting.indirectIncome];
+  const indirectExpenses = [...accounting.indirectExpenses];
+  if (adjustment > 0.005) indirectIncome.push({ id: 'balance-sheet-adjustment-income', label: 'Balance Sheet ledger adjustments', amount: adjustment });
+  if (adjustment < -0.005) indirectExpenses.push({ id: 'balance-sheet-adjustment-expense', label: 'Balance Sheet ledger adjustments', amount: Math.abs(adjustment) });
+  return {
+    ...accounting,
+    indirectIncome,
+    indirectExpenses,
+    netProfit: balanceSheetAccounting.currentProfit,
+    closingProfit: balanceSheetAccounting.closingProfit,
+    totalCollected: balanceSheetAccounting.totalCollected,
+    receivables: balanceSheetAccounting.receivables,
+  };
+}
+
+function buildPnL(
+  loans: Loan[],
+  companies: Company[],
+  receipts: ManualReceipt[],
+  period: ReportPeriod,
+  balanceSheetAccounting?: ReturnType<typeof buildBalanceSheetAccounting>,
+): PnLSummary {
+  const accounting = reconcileWithBalanceSheet(buildReportAccounting(loans, companies, receipts, period), balanceSheetAccounting);
   const interestIncome = accounting.directIncome.reduce((sum, line) => sum + line.amount, 0);
   const principalDeployed = accounting.principalFunded;
   const totalPortfolio = accounting.totalRepayable;
@@ -168,7 +199,7 @@ function buildMonthlyPnL(loans: Loan[], period: ReportPeriod): MonthlyPnL[] {
     });
 }
 
-function buildCompanyPnL(loans: Loan[], companies: Company[], period: ReportPeriod): CompanyPnL[] {
+function buildCompanyPnL(loans: Loan[], companies: Company[], period: ReportPeriod, companyAccounting = new Map<string, ReturnType<typeof buildReportAccounting>>()): CompanyPnL[] {
   const map = new Map<string, CompanyPnL>();
 
   // Pre-populate from companies
@@ -183,6 +214,7 @@ function buildCompanyPnL(loans: Loan[], companies: Company[], period: ReportPeri
       totalCollected: 0,
       outstanding: 0,
       recoveryRate: 0,
+      profitLoss: 0,
     });
   }
 
@@ -218,11 +250,17 @@ function buildCompanyPnL(loans: Loan[], companies: Company[], period: ReportPeri
 
   return Array.from(map.values())
     .filter((e) => e.totalFunded > 0 || e.totalCollected > 0 || e.totalScheduled > 0)
-    .map((e) => ({
-      ...e,
-      outstanding: Math.max(0, e.totalScheduled - e.totalCollected),
-      recoveryRate: e.totalScheduled > 0 ? (e.totalCollected / e.totalScheduled) * 100 : 0,
-    }))
+    .map((e) => {
+      const accounting = companyAccounting.get(e.companyId);
+      const collected = accounting?.totalCollected ?? e.totalCollected;
+      return {
+        ...e,
+        totalCollected: collected,
+        outstanding: Math.max(0, e.totalScheduled - collected),
+        recoveryRate: e.totalScheduled > 0 ? (collected / e.totalScheduled) * 100 : 0,
+        profitLoss: accounting?.netProfit || 0,
+      };
+    })
     .sort((a, b) => b.totalFunded - a.totalFunded);
 }
 
@@ -261,6 +299,9 @@ export const PortfolioPnL: React.FC = () => {
   const [showCompany, setShowCompany] = useState(true);
   const [yearFilter, setYearFilter] = useState('all');
   const [manualReceipts, setManualReceipts] = useState<ManualReceipt[]>([]);
+  const [balanceSheetEntries, setBalanceSheetEntries] = useState<BalanceSheetEntry[]>([]);
+  const [journalVouchers, setJournalVouchers] = useState<JournalVoucher[]>([]);
+  const [selectedCompanyId, setSelectedCompanyId] = useState('all');
   const period = useReportPeriod();
 
   const loadManualReceipts = useCallback(async () => {
@@ -278,9 +319,53 @@ export const PortfolioPnL: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [loadManualReceipts]);
 
-  const pnl = useMemo(() => buildPnL(loans, companies, manualReceipts, period), [companies, loans, manualReceipts, period]);
+  useEffect(() => {
+    let cancelled = false;
+    const loadBalanceSheetInputs = async () => {
+      try {
+        const [balanceResponse, journalResponse] = await Promise.all([
+          fetch('/api/reports/balance-sheet', { cache: 'no-store' }),
+          fetch('/api/reports/journal-book', { cache: 'no-store' }),
+        ]);
+        const balanceJson = await balanceResponse.json().catch(() => ({}));
+        const journalJson = await journalResponse.json().catch(() => ({}));
+        if (cancelled) return;
+        if (balanceResponse.ok && balanceJson.success) setBalanceSheetEntries(balanceJson.data?.entries || []);
+        if (journalResponse.ok && journalJson.success) setJournalVouchers(journalJson.data?.vouchers || []);
+      } catch {
+        // The live loan/receipt data remains available if optional accounting inputs fail.
+      }
+    };
+    void loadBalanceSheetInputs();
+    return () => { cancelled = true; };
+  }, []);
+
+  const overallBalanceSheetAccounting = useMemo(
+    () => buildBalanceSheetAccounting(loans, manualReceipts, period, balanceSheetEntries, undefined, journalVouchers),
+    [balanceSheetEntries, journalVouchers, loans, manualReceipts, period],
+  );
+
+  const companyAccounting = useMemo(() => {
+    const result = new Map<string, ReturnType<typeof buildReportAccounting>>();
+    companies.forEach((company) => {
+      const scopedLoans = buildCompanyScopedLoans(loans, company);
+      const scopedReceipts = buildCompanyScopedReceipts(manualReceipts, loans, company);
+      const scopedEntries = buildCompanyScopedBalanceSheetEntries(balanceSheetEntries, company);
+      const scopedJournals = scopeJournalVouchers(journalVouchers, company.id);
+      const balanceSheetAccounting = buildBalanceSheetAccounting(scopedLoans, scopedReceipts, period, scopedEntries, company, scopedJournals);
+      result.set(company.id, reconcileWithBalanceSheet(
+        buildReportAccounting(scopedLoans, [company], scopedReceipts, period),
+        balanceSheetAccounting,
+      ));
+    });
+    return result;
+  }, [balanceSheetEntries, companies, journalVouchers, loans, manualReceipts, period]);
+
+  const pnl = useMemo(() => buildPnL(loans, companies, manualReceipts, period, overallBalanceSheetAccounting), [companies, loans, manualReceipts, overallBalanceSheetAccounting, period]);
   const allMonthly = useMemo(() => buildMonthlyPnL(loans, period), [loans, period]);
-  const companyPnL = useMemo(() => buildCompanyPnL(loans, companies, period), [loans, companies, period]);
+  const companyPnL = useMemo(() => buildCompanyPnL(loans, companies, period, companyAccounting), [loans, companies, period, companyAccounting]);
+  const selectedCompany = useMemo(() => companies.find((company) => company.id === selectedCompanyId) || null, [companies, selectedCompanyId]);
+  const selectedCompanyAccounting = selectedCompany ? companyAccounting.get(selectedCompany.id) : null;
 
   const availableYears = useMemo(
     () => Array.from(new Set(allMonthly.map((r) => r.monthKey.slice(0, 4)))).sort().reverse(),
@@ -341,13 +426,14 @@ export const PortfolioPnL: React.FC = () => {
     if (companyPnL.length) {
       autoTable(doc, {
         startY: 82,
-        head: [['Company', 'Type', 'Principal', 'Scheduled', 'Collected', 'Outstanding', 'Recovery %']],
+        head: [['Company', 'Type', 'Principal', 'Scheduled', 'Collected', 'Profit / Loss', 'Outstanding', 'Recovery %']],
         body: companyPnL.map((c) => [
           `${c.companyName} (${c.companyCode})`,
           c.isOutsideParty ? 'Outside Party' : 'ASR Own',
           pdfMoney(c.totalFunded),
           pdfMoney(c.totalScheduled),
           pdfMoney(c.totalCollected),
+          pdfMoney(c.profitLoss),
           pdfMoney(c.outstanding),
           `${c.recoveryRate.toFixed(1)}%`,
         ]),
@@ -431,6 +517,7 @@ export const PortfolioPnL: React.FC = () => {
           'Principal Funded': c.totalFunded,
           'Scheduled Return': c.totalScheduled,
           'Total Collected': c.totalCollected,
+          'Profit / Loss': c.profitLoss,
           'Outstanding': c.outstanding,
           'Recovery Rate (%)': c.recoveryRate.toFixed(2),
         }))
@@ -469,6 +556,22 @@ export const PortfolioPnL: React.FC = () => {
             </div>
           </div>
 
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#EEE8DE] pt-4">
+            <div>
+              <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-slate-500">Company P&amp;L view</p>
+              <p className="mt-1 text-[11px] text-slate-500">Overall P&amp;L remains available above; select a company for its balance-sheet-backed result.</p>
+            </div>
+            <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-[#FCFBF9] px-3 py-2 text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500">
+              Company
+              <select value={selectedCompanyId} onChange={(event) => setSelectedCompanyId(event.target.value)} className="min-w-[170px] bg-transparent text-xs font-bold normal-case tracking-normal text-[#701A35] outline-none">
+                <option value="all">Overall portfolio</option>
+                {companies.slice().sort((a, b) => a.name.localeCompare(b.name)).map((company) => (
+                  <option key={company.id} value={company.id}>{company.name} ({company.shortCode})</option>
+                ))}
+              </select>
+            </label>
+          </div>
+
           {/* P&L Summary Grid */}
           <div className="grid grid-cols-2 gap-3 border-t border-[#EEE8DE] pt-5 sm:grid-cols-3 lg:grid-cols-4">
             <PnLCard icon={<IndianRupee className="h-4 w-4" />} label="Total Portfolio (Repayable)" value={formatINR(pnl.totalPortfolio)} tone="amber" />
@@ -498,6 +601,21 @@ export const PortfolioPnL: React.FC = () => {
         </div>
       </section>
 
+      {selectedCompany && selectedCompanyAccounting && (
+        <section className="rounded-2xl border border-[#D8D5FF] bg-[#FAFAFF] p-4 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-indigo-500">Selected company result</p>
+              <h3 className="mt-1 text-sm font-bold text-slate-900">{selectedCompany.name} · Profit &amp; Loss</h3>
+            </div>
+            <div className={`text-xl font-bold tabular-nums ${selectedCompanyAccounting.netProfit >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+              {selectedCompanyAccounting.netProfit >= 0 ? '' : '−'}{formatINR(Math.abs(selectedCompanyAccounting.netProfit))}
+            </div>
+          </div>
+          <p className="mt-2 text-[11px] text-slate-500">This value is read from the same balance-sheet accounting source used for the overall report.</p>
+        </section>
+      )}
+
       {/* Company-wise Breakdown */}
       {companyPnL.length > 0 && (
         <section className="overflow-hidden rounded-3xl border border-[#E7DFD2] bg-white shadow-[0_12px_32px_rgba(58,34,22,0.04)]">
@@ -520,9 +638,10 @@ export const PortfolioPnL: React.FC = () => {
                     <th className="w-[10%] px-4 py-3 text-left">Type</th>
                     <th className="w-[14%] px-4 py-3 text-right">Principal</th>
                     <th className="w-[14%] px-4 py-3 text-right">Scheduled</th>
-                    <th className="w-[16%] px-4 py-3 text-right">Collected</th>
-                    <th className="w-[16%] px-4 py-3 text-right">Outstanding</th>
-                    <th className="w-[16%] px-4 py-3">Recovery %</th>
+                    <th className="w-[13%] px-4 py-3 text-right">Collected</th>
+                    <th className="w-[14%] px-4 py-3 text-right">Profit / Loss</th>
+                    <th className="w-[14%] px-4 py-3 text-right">Outstanding</th>
+                    <th className="w-[14%] px-4 py-3">Recovery %</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -544,6 +663,7 @@ export const PortfolioPnL: React.FC = () => {
                       <td className="px-4 py-3 text-right font-semibold text-slate-700">{formatINR(c.totalFunded)}</td>
                       <td className="px-4 py-3 text-right font-semibold text-slate-700">{formatINR(c.totalScheduled)}</td>
                       <td className="px-4 py-3 text-right font-semibold text-emerald-700">{formatINR(c.totalCollected)}</td>
+                      <td className={`px-4 py-3 text-right font-bold ${c.profitLoss >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>{c.profitLoss >= 0 ? '' : '−'}{formatINR(Math.abs(c.profitLoss))}</td>
                       <td className="px-4 py-3 text-right font-semibold text-[#245B9B]">{formatINR(c.outstanding)}</td>
                       <td className="px-4 py-4">
                         <div className="flex items-center gap-2">

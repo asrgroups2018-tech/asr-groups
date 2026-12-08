@@ -8,8 +8,9 @@ import * as XLSX from 'xlsx';
 import { useApp } from '@/lib/store';
 import { APP_BRAND } from '@/lib/branding';
 import { formatINR } from '@/lib/utils/formatCurrency';
-import { dateKey } from './CollectionsView';
+import { companyLoanShare, dateKey } from './CollectionsView';
 import type { DateRange, Period } from './CollectionsView';
+import type { Company } from '@/lib/types';
 
 const fmtDate = (v: string) => {
   const d = new Date(`${dateKey(v)}T00:00:00`);
@@ -44,8 +45,8 @@ const STATUS_COLORS: Record<string, string> = {
 };
 const statusColor = (s: string) => STATUS_COLORS[s] || 'bg-slate-50 text-slate-600 border-slate-200';
 
-export const ExpenseRegister: React.FC<{ dateRange: DateRange; period: Period; periodLabel: string }> = ({
-  dateRange, periodLabel,
+export const ExpenseRegister: React.FC<{ dateRange: DateRange; period: Period; periodLabel: string; selectedCompany?: Company | null }> = ({
+  dateRange, periodLabel, selectedCompany,
 }) => {
   const { loans, companies, isLoading, showToast, systemSettings } = useApp();
   const [query, setQuery] = useState('');
@@ -68,9 +69,20 @@ export const ExpenseRegister: React.FC<{ dateRange: DateRange; period: Period; p
       const startDate = dateKey(loan.startDate || '');
       if (!isAllTime && (!startDate || startDate < from || startDate > to)) continue;
 
-      const totalAmount = Number(loan.totalAmount || 0);
-      const interestAmount = Number(loan.interestAmount || 0);
-      const disbursedAmount = loan.isOpeningBalanceOnly
+      const portfolioTotalAmount = Number(loan.totalAmount || 0);
+      const portfolioInterestAmount = Number(loan.interestAmount || 0);
+      const selectedSplit = selectedCompany
+        ? (loan.splits || []).find((split) => split.companyId === selectedCompany.id || split.companyCode.toUpperCase() === selectedCompany.shortCode.toUpperCase())
+        : null;
+      if (selectedCompany && !selectedSplit) continue;
+      const splitRatio = selectedSplit
+        ? (portfolioTotalAmount > 0 ? Number(selectedSplit.splitAmount || 0) / portfolioTotalAmount : Number(selectedSplit.splitPercent || 0) / 100)
+        : 1;
+      const totalAmount = portfolioTotalAmount * splitRatio;
+      const interestAmount = portfolioInterestAmount * splitRatio;
+      const disbursedAmount = selectedCompany
+        ? companyLoanShare(loan, selectedCompany)
+        : loan.isOpeningBalanceOnly
         ? 0
         : loan.disbursedAmount != null
           ? Number(loan.disbursedAmount)
@@ -78,10 +90,10 @@ export const ExpenseRegister: React.FC<{ dateRange: DateRange; period: Period; p
 
       // Company splits
       const compCells: { name: string; amount: number }[] = [];
-      const splits = (loan as any).splits || [];
+      const splits = selectedCompany ? (selectedSplit ? [selectedSplit] : []) : (loan as any).splits || [];
       for (const sp of splits) {
-        const cName = companyMap.get(sp.companyId) || sp.companyId || 'Unknown';
-        compCells.push({ name: cName, amount: Number(sp.splitAmount || 0) });
+        const cName = selectedCompany?.name || companyMap.get(sp.companyId) || sp.companyId || 'Unknown';
+        compCells.push({ name: cName, amount: selectedCompany ? disbursedAmount : Number(sp.splitAmount || 0) });
       }
       if (compCells.length === 0 && disbursedAmount > 0) {
         compCells.push({ name: 'Own Funds', amount: disbursedAmount });
@@ -112,7 +124,7 @@ export const ExpenseRegister: React.FC<{ dateRange: DateRange; period: Period; p
 
     result.sort((a, b) => a.disbursedDate.localeCompare(b.disbursedDate));
     return result.map((r, i) => ({ ...r, sNo: i + 1 }));
-  }, [loans, companies, companyMap, dateRange]);
+  }, [loans, companies, companyMap, dateRange, selectedCompany]);
 
   const allCompanies = useMemo(() =>
     Array.from(new Set(rows.map((r) => r.primaryCompany))).sort(),

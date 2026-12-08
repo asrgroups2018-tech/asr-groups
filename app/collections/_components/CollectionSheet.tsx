@@ -18,8 +18,9 @@ import { useApp } from '@/lib/store';
 import { APP_BRAND } from '@/lib/branding';
 import { formatINR } from '@/lib/utils/formatCurrency';
 import { getTodayIsoDate } from '@/components/ui/DatePicker';
-import { isPaid, isBounce, dateKey } from './CollectionsView';
+import { companyInstallmentShare, isPaid, isBounce, dateKey } from './CollectionsView';
 import type { DateRange, Period } from './CollectionsView';
+import type { Company } from '@/lib/types';
 import { CustomSelect } from '@/components/ui/CustomSelect';
 
 const fmtDate = (v: string) => {
@@ -70,8 +71,8 @@ const ROW_BG: Record<PayStatus, string> = {
   Pending: '',
 };
 
-export const CollectionSheet: React.FC<{ dateRange: DateRange; period: Period; periodLabel: string }> = ({
-  dateRange, periodLabel,
+export const CollectionSheet: React.FC<{ dateRange: DateRange; period: Period; periodLabel: string; selectedCompany?: Company | null }> = ({
+  dateRange, periodLabel, selectedCompany,
 }) => {
   const { loans, isLoading, showToast, systemSettings } = useApp();
   const today = useMemo(() => getTodayIsoDate(), []);
@@ -95,7 +96,8 @@ export const CollectionSheet: React.FC<{ dateRange: DateRange; period: Period; p
           if (!checkDate || checkDate < from || checkDate > to) continue;
         }
 
-        const due = Number(inst.amountDue || 0);
+        const due = companyInstallmentShare(loan, inst, selectedCompany);
+        if (due <= 0) continue;
         const paid = isPaid(inst.status);
         const bounce = isBounce(inst.status);
         const dDate = dateKey(inst.dueDate || '');
@@ -133,7 +135,7 @@ export const CollectionSheet: React.FC<{ dateRange: DateRange; period: Period; p
     });
 
     return result.map((r, i) => ({ ...r, sNo: i + 1 }));
-  }, [loans, dateRange, dateMode, today]);
+  }, [loans, dateRange, dateMode, selectedCompany, today]);
 
   const allModes = useMemo(() =>
     Array.from(new Set(rows.filter((r) => r.mode).map((r) => r.mode))).sort(),
