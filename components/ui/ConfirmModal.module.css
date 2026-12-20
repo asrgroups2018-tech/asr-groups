@@ -1,0 +1,161 @@
+.confirmDialog {
+  position: relative;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  box-shadow:
+    0 24px 56px rgba(15, 23, 42, 0.22),
+    0 0 0 1px rgba(197, 160, 89, 0.14);
+}
+
+.confirmDialog::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, #9f1239, #c5a059, #701a35);
+  z-index: 2;
+}
+
+:global(html[data-theme='dark']) .confirmDialog {
+  background: linear-gradient(180deg, #17121e 0%, #111520 100%);
+  border-color: rgba(238, 216, 161, 0.24);
+  box-shadow:
+    0 28px 64px rgba(0, 0, 0, 0.65),
+    0 0 36px rgba(190, 18, 60, 0.14);
+}
+
+.dialogHeader {
+  border-bottom: 1px solid var(--border);
+}
+
+.headerDanger {
+  background: linear-gradient(135deg, rgba(190, 18, 60, 0.08) 0%, var(--surface) 100%);
+}
+
+.headerWarning {
+  background: linear-gradient(135deg, rgba(217, 119, 6, 0.09) 0%, var(--surface) 100%);
+}
+
+.headerInfo {
+  background: linear-gradient(135deg, rgba(112, 26, 53, 0.08) 0%, var(--surface) 100%);
+}
+
+:global(html[data-theme='dark']) .dialogHeader {
+  border-bottom-color: rgba(255, 255, 255, 0.08);
+}
+
+:global(html[data-theme='dark']) .headerDanger {
+  background: linear-gradient(135deg, rgba(159, 18, 57, 0.26) 0%, rgba(23, 18, 30, 0.92) 100%);
+}
+
+:global(html[data-theme='dark']) .headerWarning {
+  background: linear-gradient(135deg, rgba(180, 83, 9, 0.22) 0%, rgba(23, 18, 30, 0.92) 100%);
+}
+
+:global(html[data-theme='dark']) .headerInfo {
+  background: linear-gradient(135deg, rgba(112, 26, 53, 0.24) 0%, rgba(23, 18, 30, 0.92) 100%);
+}
+
+.iconBadgeDanger {
+  background: rgba(190, 18, 60, 0.1);
+  border-color: rgba(190, 18, 60, 0.28);
+  color: #be123c;
+}
+
+:global(html[data-theme='dark']) .iconBadgeDanger {
+  background: rgba(244, 63, 94, 0.16);
+  border-color: rgba(253, 164, 175, 0.34);
+  color: #fda4af;
+}
+
+.iconBadgeWarning {
+  background: rgba(217, 119, 6, 0.1);
+  border-color: rgba(217, 119, 6, 0.28);
+  color: #b45309;
+}
+
+:global(html[data-theme='dark']) .iconBadgeWarning {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(252, 211, 77, 0.32);
+  color: #fcd34d;
+}
+
+.iconBadgeInfo {
+  background: rgba(37, 99, 235, 0.1);
+  border-color: rgba(37, 99, 235, 0.25);
+  color: #1d4ed8;
+}
+
+:global(html[data-theme='dark']) .iconBadgeInfo {
+  background: rgba(99, 102, 241, 0.18);
+  border-color: rgba(165, 180, 252, 0.32);
+  color: #a5b4fc;
+}
+
+.summaryBox {
+  background: var(--surface-muted);
+  border: 1px solid var(--border-strong);
+}
+
+:global(html[data-theme='dark']) .summaryBox {
+  background: rgba(255, 255, 255, 0.035);
+  border-color: rgba(238, 216, 161, 0.18);
+}
+
+.warningBanner {
+  background: rgba(245, 158, 11, 0.09);
+  border: 1px solid rgba(217, 119, 6, 0.3);
+  color: #78350f;
+}
+
+:global(html[data-theme='dark']) .warningBanner {
+  background: rgba(245, 158, 11, 0.1);
+  border-color: rgba(251, 191, 36, 0.28);
+  color: #fde68a;
+}
+
+.dialogFooter {
+  background: var(--surface-muted);
+  border-top: 1px solid var(--border);
+}
+
+:global(html[data-theme='dark']) .dialogFooter {
+  background: rgba(9, 12, 18, 0.65);
+  border-top-color: rgba(255, 255, 255, 0.08);
+}
+
+.cancelBtn {
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  color: var(--foreground);
+}
+
+.cancelBtn:hover:not(:disabled) {
+  background: var(--surface-subtle);
+  border-color: rgba(197, 160, 89, 0.5);
+}
+
+:global(html[data-theme='dark']) .cancelBtn {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #e2e8f0;
+}
+
+:global(html[data-theme='dark']) .cancelBtn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(238, 216, 161, 0.35);
+}
+
+.dangerConfirmBtn {
+  background: linear-gradient(135deg, #e11d48 0%, #be123c 100%);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  box-shadow: 0 4px 14px rgba(190, 18, 60, 0.32);
+}
+
+.dangerConfirmBtn:hover:not(:disabled) {
+  filter: brightness(1.08);
+  box-shadow: 0 6px 18px rgba(225, 29, 72, 0.4);
+}

@@ -1,12 +1,14 @@
 'use client';
 
 import React, { useCallback, useMemo, useRef } from 'react';
-import { CheckCircle2, AlertCircle } from 'lucide-react';
+import { CheckCircle2, AlertCircle, RotateCcw } from 'lucide-react';
 import { Company } from '@/lib/types';
+import { useTheme } from '@/components/providers/ThemeProvider';
 import { numberToIndianWords } from '@/lib/utils/numberToWords';
 import { formatIndianCommas } from '@/lib/utils/numberToWords';
 import { DatePicker } from '@/components/ui/DatePicker';
 import { DraftNumberInput } from '@/components/ui/DraftNumberInput';
+import styles from '../NewLoanModal.module.css';
 
 export interface ScheduleStepRow {
   seqNo: number;
@@ -56,6 +58,7 @@ export const ScheduleStep: React.FC<ScheduleStepProps> = ({
   isScheduledTotalBalanced,
   isStep4Valid,
 }) => {
+  const { theme } = useTheme();
   const cellRefs = useRef(new Map<string, HTMLInputElement>());
   const cellKeys = useMemo(
     () => scheduleRows.flatMap((row) => [
@@ -81,46 +84,47 @@ export const ScheduleStep: React.FC<ScheduleStepProps> = ({
   }, [cellKeys]);
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between text-xs">
-        <span className="text-slate-400">
+    <div className="space-y-2.5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+        <span className={`${styles.nlMuted} leading-snug min-w-0`}>
           Edit individual installment amounts, due dates, or company cells below. Row company splits automatically recalculate when changing installment amount.
         </span>
         <button
           type="button"
           onClick={generateInitialSchedule}
-          className="px-2.5 py-1 bg-[#240F1D] border border-[#3D1A2C] text-[#C5A059] rounded hover:bg-white/5 text-[11px] font-mono cursor-pointer"
+          className={`${styles.resetScheduleBtn} px-3 py-1.5 rounded-lg text-[11px] font-mono font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-auto`}
         >
+          <RotateCcw className="w-3.5 h-3.5 shrink-0" />
           Reset Schedule
         </button>
       </div>
 
       {/* Schedule Table */}
-      <div className="border border-[#3D1A2C] rounded-xl overflow-hidden bg-[#160810]">
-        <table className="w-full table-fixed text-left border-collapse text-xs">
+      <div className={`${styles.nlTableWrap} rounded-xl overflow-x-auto shadow-sm`}>
+        <table className="w-full min-w-[740px] table-fixed text-left border-collapse text-xs">
           <thead>
-            <tr className="bg-[#240F1D] border-b border-[#3D1A2C] text-slate-300 font-mono">
-              <th className="p-2 w-[5%] text-center">#</th>
-              <th className="p-2 w-[16%]">Due Date</th>
-              <th className="p-2 w-[15%] text-right font-bold text-[#EED8A1]">Installment (₹)</th>
+            <tr className={`${styles.nlTableHead} divide-x ${styles.nlTableDivider} font-mono`}>
+              <th className="px-2 py-1.5 w-[44px] text-center">#</th>
+              <th className="px-2 py-1.5 w-[158px]">Due Date</th>
+              <th className={`${styles.nlHeading} px-2 py-1.5 w-[118px] text-right font-bold`}>Installment (₹)</th>
               {selectedCompanies.map((c) => (
-                <th key={c.id} className="p-2 font-bold text-[#EED8A1] text-right align-bottom">
-                  <div className="text-[10px] font-bold text-white leading-tight break-words">{c.name}</div>
-                  <div className={`text-[9px] font-mono font-semibold mt-0.5 ${c.isOutsideParty ? 'text-purple-300' : 'text-emerald-300'}`}>
+                <th key={c.id} className="px-2 py-1.5 font-bold text-right align-bottom">
+                  <div className={`${styles.nlTextStrong} text-[10px] font-bold leading-tight break-words`}>{c.name}</div>
+                  <div className={`text-[9px] font-mono font-semibold mt-0.5 ${c.isOutsideParty ? styles.nlPurpleText : styles.nlEmeraldText}`}>
                     {c.shortCode}
                   </div>
                 </th>
               ))}
-              <th className="p-2 w-[8%] text-center">Status</th>
+              <th className="px-2 py-1.5 w-[72px] text-center">Status</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-[#2C1420]">
+          <tbody className={`divide-y ${styles.nlTableDivider}`}>
             {scheduleRows.map((row, idx) => {
               const bal = rowBalances[idx];
               return (
-                <tr key={row.seqNo} className="hover:bg-white/5 font-mono">
-                  <td className="p-1.5 text-center text-slate-500 font-bold">{row.seqNo}</td>
-                  <td className="p-1.5">
+                <tr key={row.seqNo} className={`hover:bg-[#C5A059]/8 divide-x ${styles.nlTableDivider} font-mono transition-colors`}>
+                  <td className={`${styles.nlMuted} px-1.5 py-1 text-center font-bold`}>{row.seqNo}</td>
+                  <td className="px-1.5 py-1">
                     <DatePicker
                       value={row.dueDate}
                       onChange={(newDate) => {
@@ -128,43 +132,46 @@ export const ScheduleStep: React.FC<ScheduleStepProps> = ({
                           prev.map((r) => (r.seqNo === row.seqNo ? { ...r, dueDate: newDate } : r))
                         );
                       }}
-                      theme="dark"
+                      theme={theme}
                       size="sm"
                       compact={true}
+                      className="w-full"
                     />
                   </td>
-                  <td className="p-1.5">
+                  <td className="px-1.5 py-1">
                     <DraftNumberInput
                       value={row.amountDue}
                       onCommit={(value) => handleRowAmountChange(row.seqNo, value)}
                       onEnter={() => focusNextCell(`${row.seqNo}:amount`)}
                       registerRef={registerCell(`${row.seqNo}:amount`)}
-                      className="w-full min-w-0 bg-[#240F1D] border border-[#3D1A2C] rounded px-1.5 py-1 text-[11px] font-bold text-right text-[#EED8A1]"
+                      showAmountWords={true}
+                      className={`${styles.nlInput} w-full min-w-0 rounded px-1.5 py-1 text-[11px] font-bold text-right`}
                     />
                   </td>
                   {selectedCompanies.map((c) => {
                     const val = row.companySplits[c.shortCode] || 0;
                     return (
-                      <td key={c.id} className="p-1.5">
+                      <td key={c.id} className="px-1.5 py-1">
                         <DraftNumberInput
                           value={val}
                           onCommit={(value) => handleCellSplitChange(row.seqNo, c.shortCode, value)}
                           onEnter={() => focusNextCell(`${row.seqNo}:${c.shortCode}`)}
                           registerRef={registerCell(`${row.seqNo}:${c.shortCode}`)}
-                          className="w-full min-w-0 bg-[#1F0B18] border border-[#3D1A2C] rounded px-1.5 py-1 text-[11px] text-right text-slate-200 font-semibold"
+                          showAmountWords={true}
+                          className={`${styles.nlInputSubtle} w-full min-w-0 rounded px-1.5 py-1 text-[11px] text-right font-semibold`}
                         />
                       </td>
                     );
                   })}
-                  <td className="p-1.5 text-center">
+                  <td className="px-1.5 py-1 text-center">
                     {bal?.isBalanced ? (
-                      <span className="inline-block px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-500/30 text-[10px]">
+                      <span className={`${styles.nlStatusOk} inline-block px-1.5 py-0.5 rounded border text-[10px] font-bold`}>
                         OK
                       </span>
                     ) : (
                       <span
                         title={`Row split mismatch: Diff ₹${formatIndianCommas(bal?.diff)}`}
-                        className="inline-block px-1.5 py-0.5 rounded bg-rose-950 text-rose-400 border border-rose-500/30 text-[10px]"
+                        className={`${styles.nlStatusErr} inline-block px-1.5 py-0.5 rounded border text-[10px] font-bold`}
                       >
                         {bal?.diff > 0
                           ? `+₹${formatIndianCommas(bal?.diff)}`
@@ -178,11 +185,12 @@ export const ScheduleStep: React.FC<ScheduleStepProps> = ({
           </tbody>
 
           {/* Schedule Column Totals Footer */}
-          <tfoot className="bg-[#240F1D] border-t-2 border-[#C5A059]/40 font-mono text-xs font-bold text-slate-200">
-            <tr>
-              <td className="p-1.5 text-center text-slate-400">TOTAL</td>
-              <td className="p-1.5 text-slate-400 font-normal">{scheduleRows.length} EMIs</td>
-              <td className="p-1.5 text-right font-extrabold text-[#EED8A1]">
+          <tfoot className={`${styles.nlTableFoot} font-mono text-xs font-bold`}>
+            <tr className={`divide-x ${styles.nlTableDivider}`}>
+              <td colSpan={2} className={`${styles.nlHeading} px-2 py-1.5 text-left font-extrabold tracking-wide whitespace-nowrap`}>
+                TOTAL · {scheduleRows.length} {scheduleRows.length === 1 ? 'EMI' : 'EMIs'}
+              </td>
+              <td className={`${styles.nlHeading} px-2 py-1.5 text-right font-extrabold tabular-nums`}>
                 ₹{scheduledTotal.toLocaleString('en-IN')}
               </td>
               {selectedCompanies.map((c) => {
@@ -191,12 +199,12 @@ export const ScheduleStep: React.FC<ScheduleStepProps> = ({
                   0
                 );
                 return (
-                  <td key={c.id} className="p-1.5 text-right font-bold text-amber-300">
+                  <td key={c.id} className={`${styles.nlGoldText} px-1.5 py-1.5 text-right font-bold tabular-nums`}>
                     ₹{compSum.toLocaleString('en-IN')}
                   </td>
                 );
               })}
-              <td className="p-1.5 text-center text-[10px] text-emerald-400">
+              <td className={`${styles.nlEmeraldText} px-1.5 py-1.5 text-center text-[10px] font-bold`}>
                 {isStep4Valid ? '✓ BAL' : 'DIFF'}
               </td>
             </tr>
@@ -206,25 +214,23 @@ export const ScheduleStep: React.FC<ScheduleStepProps> = ({
 
       {/* Step 4 Live Running Totals Bar */}
       <div
-        className={`p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 font-mono text-xs ${
-          isStep4Valid
-            ? 'bg-emerald-950/25 border-emerald-500/40 text-emerald-400'
-            : 'bg-rose-950/25 border-rose-500/40 text-rose-400'
+        className={`px-3 py-2 rounded-xl border flex flex-wrap items-center justify-between gap-2 font-mono text-xs ${
+          isStep4Valid ? styles.nlStatusOk : styles.nlStatusErr
         }`}
       >
         <div className="flex min-w-0 items-start gap-2">
           {isStep4Valid ? (
-            <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+            <CheckCircle2 className="w-5 h-5 shrink-0" />
           ) : (
-            <AlertCircle className="w-5 h-5 text-rose-400 shrink-0" />
+            <AlertCircle className="w-5 h-5 shrink-0" />
           )}
           <div className="min-w-0">
             <span className="font-bold block flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
               <span>
                 Scheduled Total:{' '}
                 <strong
-                  title={numberToIndianWords(scheduledTotal)}
-                  className="underline decoration-dotted cursor-help text-[#EED8A1]"
+                  aria-label={numberToIndianWords(scheduledTotal)}
+                  className={`${styles.nlHeading} underline decoration-dotted cursor-default`}
                 >
                   ₹{scheduledTotal.toLocaleString('en-IN')}
                 </strong>
@@ -232,14 +238,14 @@ export const ScheduleStep: React.FC<ScheduleStepProps> = ({
               <span>
                 vs Loan Total:{' '}
                 <strong
-                  title={numberToIndianWords(totalAmount)}
-                  className="underline decoration-dotted cursor-help text-[#EED8A1]"
+                  aria-label={numberToIndianWords(totalAmount)}
+                  className={`${styles.nlHeading} underline decoration-dotted cursor-default`}
                 >
                   ₹{totalAmount.toLocaleString('en-IN')}
                 </strong>
               </span>
             </span>
-            <span className="text-[11px] opacity-80 mt-0.5 block font-sans">
+            <span className="text-[11px] opacity-85 mt-0.5 block font-sans">
               {isStep4Valid
                 ? 'All installments and company splits are perfectly balanced.'
                 : !isScheduledTotalBalanced
@@ -248,7 +254,7 @@ export const ScheduleStep: React.FC<ScheduleStepProps> = ({
             </span>
           </div>
         </div>
-        <span className="font-bold text-xs uppercase px-2.5 py-1 rounded bg-black/40 border border-current">
+        <span className={`${styles.nlBalancedBadge} font-bold text-xs uppercase px-2.5 py-1 rounded border border-current`}>
           {isStep4Valid ? 'BALANCED' : 'REBALANCE REQUIRED'}
         </span>
       </div>

@@ -3,6 +3,7 @@
 import { ModalFrame } from '@/components/ui/ModalFrame';
 
 import React, { useState, useMemo, useEffect, useRef } from 'react';
+import styles from './EditLoanExcelModal.module.css';
 import { useApp } from '@/lib/store';
 import { useTheme } from '@/components/providers/ThemeProvider';
 import { Loan, AppStatus, LoanStatus, RepaymentFrequency } from '@/lib/types';
@@ -342,6 +343,7 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
   // Column View Filter
   const [categoryFilter, setCategoryFilter] = useState<'ALL' | 'SELECTED_ONLY' | 'ASR_ONLY' | 'OUTSIDE_ONLY'>('SELECTED_ONLY');
   const [isPropsExpanded, setIsPropsExpanded] = useState(false);
+  const [isDesktopDetailsOpen, setIsDesktopDetailsOpen] = useState(true);
   const gridCellRefs = useRef(new Map<string, HTMLInputElement>());
 
   // Capital limit for the current loan
@@ -895,35 +897,48 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
   const remainingDiff = capitalAmount - totalLoanAmount;
 
   return (
-    <ModalFrame onClose={onClose} dismissible={!(isSaving)} className="fixed inset-0 z-50 flex items-center justify-center p-1 sm:p-4 bg-black/80 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="loan-spreadsheet-modal bg-[#FAF8F5] rounded-2xl border border-[#D0C8B8] shadow-2xl w-full max-w-[99vw] h-[98vh] sm:h-[96vh] flex flex-col overflow-hidden motion-modal">
+    <ModalFrame onClose={onClose} dismissible={!(isSaving)} className="fixed inset-0 z-50 flex items-center justify-center p-1.5 sm:p-4 bg-black/80 backdrop-blur-xs animate-in fade-in duration-150">
+      <div className={`${styles.modalShell} loan-spreadsheet-modal rounded-2xl w-full max-w-[99vw] h-[97vh] sm:h-[96vh] flex flex-col overflow-hidden motion-modal`}>
         {/* ─── Excel Modal Top Toolbar ─── */}
-        <div className="p-3 sm:p-4 bg-white border-b border-[#D0C8B8] flex flex-col md:flex-row md:items-center justify-between gap-2.5 sm:gap-3 shrink-0">
-          <div className="flex items-start sm:items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-[#701A35]/10 border border-[#701A35]/20 flex items-center justify-center text-[#701A35] shrink-0 mt-0.5 sm:mt-0">
+        <div className={`${styles.modalHeader} p-3 sm:px-5 sm:py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-2.5 sm:gap-3 shrink-0`}>
+          <div className="flex items-start sm:items-center gap-2.5 min-w-0 flex-1">
+            <div className={`${styles.headerIconBox} w-8 h-8 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center shrink-0 mt-0.5 sm:mt-0`}>
               <FileSpreadsheet className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-                <h2 className="text-sm sm:text-base font-bold text-slate-900 font-serif truncate max-w-[220px] sm:max-w-none" title={loan.customerName}>
-                  Spreadsheet: {loan.customerName}
-                </h2>
-                <span className="font-mono text-[10px] sm:text-xs font-bold px-2 py-0.5 rounded bg-[#701A35] text-white shrink-0">
-                  {loan.codeNo || loan.id}
-                </span>
-                <span className="font-mono text-[10px] sm:text-xs font-bold px-2.5 py-0.5 rounded-lg bg-amber-100 text-amber-950 border border-amber-300 flex items-center gap-1 shrink-0 shadow-2xs">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap min-w-0 flex-1">
+                  <h2 className="text-sm sm:text-base font-bold text-slate-900 font-serif leading-snug break-words" title={loan.customerName}>
+                    Spreadsheet: {loan.customerName}
+                  </h2>
+                  <span className="font-mono text-[10px] sm:text-xs font-bold px-2 py-0.5 rounded bg-[#701A35] text-white shrink-0">
+                    {loan.codeNo || loan.id}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="md:hidden p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer shrink-0"
+                  aria-label="Close modal"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1.5 flex-wrap mt-1.5">
+                <span className="font-mono text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded-md bg-amber-100 text-amber-950 border border-amber-300 flex items-center gap-1 shrink-0 shadow-2xs">
                   <span className="text-amber-800">Capital:</span>
                   <MoneyDisplay amount={capitalAmount} size="xs" amountClassName="text-amber-950 font-bold" />
                 </span>
 
                 {totalPaidAmount > 0 && (
-                  <span className="font-mono text-[10px] sm:text-xs font-bold px-2.5 py-0.5 rounded-lg bg-emerald-100 text-emerald-950 border border-emerald-300 flex items-center gap-1 shrink-0 shadow-2xs transition-all animate-in fade-in duration-150">
+                  <span className="font-mono text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-950 border border-emerald-300 flex items-center gap-1 shrink-0 shadow-2xs transition-all animate-in fade-in duration-150">
                     <span className="text-emerald-800">Paid:</span>
                     <MoneyDisplay amount={totalPaidAmount} size="xs" amountClassName="text-emerald-950 font-bold" />
                   </span>
                 )}
 
-                <span className={`font-mono text-[10px] sm:text-xs font-bold px-2.5 py-0.5 rounded-lg border flex items-center gap-1 shrink-0 shadow-2xs transition-all duration-150 ${
+                <span className={`font-mono text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded-md border flex items-center gap-1 shrink-0 shadow-2xs transition-all duration-150 ${
                   totalPendingAmount === 0
                     ? 'bg-emerald-100 text-emerald-950 border-emerald-300'
                     : 'bg-rose-100 text-rose-950 border-rose-300'
@@ -937,40 +952,44 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                 </span>
 
                 {openingBalance > 0 && (
-                  <span className="font-mono text-[10px] sm:text-xs font-bold px-2.5 py-0.5 rounded-lg bg-blue-50 text-blue-950 border border-blue-200 flex items-center gap-1 shrink-0 shadow-2xs">
+                  <span className="font-mono text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded-md bg-blue-50 text-blue-950 border border-blue-200 flex items-center gap-1 shrink-0 shadow-2xs">
                     <span className="text-blue-800">Opening {openingBalanceType === 'CREDIT' ? 'Cr' : 'Dr'}:</span>
                     <MoneyDisplay amount={openingBalance} size="xs" amountClassName="text-blue-950 font-bold" />
                   </span>
                 )}
               </div>
-              <p className="text-[10px] sm:text-[11px] text-slate-500 font-mono mt-0.5 hidden sm:block">
+
+              <p className="text-[10px] sm:text-[11px] text-slate-500 font-mono mt-1 hidden lg:block">
                 Capital Limit: ₹{capitalAmount.toLocaleString('en-IN')} ({numberToIndianWords(capitalAmount)}) • Paid: ₹{totalPaidAmount.toLocaleString('en-IN')} ({paidRowsCount} Paid) • Pending: ₹{totalPendingAmount.toLocaleString('en-IN')} ({pendingRowsCount} EMIs) • Atomic Sync
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 self-end md:self-auto shrink-0">
+          <div className="grid grid-cols-2 md:flex items-center gap-2 shrink-0 w-full md:w-auto">
             <button
+              type="button"
               onClick={handleAddRow}
-              className="px-2.5 sm:px-3.5 py-1.5 sm:py-2 bg-white border border-[#D0C8B8] hover:bg-[#FAF8F5] text-slate-800 text-xs font-bold rounded-lg shadow-2xs flex items-center gap-1 transition-all cursor-pointer btn-press whitespace-nowrap"
+              className={`${styles.insertRowBtn} px-3 sm:px-3.5 py-2 text-xs font-bold rounded-xl shadow-2xs flex items-center justify-center gap-1.5 cursor-pointer btn-press whitespace-nowrap`}
             >
-              <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#701A35]" />
+              <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#C5A059]" />
               <span>Insert Row</span>
             </button>
 
             <button
+              type="button"
               onClick={handleSave}
               disabled={isSaveDisabled}
               title={validationError || 'Save loan changes'}
-              className="px-3 sm:px-5 py-1.5 sm:py-2 bg-[#701A35] hover:bg-[#5C142B] text-white text-xs font-bold rounded-lg shadow-xs flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed btn-press whitespace-nowrap"
+              className={`${styles.saveSyncBtn} px-3 sm:px-5 py-2 text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed btn-press whitespace-nowrap`}
             >
               <Save className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-200" />
               <span>{isSaving ? 'Saving...' : 'Save & Sync'}</span>
             </button>
 
             <button
+              type="button"
               onClick={onClose}
-              className="p-1.5 sm:p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer btn-press"
+              className="hidden md:inline-flex p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer btn-press"
               aria-label="Close modal"
             >
               <X className="w-5 h-5" />
@@ -1000,225 +1019,258 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
           </div>
         )}
 
+        {/* ─── Unified Scrollable Workspace (Details + Filter + Full-Height Table) ─── */}
+        <div className={styles.workspaceScroll}>
         {/* ─── Mobile Properties Bar Collapsible Toggle ─── */}
-        <div className="sm:hidden px-3.5 py-2 bg-[#FDFCFA] border-b border-[#D0C8B8] flex items-center justify-between">
+        <div className={`sm:hidden px-3.5 py-2 ${styles.mobilePropsBar} flex items-center justify-between gap-2`}>
           <button
             type="button"
             onClick={() => setIsPropsExpanded(!isPropsExpanded)}
-            className="flex items-center gap-1 text-xs font-bold text-[#701A35]"
+            className="flex items-center gap-1.5 text-xs font-bold text-[#701A35] cursor-pointer whitespace-nowrap"
           >
-            <span>{isPropsExpanded ? '▲ Hide Loan Info' : '▼ Edit Loan Info (Borrower, Dates, Status)'}</span>
+            <span>{isPropsExpanded ? '▲ Hide Loan Info' : '▼ Loan Details & Summary'}</span>
           </button>
-          <span className="text-[10px] font-mono text-slate-500 truncate max-w-[140px]">{customerName}</span>
+          <span className="text-[10px] font-mono text-slate-400 truncate max-w-[140px]">
+            {loan.codeNo ? `${loan.codeNo} · ` : ''}{place || 'CHENNAI'}
+          </span>
         </div>
 
-        {/* ─── Excel Metadata Properties Bar ─── */}
-        <div className={`${isPropsExpanded ? 'grid' : 'hidden sm:grid'} px-3.5 sm:px-5 py-3 bg-[#FDFCFA] border-b border-[#D0C8B8] grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 2xl:grid-cols-12 gap-2.5 sm:gap-3 text-xs shrink-0 max-h-[35vh] sm:max-h-none overflow-y-auto [&>div>label]:mb-1 [&>div>label]:flex [&>div>label]:h-9 [&>div>label]:items-end [&>div>label]:leading-tight [&>div>input]:h-9`}>
-          <div className="col-span-2 sm:col-span-2 lg:col-span-1 2xl:col-span-2">
-            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1 font-mono">
-              Borrower Name *
-            </label>
-            <input
-              type="text"
-              value={customerName}
-              onChange={(e) => setCustomerName(e.target.value)}
-              className="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white font-bold text-slate-900 focus:outline-2 focus:outline-[#701A35] text-xs uppercase"
-            />
-          </div>
+        {/* ─── Structured 2-Card Executive Metadata Grid ─── */}
+        <div className={`${styles.metaSection} ${styles.metaControlWrap} ${styles.metaTwoCardsGrid} ${isPropsExpanded ? '' : styles.metaHiddenMobile} ${!isDesktopDetailsOpen ? styles.metaHiddenDesktop : ''} px-3.5 sm:px-5 py-2 sm:py-2.5 text-xs`}>
+          {/* Card 1: Borrower & Loan Terms */}
+          <div className={`${styles.metaGroupBox} min-w-0 flex flex-col justify-between`}>
+            <div className={styles.metaGroupHeader}>
+              <span>Borrower &amp; Schedule Terms</span>
+              <span className="font-mono text-[9px] font-semibold opacity-75 normal-case">Identity · Timing · Status</span>
+            </div>
 
-          <div className="lg:col-span-2">
-            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1 font-mono">
-              Code No (Optional)
-            </label>
-            <div className="grid grid-cols-1 sm:grid-cols-[minmax(150px,0.7fr)_minmax(0,1.3fr)] gap-1.5">
-              <div className="min-w-0">
-                <DatabaseSelect
-                  optionType="BORROWER_CODE_PREFIX"
-                  value={codePrefix}
-                  onChange={setCodePrefix}
-                  placeholder="Select prefix"
-                  allowManage
-                  className="h-9 bg-white text-slate-800"
-                />
+            <div className="space-y-2.5">
+              {/* Row 1: Borrower Name + Code No */}
+              <div className={styles.metaSubGrid2}>
+                <div className="min-w-0">
+                  <label className={styles.metaLabel}>
+                    <span>Borrower Name *</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={customerName}
+                    onChange={(e) => setCustomerName(e.target.value)}
+                    className={`${styles.metaInput} font-bold uppercase`}
+                  />
+                </div>
+
+                <div className="min-w-0" title="Saved as Prefix-Code, for example TN-101">
+                  <label className={styles.metaLabel}>
+                    <span>Code No (Optional)</span>
+                    <span className="text-[9px] font-normal text-slate-400 normal-case">e.g. TN-101</span>
+                  </label>
+                  <div className={styles.metaCodeRow}>
+                    <div className={`${styles.metaCodePrefixWrap} min-w-0`}>
+                      <DatabaseSelect
+                        optionType="BORROWER_CODE_PREFIX"
+                        value={codePrefix}
+                        onChange={setCodePrefix}
+                        placeholder="Prefix"
+                        allowManage
+                        className="h-9 bg-white text-slate-800"
+                      />
+                    </div>
+                    <input
+                      type="text"
+                      value={codeValue}
+                      onChange={(event) => setCodeValue(event.target.value)}
+                      placeholder="101 or A12"
+                      className={styles.metaInput}
+                    />
+                  </div>
+                </div>
               </div>
-              <input
-                type="text"
-                value={codeValue}
-                onChange={(event) => setCodeValue(event.target.value)}
-                placeholder="Enter letters or numbers, e.g. 101 or A12"
-                className="w-full min-w-0 h-9 px-2.5 py-1.5 rounded border border-slate-300 bg-white text-slate-800 focus:outline-2 focus:outline-[#701A35] text-xs"
-              />
-            </div>
-            <p className="mt-1 text-[10px] text-slate-500">Saved as Prefix-Code, for example TN-101.</p>
-          </div>
 
-          <div>
-            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1 font-mono">
-              Place
-            </label>
-            <input
-              type="text"
-              value={place}
-              onChange={(e) => setPlace(e.target.value)}
-              className="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white text-slate-800 focus:outline-2 focus:outline-[#701A35] text-xs"
-            />
-          </div>
+              {/* Row 2: Place + Start Date + Frequency + Status (4 uniform columns) */}
+              <div className={styles.metaSubGrid4}>
+                <div className="min-w-0">
+                  <label className={styles.metaLabel}>
+                    <span>Place</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={place}
+                    onChange={(e) => setPlace(e.target.value)}
+                    className={styles.metaInput}
+                  />
+                </div>
 
-          <div>
-            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1 font-mono">
-              Start Date
-            </label>
-            <DatePicker
-              value={startDate}
-              onChange={setStartDate}
-              theme={theme}
-              size="sm"
-              className="w-full"
-              buttonClassName="w-full h-9 py-1.5 text-xs"
-            />
-          </div>
+                <div className="min-w-0">
+                  <label className={styles.metaLabel}>
+                    <span>Start Date</span>
+                  </label>
+                  <DatePicker
+                    value={startDate}
+                    onChange={setStartDate}
+                    theme={theme}
+                    size="sm"
+                    className="w-full"
+                    buttonClassName="w-full h-9 py-1.5 text-xs"
+                  />
+                </div>
 
-          <div>
-            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1 font-mono">
-              Paid / Disbursed (₹)
-            </label>
-            <FastGridCellInput
-              value={disbursedAmount}
-              numeric
-              placeholder="e.g. 8,50,000"
-              onCommit={(value) => {
-                const raw = String(value ?? '').trim();
-                const val = raw === '' ? '' : Number(value) || 0;
-                setDisbursedAmount(val);
-                // Only auto-calculate interest when user enters a real positive value
-                if (raw !== '' && typeof val === 'number' && val > 0 && capitalAmount > 0 && val <= capitalAmount) {
-                  setInterestAmount(capitalAmount - val);
-                }
-              }}
-              className="h-9 w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white font-mono font-bold text-slate-900 focus:outline-2 focus:outline-[#701A35] text-xs"
-            />
-          </div>
+                <div className="min-w-0">
+                  <label className={styles.metaLabel}>
+                    <span>Frequency</span>
+                  </label>
+                  <CustomSelect
+                    value={frequency}
+                    options={FREQUENCY_OPTIONS}
+                    onChange={handleFrequencyChange}
+                    size="sm"
+                    noTruncate
+                    buttonClassName="bg-white border-slate-300 h-9 py-1.5"
+                  />
+                </div>
 
-          <div>
-            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1 font-mono flex items-center justify-between">
-              <span>Interest (₹)</span>
-              <span className="text-[9px] text-[#701A35] font-bold">ASR Earning</span>
-            </label>
-            <FastGridCellInput
-              value={interestAmount}
-              numeric
-              placeholder="e.g. 1,50,000"
-              onCommit={(value) => {
-                const raw = String(value ?? '').trim();
-                const val = raw === '' ? '' : Number(value) || 0;
-                setInterestAmount(val);
-                // Only auto-calculate disbursed when user enters a real positive value
-                if (raw !== '' && typeof val === 'number' && val > 0 && capitalAmount > 0 && val <= capitalAmount) {
-                  setDisbursedAmount(capitalAmount - val);
-                }
-              }}
-              className="h-9 w-full px-2.5 py-1.5 rounded border border-amber-300 bg-amber-50/70 font-mono font-bold text-amber-950 focus:outline-2 focus:outline-[#701A35] text-xs"
-            />
-          </div>
-
-          <div className="2xl:col-span-2">
-            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1 font-mono">
-              Opening Balance (₹)
-            </label>
-            <div className="flex min-w-0 gap-1">
-              <FastGridCellInput
-                key={`${loan?.id ?? 'loan'}-${openingBalance}`}
-                value={openingBalance}
-                numeric
-                placeholder="e.g. 25,000"
-                onCommit={(value) => setOpeningBalance(Math.max(0, Number(value) || 0))}
-                className="h-9 min-w-0 flex-1 px-2.5 py-1.5 rounded border border-[#C5A059] bg-amber-50/60 font-mono font-bold text-slate-900 focus:outline-2 focus:outline-[#701A35] text-xs"
-              />
-              <select
-                value={openingBalanceType}
-                onChange={(event) => setOpeningBalanceType(event.target.value as 'DEBIT' | 'CREDIT')}
-                className="h-9 w-16 rounded border border-slate-300 bg-white px-1 text-[10px] font-bold text-slate-800 focus:outline-2 focus:outline-[#701A35]"
-                aria-label="Loan opening balance type"
-              >
-                <option value="DEBIT">Dr</option>
-                <option value="CREDIT">Cr</option>
-              </select>
+                <div className="min-w-0">
+                  <label className={styles.metaLabel}>
+                    <span>Status</span>
+                  </label>
+                  <CustomSelect
+                    value={status}
+                    options={LOAN_STATUS_OPTIONS}
+                    onChange={(val) => setStatus(val as TopLoanStatus)}
+                    size="sm"
+                    buttonClassName="bg-white border-slate-300 h-9 py-1.5"
+                  />
+                </div>
+              </div>
             </div>
           </div>
 
-          <div>
-            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1 font-mono">
-              Loan Closing Balance (₹)
-            </label>
-            <div className={`flex h-9 w-full items-center px-2.5 py-1.5 rounded border font-mono font-bold text-xs ${
-              totalPendingAmount === 0
-                ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
-                : 'border-rose-300 bg-rose-50 text-rose-900'
-            }`}>
-              ₹{totalPendingAmount.toLocaleString('en-IN')}
+          {/* Card 2: Capital & Ledger Balances */}
+          <div className={`${styles.metaGroupBox} min-w-0 flex flex-col justify-between`}>
+            <div className={styles.metaGroupHeader}>
+              <span>Capital &amp; Ledger Balances</span>
+              <span className="font-mono text-[9px] font-semibold opacity-75 normal-case">Principal · Interest · Closing</span>
             </div>
-          </div>
 
-          <div>
-            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1 font-mono">
-              Customer Closing Balance (₹)
-            </label>
-            <FastGridCellInput
-              value={customerClosingBalance}
-              numeric
-              placeholder="e.g. 25,000"
-              onCommit={(value) => setCustomerClosingBalance(Math.max(0, Number(value) || 0))}
-              className="h-9 w-full px-2.5 py-1.5 rounded border border-blue-300 bg-blue-50/70 font-mono font-bold text-blue-950 focus:outline-2 focus:outline-[#701A35] text-xs"
-            />
-          </div>
+            <div className="space-y-2.5">
+              {/* Row 1: Paid/Disbursed + Interest (2 clean equal halves) */}
+              <div className={styles.metaSubGrid2}>
+                <div className="min-w-0">
+                  <label className={styles.metaLabel}>
+                    <span>Paid / Disbursed (₹)</span>
+                  </label>
+                  <FastGridCellInput
+                    value={disbursedAmount}
+                    numeric
+                    placeholder="e.g. 8,50,000"
+                    onCommit={(value) => {
+                      const raw = String(value ?? '').trim();
+                      const val = raw === '' ? '' : Number(value) || 0;
+                      setDisbursedAmount(val);
+                      if (raw !== '' && typeof val === 'number' && val > 0 && capitalAmount > 0 && val <= capitalAmount) {
+                        setInterestAmount(capitalAmount - val);
+                      }
+                    }}
+                    className={`${styles.metaInput} font-mono font-bold`}
+                  />
+                </div>
 
-          <div>
-            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1 font-mono">
-              Frequency
-            </label>
-            <CustomSelect
-              value={frequency}
-              options={FREQUENCY_OPTIONS}
-              onChange={handleFrequencyChange}
-              size="sm"
-              noTruncate
-              buttonClassName="bg-white border-slate-300 h-9 py-1.5"
-            />
-          </div>
+                <div className="min-w-0">
+                  <label className={styles.metaLabel}>
+                    <span>Interest (₹)</span>
+                    <span className="text-[9px] text-[#C5A059] font-extrabold">ASR Profit</span>
+                  </label>
+                  <FastGridCellInput
+                    value={interestAmount}
+                    numeric
+                    placeholder="e.g. 1,50,000"
+                    onCommit={(value) => {
+                      const raw = String(value ?? '').trim();
+                      const val = raw === '' ? '' : Number(value) || 0;
+                      setInterestAmount(val);
+                      if (raw !== '' && typeof val === 'number' && val > 0 && capitalAmount > 0 && val <= capitalAmount) {
+                        setDisbursedAmount(capitalAmount - val);
+                      }
+                    }}
+                    className={`${styles.metaInput} ${styles.metaAccentGold} font-mono font-bold`}
+                  />
+                </div>
+              </div>
 
-          <div>
-            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1 font-mono">
-              Status
-            </label>
-            <CustomSelect
-              value={status}
-              options={LOAN_STATUS_OPTIONS}
-              onChange={(val) => setStatus(val as TopLoanStatus)}
-              size="sm"
-              buttonClassName="bg-white border-slate-300 h-9 py-1.5"
-            />
+              {/* Row 2: Opening Balance + Loan Closing + Customer Closing (3 balanced columns) */}
+              <div className={styles.metaSubGrid3Balanced}>
+                <div className="min-w-0">
+                  <label className={styles.metaLabel}>
+                    <span>Opening Balance (₹)</span>
+                  </label>
+                  <div className="flex min-w-0 gap-1.5">
+                    <FastGridCellInput
+                      key={`${loan?.id ?? 'loan'}-${openingBalance}`}
+                      value={openingBalance}
+                      numeric
+                      placeholder="e.g. 25,000"
+                      onCommit={(value) => setOpeningBalance(Math.max(0, Number(value) || 0))}
+                      className={`${styles.metaInput} ${styles.metaAccentGold} min-w-0 flex-1 font-mono font-bold`}
+                    />
+                    <CustomSelect
+                      value={openingBalanceType}
+                      options={[
+                        { value: 'DEBIT', label: 'Dr' },
+                        { value: 'CREDIT', label: 'Cr' },
+                      ]}
+                      onChange={(val) => setOpeningBalanceType(val as 'DEBIT' | 'CREDIT')}
+                      size="sm"
+                      className="w-[70px] shrink-0"
+                      buttonClassName="h-9 bg-white border-slate-300 px-2"
+                      menuClassName="w-[76px]"
+                    />
+                  </div>
+                </div>
+
+                <div className="min-w-0">
+                  <label className={styles.metaLabel}>
+                    <span>Loan Closing (₹)</span>
+                  </label>
+                  <div className={`${styles.metaInput} flex items-center font-mono font-extrabold ${
+                    totalPendingAmount === 0 ? styles.metaClosingPaid : styles.metaClosingDue
+                  }`}>
+                    ₹{totalPendingAmount.toLocaleString('en-IN')}
+                  </div>
+                </div>
+
+                <div className="min-w-0">
+                  <label className={styles.metaLabel}>
+                    <span>Customer Closing (₹)</span>
+                  </label>
+                  <FastGridCellInput
+                    value={customerClosingBalance}
+                    numeric
+                    placeholder="e.g. 25,000"
+                    onCommit={(value) => setCustomerClosingBalance(Math.max(0, Number(value) || 0))}
+                    className={`${styles.metaInput} ${styles.metaAccentIndigo} font-mono font-bold`}
+                  />
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 
         {/* ─── Filter & Balance Status Bar ─── */}
-        <div className="px-3 sm:px-5 py-2 bg-[#F4F1EA] border-b border-[#D0C8B8] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs shrink-0">
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <span className="text-[10px] sm:text-[11px] font-bold text-slate-600 font-mono uppercase shrink-0">View Columns:</span>
-            <div className="flex flex-wrap items-center bg-white rounded border border-[#D0C8B8] p-0.5">
-              {[
-                { id: 'ALL', label: `Loan Companies (${linkedCompanyColumns.length})` },
-                { id: 'SELECTED_ONLY', label: `Selected Only (${activeCompanyKeys.size})` },
-                { id: 'ASR_ONLY', label: `ASR Companies (${linkedCompanyColumns.filter((column) => !column.isOutside).length})` },
-                { id: 'OUTSIDE_ONLY', label: `Outside Companies (${linkedCompanyColumns.filter((column) => column.isOutside).length})` },
-              ].map((tab) => (
+        <div className={`${styles.filterToolbar} px-3 sm:px-5 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs shrink-0`}>
+          <div className="flex items-center gap-2 min-w-0 w-full sm:w-auto">
+            <span className="hidden md:inline text-[10px] font-bold text-slate-500 font-mono uppercase shrink-0">View Columns:</span>
+            <div className={`${styles.tabGroup} max-w-full`}>
+              {([
+                { id: 'ALL', label: `All Companies (${linkedCompanyColumns.length})` },
+                { id: 'SELECTED_ONLY', label: `Selected (${activeCompanyKeys.size})` },
+                { id: 'ASR_ONLY', label: `ASR (${linkedCompanyColumns.filter((column) => !column.isOutside).length})` },
+                { id: 'OUTSIDE_ONLY', label: `Outside (${linkedCompanyColumns.filter((column) => column.isOutside).length})` },
+              ] as const).map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
-                  onClick={() => setCategoryFilter(tab.id as any)}
-                  className={`px-2 sm:px-3 py-1 rounded text-[11px] font-mono font-bold transition-all cursor-pointer ${
-                    categoryFilter === tab.id
-                      ? 'bg-[#701A35] text-white shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900'
+                  onClick={() => setCategoryFilter(tab.id)}
+                  className={`${styles.tabBtn} font-mono cursor-pointer ${
+                    categoryFilter === tab.id ? styles.tabBtnActive : ''
                   }`}
                 >
                   {tab.label}
@@ -1227,7 +1279,7 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0 self-end sm:self-auto">
+          <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0 w-full sm:w-auto">
             {isTotalEqualCapital && !hasAnyMismatches ? (
               <span className="px-2.5 py-1 rounded-md bg-emerald-100 text-emerald-800 font-mono text-[11px] font-bold border border-emerald-300 flex items-center gap-1 shadow-2xs">
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" /> Balanced
@@ -1237,25 +1289,36 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                 <AlertTriangle className="w-3.5 h-3.5 text-rose-700" /> Capital Mismatch
               </span>
             )}
-            <span className="text-[11px] font-mono text-slate-500 font-bold">{rows.length} Rows</span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setIsDesktopDetailsOpen((prev) => !prev)}
+                className={`${styles.detailsToggleBtn} hidden sm:inline-flex items-center gap-1 font-mono cursor-pointer`}
+                title={isDesktopDetailsOpen ? 'Collapse loan details to view more EMIs' : 'Expand loan details'}
+              >
+                {isDesktopDetailsOpen ? '▲ Hide Loan Info' : '▼ Show Loan Info'}
+              </button>
+              <span className="lg:hidden text-[10px] font-mono text-slate-400">← Swipe grid →</span>
+              <span className="text-[11px] font-mono text-slate-500 font-bold">{rows.length} {rows.length === 1 ? 'Row' : 'Rows'}</span>
+            </div>
           </div>
         </div>
 
-        {/* ─── Excel Main Data Grid Table ─── */}
-        <div className="flex-1 overflow-y-auto overflow-x-hidden bg-white">
-          <table className="w-full text-xs text-left border-collapse table-fixed">
+        {/* ─── Excel Main Data Grid Table (Zero Horizontal Scroll on Desktop; Scrollable on Narrow Viewports) ─── */}
+        <div className={styles.sheetScroller}>
+          <table className={`${styles.sheetTable} ${visibleCompanyColumns.length <= 3 ? styles.sheetTableFit : ''}`}>
             {/* Table Header */}
-            <thead className="bg-[#EBE5DC] text-slate-800 font-mono text-[11px] uppercase tracking-wider font-bold border-b-2 border-slate-400 sticky top-0 z-20 shadow-2xs">
-              <tr className="divide-x divide-slate-300">
-                <th className="p-2 w-8 text-center sticky left-0 bg-[#E5DFC7] z-30 border-r border-slate-400">#</th>
-                <th className="p-2 w-[120px]">Due Date</th>
-                <th className="p-2 w-[80px]">Place</th>
-                <th className="p-2 w-[70px]">Dep Name</th>
-                <th className="p-2 w-[110px] text-right font-bold text-amber-950 bg-amber-100/80">Amount Due (₹)</th>
-                <th className="p-2 w-[90px] text-center">Status</th>
-                <th className="p-2 w-[110px]">Recd Date</th>
-                <th className="p-2 w-[120px]">Payment Through</th>
-                <th className="p-2 w-[110px]">Payment Date</th>
+            <thead className="font-mono sticky top-0 z-20 shadow-2xs">
+              <tr className={styles.sheetTheadRow}>
+                <th className={`${styles.sheetTh} ${styles.sheetStickySeqTh} w-[36px] text-center`}>#</th>
+                <th className={`${styles.sheetTh} w-[124px]`}>Due Date</th>
+                <th className={`${styles.sheetTh} w-[80px]`}>Place</th>
+                <th className={`${styles.sheetTh} w-[68px]`}>Dep Name</th>
+                <th className={`${styles.sheetTh} ${styles.colAmountTh} w-[104px] text-right font-bold`}>Amount Due (₹)</th>
+                <th className={`${styles.sheetTh} w-[92px] text-center`}>Status</th>
+                <th className={`${styles.sheetTh} w-[124px]`}>Recd Date</th>
+                <th className={`${styles.sheetTh} w-[112px]`}>Payment Through</th>
+                <th className={`${styles.sheetTh} w-[124px]`}>Payment Date</th>
 
                 {/* Dynamic Funding Company Headers */}
                 {visibleCompanyColumns.map((col) => {
@@ -1263,12 +1326,12 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                   return (
                     <th
                       key={col.key}
-                      className={`p-2 text-right w-[90px] transition-colors ${
+                      className={`${styles.sheetTh} text-right w-[94px] transition-colors ${
                         !isSelected
-                          ? 'bg-slate-200/50 text-slate-400 font-medium opacity-60 select-none'
+                          ? 'opacity-50 select-none'
                           : col.isOutside
-                          ? 'bg-purple-100 text-purple-950 font-bold'
-                          : 'bg-[#701A35]/10 text-[#701A35] font-bold'
+                          ? `${styles.colOutsideTh} font-bold`
+                          : `${styles.colAsrTh} font-bold`
                       }`}
                     >
                       <div className="flex items-start justify-end gap-1 leading-tight">
@@ -1279,13 +1342,13 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                   );
                 })}
 
-                <th className="p-2 w-[90px]">Remarks</th>
-                <th className="p-2 w-[64px] text-center">Action</th>
+                <th className={`${styles.sheetTh} w-[88px]`}>Remarks</th>
+                <th className={`${styles.sheetTh} w-[76px] text-center`}>Action</th>
               </tr>
             </thead>
 
             {/* Table Body */}
-            <tbody className="divide-y divide-slate-300 font-mono text-xs">
+            <tbody className="font-mono text-xs">
               {rows.map((row, idx) => {
                 const validation = rowMismatches[idx] || { isMismatch: false };
                 const isRowPaid = isStatusPaid(row.status);
@@ -1294,7 +1357,7 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                 return (
                   <tr
                     key={row.id || row.seqNo}
-                    className={`divide-x divide-slate-300 transition-colors ${
+                    className={`transition-colors ${
                       isOverCapital
                         ? 'bg-rose-100/90'
                         : isRowPaid
@@ -1307,26 +1370,27 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                     } hover:bg-amber-50/40`}
                   >
                     {/* S.No */}
-                    <td className={`p-0 text-center font-bold sticky left-0 z-10 border-r border-slate-300 ${
+                    <td className={`${styles.sheetTd} p-0 text-center font-bold sticky left-0 z-10 ${
                       isRowPaid ? 'bg-emerald-200/90 text-emerald-950 font-black' : 'bg-[#F4F1EA] text-slate-500'
                     }`}>
                       <div className="py-2">{row.seqNo}</div>
                     </td>
 
                     {/* Due Date with Custom DatePicker */}
-                    <td className={`p-1 ${isRowPaid ? 'bg-emerald-100/90' : ''}`}>
+                    <td className={`${styles.sheetTd} ${styles.sheetDateCell} p-1 ${isRowPaid ? 'bg-emerald-100/90' : ''}`}>
                       <DatePicker
                         value={row.dueDate}
                         onChange={(d) => handleCellChange(idx, 'dueDate', d)}
                         theme={theme}
                         size="sm"
                         compact={true}
+                        className="w-full"
                         buttonClassName={`w-full text-xs ${isRowPaid ? 'bg-emerald-50/90 text-emerald-950 font-bold border-emerald-300' : ''}`}
                       />
                     </td>
 
                     {/* Place */}
-                    <td className={`p-0 ${isRowPaid ? 'bg-emerald-100/90' : ''}`}>
+                    <td className={`${styles.sheetTd} p-0 ${isRowPaid ? 'bg-emerald-100/90' : ''}`}>
                       <FastGridCellInput
                         value={row.place}
                         onCommit={(value) => handleCellChange(idx, 'place', String(value))}
@@ -1340,7 +1404,7 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                     </td>
 
                     {/* Dep Name */}
-                    <td className={`p-0 ${isRowPaid ? 'bg-emerald-100/90' : ''}`}>
+                    <td className={`${styles.sheetTd} p-0 ${isRowPaid ? 'bg-emerald-100/90' : ''}`}>
                       <FastGridCellInput
                         value={row.depName}
                         onCommit={(value) => handleCellChange(idx, 'depName', String(value))}
@@ -1354,14 +1418,12 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                       />
                     </td>
 
-
-
-                    {/* Amount Due (With capital restriction & paid green highlight) */}
-                    <td className={`p-0 transition-colors ${
+                    {/* Amount Due */}
+                    <td className={`${styles.sheetTd} p-0 transition-colors ${
                       isOverCapital
                         ? 'bg-rose-200 text-rose-950 font-black'
                         : isRowPaid
-                        ? 'bg-emerald-200/90 text-emerald-950 font-black border-x border-emerald-300'
+                        ? 'bg-emerald-200/90 text-emerald-950 font-black'
                         : 'bg-amber-50/50'
                     }`}>
                       <FastGridCellInput
@@ -1381,8 +1443,8 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                       />
                     </td>
 
-                    {/* Status Dropdown - Allowed: Pending, Cleared, NEFT, RTGS, Cash */}
-                    <td className={`p-0.5 text-center ${isRowPaid ? 'bg-emerald-100/90' : ''}`}>
+                    {/* Status Dropdown */}
+                    <td className={`${styles.sheetTd} p-0.5 text-center ${isRowPaid ? 'bg-emerald-100/90' : ''}`}>
                       <CustomSelect
                         value={normalizeStatus(row.status)}
                         options={ROW_STATUS_OPTIONS}
@@ -1395,8 +1457,8 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                       />
                     </td>
 
-                    {/* Recd Date with Custom DatePicker */}
-                    <td className={`p-1 ${isRowPaid ? 'bg-emerald-100/90' : ''}`}>
+                    {/* Recd Date */}
+                    <td className={`${styles.sheetTd} ${styles.sheetDateCell} p-1 ${isRowPaid ? 'bg-emerald-100/90' : ''}`}>
                       <DatePicker
                         value={row.recdDate}
                         onChange={(d) => handleCellChange(idx, 'recdDate', d)}
@@ -1404,12 +1466,13 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                         size="sm"
                         compact={true}
                         placeholder="—"
+                        className="w-full"
                         buttonClassName={`w-full text-xs ${isRowPaid ? 'bg-emerald-50/90 text-emerald-950 font-bold border-emerald-300' : ''}`}
                       />
                     </td>
 
                     {/* Payment Through */}
-                    <td className={`p-1 ${isRowPaid ? 'bg-emerald-100/90' : ''}`}>
+                    <td className={`${styles.sheetTd} ${styles.sheetSelectCell} p-1 ${isRowPaid ? 'bg-emerald-100/90' : ''}`}>
                       <CustomSelect
                         value={row.paymentThrough}
                         options={paymentThroughOptions}
@@ -1423,7 +1486,7 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                     </td>
 
                     {/* Payment Date */}
-                    <td className={`p-1 ${isRowPaid ? 'bg-emerald-100/90' : ''}`}>
+                    <td className={`${styles.sheetTd} ${styles.sheetDateCell} p-1 ${isRowPaid ? 'bg-emerald-100/90' : ''}`}>
                       <DatePicker
                         value={row.depositDate}
                         onChange={(date) => handleCellChange(idx, 'depositDate', date)}
@@ -1431,6 +1494,7 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                         size="sm"
                         compact={true}
                         placeholder="—"
+                        className="w-full"
                         buttonClassName={`w-full text-xs ${isRowPaid ? 'bg-emerald-50/90 text-emerald-950 font-bold border-emerald-300' : ''}`}
                         showPresets={false}
                       />
@@ -1445,7 +1509,7 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                         return (
                           <td
                             key={col.key}
-                            className={`p-0 border-slate-200 select-none ${
+                            className={`${styles.sheetTd} p-0 select-none ${
                               isRowPaid ? 'bg-emerald-50/40 text-emerald-800/40' : 'bg-slate-100/70 text-slate-300'
                             }`}
                             title={`${col.label} is not a funding company for this loan (non-editable)`}
@@ -1460,7 +1524,7 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                       return (
                         <td
                           key={col.key}
-                          className={`p-0 ${
+                          className={`${styles.sheetTd} p-0 ${
                             isRowPaid
                               ? 'bg-emerald-100/90 text-emerald-950 font-bold'
                               : col.isOutside
@@ -1489,7 +1553,7 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                     })}
 
                     {/* Remarks */}
-                    <td className={`p-0 ${isRowPaid ? 'bg-emerald-100/90' : ''}`}>
+                    <td className={`${styles.sheetTd} p-0 ${isRowPaid ? 'bg-emerald-100/90' : ''}`}>
                       <FastGridCellInput
                         value={row.remarks}
                         onCommit={(value) => handleCellChange(idx, 'remarks', String(value))}
@@ -1503,28 +1567,26 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                       />
                     </td>
 
-                    {/* Actions: Re-balance & Delete */}
-                    <td className={`p-0 text-center ${isRowPaid ? 'bg-emerald-100/90' : ''}`}>
-                      <div className="flex items-center justify-center gap-1 py-1">
+                    {/* Actions */}
+                    <td className={`${styles.sheetTd} px-1.5 py-1 text-center ${isRowPaid ? 'bg-emerald-100/90' : ''}`}>
+                      <div className="flex items-center justify-center gap-1.5">
                         <button
                           type="button"
                           onClick={() => handleAutoBalanceRow(idx)}
-                          className={`p-1 rounded cursor-pointer ${
-                            isRowPaid
-                              ? 'text-emerald-900 hover:text-emerald-950 hover:bg-emerald-200/90'
-                              : 'text-slate-400 hover:text-[#701A35] hover:bg-slate-200'
-                          }`}
+                          className={`${styles.sheetRowBtn} ${styles.sheetRowBtnBalance} cursor-pointer`}
                           title="Auto-balance row"
+                          aria-label={`Auto-balance row ${row.seqNo}`}
                         >
-                          <RotateCcw className="w-3.5 h-3.5" />
+                          <RotateCcw className="w-3 h-3" />
                         </button>
                         <button
                           type="button"
                           onClick={() => handleDeleteRow(idx)}
-                          className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                          className={`${styles.sheetRowBtn} ${styles.sheetRowBtnDelete} cursor-pointer`}
                           title="Delete row"
+                          aria-label={`Delete row ${row.seqNo}`}
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Trash2 className="w-3 h-3" />
                         </button>
                       </div>
                     </td>
@@ -1534,27 +1596,24 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
             </tbody>
 
             {/* ─── Exact Aligned Footer Totals Row ─── */}
-            <tfoot className="bg-[#EBE5DC] border-t-2 border-[#701A35] font-mono text-xs font-bold text-slate-900 sticky bottom-0 z-20 shadow-xs divide-x divide-slate-400">
+            <tfoot className={`${styles.sheetFooter} font-mono text-xs font-bold text-slate-900 shadow-xs`}>
               <tr>
-                <td className="p-2.5 text-center sticky left-0 bg-[#E5DFC7] z-30 font-extrabold border-r border-slate-400">
-                  TOTAL
+                <td colSpan={2} className={`${styles.sheetFooterTd} ${styles.sheetFooterSticky} text-left font-extrabold tracking-wide whitespace-nowrap`}>
+                  TOTAL · {rows.length} {rows.length === 1 ? 'EMI' : 'EMIs'}
                 </td>
-                <td className="p-2.5 text-slate-700 font-bold">
-                  {rows.length} EMIs
-                </td>
-                <td className="p-2.5" />
-                <td className="p-2.5" />
-                <td className={`p-2.5 text-right font-extrabold border-x border-slate-400 ${
-                  isTotalEqualCapital ? 'bg-amber-200 text-amber-950' : 'bg-rose-200 text-rose-950'
+                <td className={styles.sheetFooterTd} />
+                <td className={styles.sheetFooterTd} />
+                <td className={`${styles.sheetFooterTd} text-right font-extrabold whitespace-nowrap tabular-nums ${
+                  isTotalEqualCapital ? styles.sheetFooterAmountOk : styles.sheetFooterAmountErr
                 }`}>
                   ₹{totalLoanAmount.toLocaleString('en-IN')}
                 </td>
-                <td className="p-2.5 text-center text-emerald-800 font-bold bg-emerald-50/60">
+                <td className={`${styles.sheetFooterTd} ${styles.sheetFooterPaid} text-center font-bold whitespace-nowrap`}>
                   {paidRowsCount} Paid
                 </td>
-                <td className="p-2.5" />
-                <td className="p-2.5" />
-                <td className="p-2.5" />
+                <td className={styles.sheetFooterTd} />
+                <td className={styles.sheetFooterTd} />
+                <td className={styles.sheetFooterTd} />
 
                 {/* Dynamic Funding Company Column Totals */}
                 {visibleCompanyColumns.map((col) => {
@@ -1563,12 +1622,12 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                   return (
                     <td
                       key={col.key}
-                      className={`p-2.5 text-right font-bold transition-colors ${
+                      className={`${styles.sheetFooterTd} text-right font-bold transition-colors whitespace-nowrap tabular-nums ${
                         !isSelected
-                          ? 'bg-slate-200/50 text-slate-400 opacity-60'
+                          ? 'opacity-50'
                           : col.isOutside
-                          ? 'text-purple-950 bg-purple-100'
-                          : 'text-[#701A35] bg-[#701A35]/15'
+                          ? styles.sheetFooterOutside
+                          : styles.sheetFooterAsr
                       }`}
                     >
                       {isSelected ? `₹${sum.toLocaleString('en-IN')}` : '—'}
@@ -1576,11 +1635,14 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                   );
                 })}
 
-                <td className="p-2.5" />
-                <td className="p-2.5 text-center text-slate-500 font-normal">Sync</td>
+                <td className={styles.sheetFooterTd} />
+                <td className={`${styles.sheetFooterTd} text-center text-[10px] font-bold tracking-wider uppercase text-emerald-500`}>
+                  {isTotalEqualCapital ? 'Ready' : 'Check'}
+                </td>
               </tr>
             </tfoot>
           </table>
+        </div>
         </div>
       </div>
     </ModalFrame>

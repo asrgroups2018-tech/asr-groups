@@ -11,11 +11,12 @@ interface FloatingPopoverProps extends React.HTMLAttributes<HTMLDivElement> {
   onClose: () => void;
   align?: 'start' | 'end';
   width?: number;
+  minWidth?: number;
   preferredSide?: 'top' | 'bottom';
 }
 
 /** Render outside cards/tables so overflow and stacking contexts cannot clip a menu. */
-export function FloatingPopover({ anchorRef, open, onClose, align = 'start', width, preferredSide = 'bottom', children, className = '', style, ...props }: FloatingPopoverProps) {
+export function FloatingPopover({ anchorRef, open, onClose, align = 'start', width, minWidth, preferredSide = 'bottom', children, className = '', style, ...props }: FloatingPopoverProps) {
   const instanceId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
@@ -38,7 +39,7 @@ export function FloatingPopover({ anchorRef, open, onClose, align = 'start', wid
       const viewportWidth = viewport?.width ?? document.documentElement.clientWidth;
       const viewportHeight = viewport?.height ?? window.innerHeight;
       const availableWidth = Math.max(0, viewportWidth - margin * 2);
-      const menuWidth = Math.min(Math.max(width ?? rect.width, 140), availableWidth);
+      const menuWidth = Math.min(Math.max(width ?? rect.width, minWidth ?? 140), availableWidth);
       const below = Math.max(0, viewportTop + viewportHeight - rect.bottom - gap - margin);
       const above = Math.max(0, rect.top - viewportTop - gap - margin);
       const desiredHeight = Math.min(panel.scrollHeight, 360);
@@ -97,7 +98,7 @@ export function FloatingPopover({ anchorRef, open, onClose, align = 'start', wid
       viewport?.removeEventListener('scroll', place);
       window.removeEventListener(OPEN_EVENT, anotherOpened);
     };
-  }, [open, anchorRef, align, width, preferredSide, instanceId]);
+  }, [open, anchorRef, align, width, minWidth, preferredSide, instanceId]);
 
   if (!open || typeof document === 'undefined') return null;
 

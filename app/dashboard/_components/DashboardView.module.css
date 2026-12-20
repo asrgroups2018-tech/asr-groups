@@ -71,12 +71,14 @@
   position: relative;
   overflow: hidden;
   border-radius: 1rem;
-  background: linear-gradient(135deg, #1d0a15 0%, #2d1121 55%, #15060f 100%);
-  border: 1px solid color-mix(in srgb, var(--gold-primary) 35%, transparent);
-  box-shadow: 0 4px 16px rgb(20 6 14 / 18%);
+  color: #1e293b;
+  background: linear-gradient(135deg, #fffdf8 0%, #faf3e4 55%, #f5ebd3 100%);
+  border: 1px solid rgba(197, 160, 89, 0.45);
+  box-shadow: 0 4px 20px rgba(112, 26, 53, 0.08);
 }
 
 :global(html[data-theme='dark']) .heroBanner {
+  color: #ffffff;
   background: linear-gradient(
     135deg,
     color-mix(in srgb, var(--surface-raised) 86%, #3b1b2b) 0%,
@@ -92,14 +94,118 @@
   gap: 0.45rem;
   padding: 0.875rem 1rem;
   border-radius: 0.75rem;
-  background: rgba(255, 255, 255, 0.045);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.86);
+  border: 1px solid rgba(197, 160, 89, 0.3);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
   transition: border-color 160ms ease-out, background-color 160ms ease-out;
 }
 
 .heroSubCard:hover {
+  background: #ffffff;
+  border-color: rgba(197, 160, 89, 0.58);
+}
+
+:global(html[data-theme='dark']) .heroSubCard {
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: none;
+}
+
+:global(html[data-theme='dark']) .heroSubCard:hover {
   background: rgba(255, 255, 255, 0.065);
   border-color: color-mix(in srgb, var(--gold-primary) 42%, transparent);
+}
+
+.heroKicker {
+  color: #701a35;
+}
+
+.heroKickerIcon {
+  color: #9a6d1f;
+}
+
+.heroLabel {
+  color: #64748b;
+}
+
+.heroCaption {
+  color: #64748b;
+}
+
+.heroAmountGold {
+  color: #701a35;
+}
+
+.heroAmountStrong {
+  color: #0f172a;
+}
+
+.heroAmountEmerald {
+  color: #047857;
+}
+
+.heroIconGold {
+  background: rgba(197, 160, 89, 0.15);
+  border: 1px solid rgba(197, 160, 89, 0.38);
+  color: #9a6d1f;
+}
+
+.heroIconNeutral {
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  color: #475569;
+}
+
+.heroRateBadge {
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #047857;
+}
+
+:global(html[data-theme='dark']) .heroKicker {
+  color: #c5a059;
+}
+
+:global(html[data-theme='dark']) .heroKickerIcon {
+  color: #c5a059;
+}
+
+:global(html[data-theme='dark']) .heroLabel {
+  color: #cbd5e1;
+}
+
+:global(html[data-theme='dark']) .heroCaption {
+  color: rgba(203, 213, 225, 0.8);
+}
+
+:global(html[data-theme='dark']) .heroAmountGold {
+  color: #eed8a1;
+}
+
+:global(html[data-theme='dark']) .heroAmountStrong {
+  color: #ffffff;
+}
+
+:global(html[data-theme='dark']) .heroAmountEmerald {
+  color: #34d399;
+}
+
+:global(html[data-theme='dark']) .heroIconGold {
+  background: rgba(197, 160, 89, 0.15);
+  border-color: rgba(197, 160, 89, 0.25);
+  color: #eed8a1;
+}
+
+:global(html[data-theme='dark']) .heroIconNeutral {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.15);
+  color: #e2e8f0;
+}
+
+:global(html[data-theme='dark']) .heroRateBadge {
+  background: rgba(6, 78, 59, 0.7);
+  border-color: rgba(16, 185, 129, 0.35);
+  color: #6ee7b7;
 }
 
 /* ── 4 Operational KPI Cards ── */

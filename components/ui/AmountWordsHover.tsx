@@ -77,14 +77,19 @@ export function AmountWordsHover() {
   const [hovered, setHovered] = useState<HoveredAmount | null>(null);
   const hoveredElementRef = useRef<HTMLElement | null>(null);
   const hoveredAmountRef = useRef<{ element: HTMLElement; amount: number } | null>(null);
+  const tooltipRef = useRef<HTMLDivElement | null>(null);
 
   const updatePosition = useCallback(() => {
     const element = hoveredElementRef.current;
     if (!element) return;
 
     const rect = element.getBoundingClientRect();
-    const tooltipWidth = Math.min(320, Math.max(220, window.innerWidth - 24));
-    const tooltipHeight = 68;
+    const measuredWidth = tooltipRef.current?.offsetWidth;
+    const measuredHeight = tooltipRef.current?.offsetHeight;
+    const tooltipWidth = measuredWidth && measuredWidth > 0
+      ? measuredWidth
+      : Math.min(260, Math.max(160, window.innerWidth - 24));
+    const tooltipHeight = measuredHeight && measuredHeight > 0 ? measuredHeight : 58;
     const margin = 12;
     const left = Math.min(
       Math.max(margin, rect.left + (rect.width - tooltipWidth) / 2),
@@ -96,6 +101,12 @@ export function AmountWordsHover() {
 
     setHovered((current) => current ? { ...current, top, left } : current);
   }, []);
+
+  useEffect(() => {
+    if (!hovered?.words) return;
+    const frame = requestAnimationFrame(updatePosition);
+    return () => cancelAnimationFrame(frame);
+  }, [hovered?.words, updatePosition]);
 
   useEffect(() => {
     const clearHoveredAmount = () => {
@@ -168,14 +179,15 @@ export function AmountWordsHover() {
 
   return createPortal(
     <div
+      ref={tooltipRef}
       role="tooltip"
-      className="pointer-events-none fixed z-[2000] hidden max-w-[min(320px,calc(100vw-24px))] rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-left shadow-xl sm:block"
+      className="pointer-events-none fixed z-[2000] hidden max-w-[min(320px,calc(100vw-24px))] rounded-lg border border-slate-200 bg-white px-3 py-2 text-left shadow-xl sm:block"
       style={{ top: hovered.top, left: hovered.left, visibility: hovered.top ? 'visible' : 'hidden' }}
     >
-      <span className="block text-[9px] font-semibold uppercase tracking-wider text-slate-400">
+      <span className="block text-[9px] font-semibold uppercase tracking-wider text-slate-500">
         Amount in words
       </span>
-      <span className="mt-1 block text-xs font-semibold leading-snug text-white break-words">
+      <span className="mt-1 block text-xs font-semibold leading-snug text-slate-900 break-words">
         {hovered.words}
       </span>
     </div>,

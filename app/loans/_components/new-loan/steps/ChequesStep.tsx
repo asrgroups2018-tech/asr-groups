@@ -2,8 +2,11 @@
 
 import React, { useRef } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
+import { useTheme } from '@/components/providers/ThemeProvider';
 import { AmountInput } from '@/components/ui/AmountInput';
 import { DatePicker } from '@/components/ui/DatePicker';
+import { CustomSelect } from '@/components/ui/CustomSelect';
+import styles from '../NewLoanModal.module.css';
 
 export interface LoanChequeRow {
   id: string;
@@ -40,6 +43,7 @@ export const ChequesStep: React.FC<ChequesStepProps> = ({
   hasChequeDetails,
   isValid,
 }) => {
+  const { theme } = useTheme();
   const remainingAmount = totalAmount - allocatedAmount;
   const chequeNumberRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
@@ -61,10 +65,10 @@ export const ChequesStep: React.FC<ChequesStepProps> = ({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-[#3D1A2C] bg-[#240F1D] p-4">
+      <div className={`${styles.nlCard} flex flex-wrap items-start justify-between gap-3 rounded-xl p-4`}>
         <div>
-          <h3 className="text-sm font-bold text-[#EED8A1]">Cheque Details</h3>
-          <p className="mt-1 text-xs text-slate-400">
+          <h3 className={`${styles.nlHeading} text-sm font-bold`}>Cheque Details</h3>
+          <p className={`${styles.nlMuted} mt-1 text-xs`}>
             Enter cheque details only for EMIs paid by cheque. Leave other cheque numbers blank; link any added cheque row to its EMI.
           </p>
         </div>
@@ -73,7 +77,7 @@ export const ChequesStep: React.FC<ChequesStepProps> = ({
             <button
               type="button"
               onClick={onClearEntries}
-              className="rounded-lg border border-[#3D1A2C] px-3 py-2 text-xs font-semibold text-slate-300 transition-colors hover:bg-white/5"
+              className={`${styles.backBtn} rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer`}
             >
               Clear Entries
             </button>
@@ -81,7 +85,7 @@ export const ChequesStep: React.FC<ChequesStepProps> = ({
           <button
             type="button"
             onClick={onAddRow}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#C5A059]/50 bg-[#C5A059]/10 px-3 py-2 text-xs font-semibold text-[#EED8A1] transition-colors hover:bg-[#C5A059]/20"
+            className={`${styles.nlPillBtn} inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer`}
           >
             <Plus className="h-4 w-4" /> Add Cheque
           </button>
@@ -92,49 +96,53 @@ export const ChequesStep: React.FC<ChequesStepProps> = ({
         {rows.map((row, index) => (
           <div
             key={row.id}
-            className="grid grid-cols-1 items-end gap-3 rounded-xl border border-[#3D1A2C] bg-[#160810] p-3 sm:grid-cols-12"
+            className={`${styles.nlCard} grid grid-cols-1 items-end gap-3 rounded-xl p-3.5 sm:grid-cols-12 shadow-2xs`}
           >
-            <div className="text-xs font-bold text-slate-400 sm:col-span-1">
+            <div className={`${styles.nlHeading} text-xs font-bold sm:col-span-1`}>
               Cheque {index + 1}
               {row.scheduleSeqNo !== null && (
-                <span className="mt-1 block text-[10px] font-normal text-slate-500">
+                <span className={`${styles.nlGoldText} mt-1 inline-block rounded bg-[#C5A059]/15 border border-[#C5A059]/30 px-1.5 py-0.5 text-[10px] font-mono`}>
                   EMI {row.scheduleSeqNo}
                 </span>
               )}
             </div>
 
             {row.isCustom && (
-              <label className="block text-[11px] font-bold uppercase tracking-wide text-slate-300 sm:col-span-3">
-                Link to EMI
-                <select
-                  value={row.scheduleSeqNo ?? ''}
-                  onChange={(event) =>
+              <div className="sm:col-span-3">
+                <label className={`${styles.nlText} mb-1.5 block text-[11px] font-bold uppercase tracking-wide`}>
+                  Link to EMI
+                </label>
+                <CustomSelect
+                  value={row.scheduleSeqNo !== null ? String(row.scheduleSeqNo) : ''}
+                  options={[
+                    { value: '', label: 'Select an EMI' },
+                    ...rows
+                      .filter((item) => !item.isCustom && item.scheduleSeqNo !== null)
+                      .map((item) => ({
+                        value: String(item.scheduleSeqNo),
+                        label: `EMI ${item.scheduleSeqNo}`,
+                      })),
+                  ]}
+                  onChange={(val) =>
                     onChange(
                       rows.map((item) =>
                         item.id === row.id
                           ? {
                               ...item,
-                              scheduleSeqNo: event.target.value ? Number(event.target.value) : null,
+                              scheduleSeqNo: val ? Number(val) : null,
                             }
                           : item
                       )
                     )
                   }
-                  className="mt-1.5 h-10 w-full rounded-lg border border-[#3D1A2C] bg-[#240F1D] px-3 text-sm font-normal normal-case text-slate-100 outline-none focus:border-[#C5A059]"
-                >
-                  <option value="">Select an EMI</option>
-                  {rows
-                    .filter((item) => !item.isCustom)
-                    .map((item) => (
-                      <option key={item.scheduleSeqNo} value={item.scheduleSeqNo ?? ''}>
-                        EMI {item.scheduleSeqNo}
-                      </option>
-                    ))}
-                </select>
-              </label>
+                  size="sm"
+                  className="w-full"
+                  buttonClassName={`h-10 ${styles.selectTrigger}`}
+                />
+              </div>
             )}
 
-            <label className={`block text-[11px] font-bold uppercase tracking-wide text-slate-300 ${row.isCustom ? 'sm:col-span-3' : 'sm:col-span-4'}`}>
+            <label className={`${styles.nlText} block text-[11px] font-bold uppercase tracking-wide ${row.isCustom ? 'sm:col-span-3' : 'sm:col-span-4'}`}>
               Cheque No.
               <input
                 type="text"
@@ -153,12 +161,12 @@ export const ChequesStep: React.FC<ChequesStepProps> = ({
                   )
                 }
                 placeholder="Enter cheque number"
-                className="mt-1.5 h-10 w-full rounded-lg border border-[#3D1A2C] bg-[#240F1D] px-3 text-sm font-mono font-normal normal-case text-slate-100 outline-none focus:border-[#C5A059]"
+                className={`${styles.nlInput} mt-1.5 h-10 w-full rounded-lg px-3 text-sm font-mono font-normal normal-case`}
               />
             </label>
 
             <div className={row.isCustom ? 'sm:col-span-2' : 'sm:col-span-3'}>
-              <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-wide text-slate-300">
+              <label className={`${styles.nlText} mb-1.5 block text-[11px] font-bold uppercase tracking-wide`}>
                 Deposit Date
               </label>
               <DatePicker
@@ -177,7 +185,7 @@ export const ChequesStep: React.FC<ChequesStepProps> = ({
                     )
                   )
                 }
-                theme="dark"
+                theme={theme}
                 size="md"
                 placeholder="Select deposit date"
                 className="w-full"
@@ -187,7 +195,7 @@ export const ChequesStep: React.FC<ChequesStepProps> = ({
             </div>
 
             <div className={row.isCustom ? 'sm:col-span-2' : 'sm:col-span-3'}>
-              <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-wide text-slate-300">
+              <label className={`${styles.nlText} mb-1.5 block text-[11px] font-bold uppercase tracking-wide`}>
                 Cheque Amount (₹)
               </label>
               <AmountInput
@@ -206,7 +214,7 @@ export const ChequesStep: React.FC<ChequesStepProps> = ({
                     )
                   )
                 }
-                theme="dark"
+                theme={theme}
                 size="md"
                 showWords={false}
                 placeholder="Enter amount"
@@ -219,7 +227,7 @@ export const ChequesStep: React.FC<ChequesStepProps> = ({
                 <button
                   type="button"
                   onClick={() => onRemoveRow(row.id)}
-                  className="rounded-lg p-2 text-slate-400 transition-colors hover:bg-rose-500/10 hover:text-rose-300"
+                  className={`${styles.nlMuted} rounded-lg p-2 transition-colors hover:bg-rose-500/10 hover:text-rose-500 cursor-pointer`}
                   aria-label={`Remove cheque ${index + 1}`}
                 >
                   <Trash2 className="h-4 w-4" />
@@ -233,9 +241,7 @@ export const ChequesStep: React.FC<ChequesStepProps> = ({
       {hasChequeDetails && (
         <div
           className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3 text-xs font-mono ${
-            isValid
-              ? 'border-emerald-500/40 bg-emerald-950/25 text-emerald-300'
-              : 'border-amber-500/40 bg-amber-950/20 text-amber-200'
+            isValid ? styles.nlStatusOk : styles.nlStatusWarn
           }`}
         >
           <span>

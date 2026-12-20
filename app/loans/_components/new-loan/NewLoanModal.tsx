@@ -3,12 +3,15 @@
 import { ModalFrame } from '@/components/ui/ModalFrame';
 
 import React, { useState, useEffect, useMemo } from 'react';
+import styles from './NewLoanModal.module.css';
 import { useApp } from '@/lib/store';
 import {
   X,
   ChevronRight,
   ChevronLeft,
   Check,
+  CreditCard,
+  Loader2,
 } from 'lucide-react';
 import { BorrowerStep } from './steps/BorrowerStep';
 import { TermsStep } from './steps/TermsStep';
@@ -29,6 +32,13 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
 
   const [currentStep, setCurrentStep] = useState<number>(1);
   const [isCreatingBorrower, setIsCreatingBorrower] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const isSavingRef = React.useRef(false);
+
+  const handleClose = () => {
+    if (isSavingRef.current) return;
+    onClose();
+  };
 
   // Step 1: Customer & Borrower
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
@@ -82,6 +92,8 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
     if (isOpen) {
       setCurrentStep(1);
       setIsCreatingBorrower(false);
+      setIsSaving(false);
+      isSavingRef.current = false;
       setSelectedCustomerId('');
       setCustomerSearch('');
       setIsCreatingNewCustomer(false);
@@ -606,104 +618,113 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
 
   // Final Submit
   const handleFinalCreate = async () => {
-    const formattedSplits = selectedCompanies.map((c) => {
-      const pct =
-        splitMode === 'PERCENT'
-          ? companyPcts[c.id] || 0
-          : totalAmount > 0
-          ? ((companyManualAmounts[c.id] || 0) / totalAmount) * 100
-          : 0;
-      const amt =
-        splitMode === 'MANUAL'
-          ? companyManualAmounts[c.id] || 0
-          : Math.round((totalAmount * pct) / 100);
+    if (isSavingRef.current) return;
+    isSavingRef.current = true;
+    setIsSaving(true);
 
-      return {
-        companyId: c.id,
-        splitPercent: pct,
-        splitAmount: amt,
-      };
-    });
+    try {
+      const formattedSplits = selectedCompanies.map((c) => {
+        const pct =
+          splitMode === 'PERCENT'
+            ? companyPcts[c.id] || 0
+            : totalAmount > 0
+            ? ((companyManualAmounts[c.id] || 0) / totalAmount) * 100
+            : 0;
+        const amt =
+          splitMode === 'MANUAL'
+            ? companyManualAmounts[c.id] || 0
+            : Math.round((totalAmount * pct) / 100);
 
-    const formattedInstallments = scheduleRows.map((r, idx) => {
-      const chq =
-        r.chqNo?.trim() ||
-        chequesToSave.find((cheque) => cheque.scheduleSeqNo === r.seqNo)?.chequeNumber?.trim() ||
-        chequeRows.find((cheque) => cheque.scheduleSeqNo === r.seqNo)?.chequeNumber?.trim() ||
-        (r.seqNo === 1 || idx === 0 ? (chequeNumber.trim() || chequesToSave[0]?.chequeNumber?.trim() || chequeRows[0]?.chequeNumber?.trim() || undefined) : undefined);
+        return {
+          companyId: c.id,
+          splitPercent: pct,
+          splitAmount: amt,
+        };
+      });
 
-      return {
-        dueDate: r.dueDate,
-        amountDue: r.amountDue,
-        paymentThrough: r.paymentThrough || (idx === 0 ? paymentThrough : undefined),
-        chqNo: chq || undefined,
-        depositDate: r.depositDate || (idx === 0 ? depositDate || undefined : undefined),
-        registerCode: r.registerCode || (idx === 0 ? registerCode || undefined : undefined),
-        borrowerCode: r.borrowerCode || (idx === 0 ? borrowerCode || undefined : undefined),
-        companySplits: r.companySplits,
-        remarks: r.remarks,
-      };
-    });
+      const formattedInstallments = scheduleRows.map((r, idx) => {
+        const chq =
+          r.chqNo?.trim() ||
+          chequesToSave.find((cheque) => cheque.scheduleSeqNo === r.seqNo)?.chequeNumber?.trim() ||
+          chequeRows.find((cheque) => cheque.scheduleSeqNo === r.seqNo)?.chequeNumber?.trim() ||
+          (r.seqNo === 1 || idx === 0 ? (chequeNumber.trim() || chequesToSave[0]?.chequeNumber?.trim() || chequeRows[0]?.chequeNumber?.trim() || undefined) : undefined);
 
-    const result = await createLoan({
-      customerId: selectedCustomerId,
-      codeNo: (() => {
-        const parts = [loanCodePrefix.trim(), loanCodeValue.trim()].filter(Boolean);
-        return parts.length > 0 ? parts.join('-') : undefined;
-      })(),
-      totalAmount,
-      startDate,
-      frequency,
-      disbursedAmount: !includeInterest ? disbursedAmount : disbursedAmount > 0 ? disbursedAmount : null,
-      interestAmount: includeInterest && interestAmount > 0 ? interestAmount : null,
-      openingBalance,
-      openingBalanceType,
-      isOpeningBalanceOnly: isOpeningBalanceOnly || !includeTotalAmount,
-      splits: formattedSplits,
-      installments: formattedInstallments,
-    });
+        return {
+          dueDate: r.dueDate,
+          amountDue: r.amountDue,
+          paymentThrough: r.paymentThrough || (idx === 0 ? paymentThrough : undefined),
+          chqNo: chq || undefined,
+          depositDate: r.depositDate || (idx === 0 ? depositDate || undefined : undefined),
+          registerCode: r.registerCode || (idx === 0 ? registerCode || undefined : undefined),
+          borrowerCode: r.borrowerCode || (idx === 0 ? borrowerCode || undefined : undefined),
+          companySplits: r.companySplits,
+          remarks: r.remarks,
+        };
+      });
 
-    if (result) {
-      const customerName =
-        customers.find((customer) => customer.id === selectedCustomerId)?.name ||
-        newCustomerName.trim() ||
-        customerSearch.trim();
+      const result = await createLoan({
+        customerId: selectedCustomerId,
+        codeNo: (() => {
+          const parts = [loanCodePrefix.trim(), loanCodeValue.trim()].filter(Boolean);
+          return parts.length > 0 ? parts.join('-') : undefined;
+        })(),
+        totalAmount,
+        startDate,
+        frequency,
+        disbursedAmount: !includeInterest ? disbursedAmount : disbursedAmount > 0 ? disbursedAmount : null,
+        interestAmount: includeInterest && interestAmount > 0 ? interestAmount : null,
+        openingBalance,
+        openingBalanceType,
+        isOpeningBalanceOnly: isOpeningBalanceOnly || !includeTotalAmount,
+        splits: formattedSplits,
+        installments: formattedInstallments,
+      });
 
-      const chequesToCreate: { chequeNumber: string; depositDate: string; amount: number }[] = [];
+      if (result) {
+        const customerName =
+          customers.find((customer) => customer.id === selectedCustomerId)?.name ||
+          newCustomerName.trim() ||
+          customerSearch.trim();
 
-      for (const row of chequesToSave) {
-        if (row.chequeNumber.trim() && row.depositDate && row.amount > 0) {
+        const chequesToCreate: { chequeNumber: string; depositDate: string; amount: number }[] = [];
+
+        for (const row of chequesToSave) {
+          if (row.chequeNumber.trim() && row.depositDate && row.amount > 0) {
+            chequesToCreate.push({
+              chequeNumber: row.chequeNumber.trim(),
+              depositDate: row.depositDate,
+              amount: row.amount,
+            });
+          }
+        }
+
+        if (
+          chequeNumber.trim() &&
+          depositDate &&
+          !chequesToCreate.some((c) => c.chequeNumber.toLowerCase() === chequeNumber.trim().toLowerCase())
+        ) {
           chequesToCreate.push({
-            chequeNumber: row.chequeNumber.trim(),
-            depositDate: row.depositDate,
-            amount: row.amount,
+            chequeNumber: chequeNumber.trim(),
+            depositDate,
+            amount: formattedInstallments[0]?.amountDue || totalAmount,
           });
         }
-      }
 
-      if (
-        chequeNumber.trim() &&
-        depositDate &&
-        !chequesToCreate.some((c) => c.chequeNumber.toLowerCase() === chequeNumber.trim().toLowerCase())
-      ) {
-        chequesToCreate.push({
-          chequeNumber: chequeNumber.trim(),
-          depositDate,
-          amount: formattedInstallments[0]?.amountDue || totalAmount,
-        });
-      }
+        for (const chq of chequesToCreate) {
+          await createCheque({
+            chequeNumber: chq.chequeNumber,
+            customerId: selectedCustomerId || undefined,
+            customerName,
+            amount: chq.amount,
+            depositDate: chq.depositDate,
+          });
+        }
 
-      for (const chq of chequesToCreate) {
-        await createCheque({
-          chequeNumber: chq.chequeNumber,
-          customerId: selectedCustomerId || undefined,
-          customerName,
-          amount: chq.amount,
-          depositDate: chq.depositDate,
-        });
+        onClose();
       }
-
-      onClose();
+    } finally {
+      isSavingRef.current = false;
+      setIsSaving(false);
     }
   };
 
@@ -712,40 +733,48 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
   const targetCustomer = customers.find((c) => c.id === selectedCustomerId);
 
   return (
-    <ModalFrame onClose={onClose} className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/70 backdrop-blur-xs overflow-y-auto animate-in fade-in duration-150">
-      <div className="relative w-full max-w-4xl bg-[#1A0A13] border border-[#3D1A2C] rounded-2xl shadow-2xl text-slate-100 flex flex-col my-auto sm:my-8 overflow-hidden motion-modal max-h-[96vh]">
+    <ModalFrame onClose={handleClose} className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/75 backdrop-blur-xs overflow-y-auto animate-in fade-in duration-150">
+      <div className={`${styles.wizardShell} w-full max-w-4xl rounded-2xl flex flex-col my-auto sm:my-6 overflow-hidden motion-modal max-h-[94dvh]`}>
         {/* Header */}
-        <div className="p-4 sm:p-6 border-b border-[#2C1420] flex items-center justify-between bg-[#230D1B]">
-          <div className="min-w-0 flex-1 pr-2">
-            <h2 className="font-serif text-base sm:text-lg font-bold text-[#EED8A1] tracking-wide truncate">
-              Create New Loan
-            </h2>
-            <p className="text-[11px] sm:text-xs text-slate-400 truncate">
-              Step {currentStep} of 6 —{' '}
-              {currentStep === 1
-                ? 'Borrower Details'
-                : currentStep === 2
-                ? 'Loan Amount & Terms'
-                : currentStep === 3
-                ? 'Cheque Details'
-                : currentStep === 4
-                ? 'Funding Companies'
-                : currentStep === 5
-                ? 'EMI Schedule'
-                : 'Review & Save'}
-            </p>
+        <div className={`${styles.wizardHeader} px-4 py-3.5 sm:px-6 sm:py-4 flex items-center justify-between gap-3 shrink-0`}>
+          <div className="flex items-center gap-3 min-w-0 flex-1">
+            <div className={`${styles.headerBadge} shrink-0`}>
+              <CreditCard className="w-4 h-4 sm:w-5 sm:h-5" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <h2 className={`${styles.headerTitle} font-serif text-base sm:text-lg font-bold tracking-wide truncate`}>
+                Create New Loan
+              </h2>
+              <p className={`${styles.headerSubtitle} text-[11px] sm:text-xs truncate`}>
+                Step {currentStep} of 6 —{' '}
+                {currentStep === 1
+                  ? 'Borrower Details'
+                  : currentStep === 2
+                  ? 'Loan Amount & Terms'
+                  : currentStep === 3
+                  ? 'Cheque Details'
+                  : currentStep === 4
+                  ? 'Funding Companies'
+                  : currentStep === 5
+                  ? 'EMI Schedule'
+                  : 'Review & Save'}
+              </p>
+            </div>
           </div>
 
           <button
-            onClick={onClose}
-            className="p-1.5 sm:p-2 text-slate-400 hover:text-white rounded-lg hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+            type="button"
+            onClick={handleClose}
+            disabled={isSaving}
+            aria-label="Close Create New Loan modal"
+            className={`${styles.closeBtn} p-1.5 sm:p-2 rounded-xl transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0 btn-press`}
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Progress Stepper */}
-        <div className="grid shrink-0 grid-cols-3 sm:grid-cols-6 border-b border-[#2C1420] bg-[#160810] text-[10px] sm:text-xs font-mono">
+        <div className={`${styles.stepperTrack} grid shrink-0 grid-cols-3 sm:grid-cols-6 text-[10px] sm:text-xs font-mono`}>
           {[
             { num: 1, label: '1. Borrower' },
             { num: 2, label: '2. Terms' },
@@ -759,13 +788,13 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
             return (
               <div
                 key={s.num}
-                className={`py-2 px-1 text-center leading-tight break-words border-r border-[#2C1420] last:border-r-0 transition-colors min-w-0 ${
+                className={`${styles.stepCell} ${
                   isActive
-                    ? 'bg-[#C5A059]/20 text-[#EED8A1] font-bold border-b-2 border-b-[#C5A059]'
+                    ? styles.stepCellActive
                     : isDone
-                    ? 'text-emerald-400 bg-emerald-950/20'
-                    : 'text-slate-500'
-                }`}
+                    ? styles.stepCellDone
+                    : styles.stepCellIdle
+                } py-2 px-1.5 text-center leading-tight break-words min-w-0 select-none`}
               >
                 {isDone ? `✓ ${s.label}` : s.label}
               </div>
@@ -774,7 +803,7 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
         </div>
 
         {/* Modal Body */}
-        <div className="p-3 sm:p-5 overflow-y-auto max-h-[calc(100vh-12rem)] space-y-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <div className={`${styles.wizardBody} p-3 sm:p-4 space-y-3`}>
           {currentStep === 1 && (
             <BorrowerStep
               customers={customers}
@@ -907,12 +936,13 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
         </div>
 
         {/* Modal Footer Controls */}
-        <div className="p-3 sm:p-4 border-t border-[#2C1420] bg-[#230D1B] flex flex-nowrap items-center justify-between gap-2 overflow-hidden">
+        <div className={`${styles.wizardFooter} px-3.5 py-3 sm:px-5 sm:py-3.5 flex flex-nowrap items-center justify-between gap-2 shrink-0`}>
           {currentStep > 1 ? (
             <button
               type="button"
               onClick={() => setCurrentStep(currentStep - 1)}
-              className="px-3.5 py-2 bg-[#160810] hover:bg-white/5 border border-[#3D1A2C] rounded-lg text-xs font-semibold text-slate-300 flex items-center gap-1.5 btn-press cursor-pointer whitespace-nowrap"
+              disabled={isSaving}
+              className={`${styles.backBtn} px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap`}
             >
               <ChevronLeft className="w-4 h-4" /> Back
             </button>
@@ -923,8 +953,9 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
           <div className="flex flex-nowrap items-center justify-end gap-2 sm:gap-3 ml-auto shrink-0">
             <button
               type="button"
-              onClick={onClose}
-              className="px-3.5 py-2 hover:bg-white/5 text-slate-400 rounded-lg text-xs font-semibold btn-press cursor-pointer whitespace-nowrap"
+              onClick={handleClose}
+              disabled={isSaving}
+              className={`${styles.cancelBtn} px-3.5 py-2 rounded-xl text-xs font-semibold btn-press cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap transition-colors`}
             >
               Cancel
             </button>
@@ -938,13 +969,13 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
                   (currentStep === 4 && !isStep3Valid) ||
                   (currentStep === 5 && !isStep4Valid)
                 }
-                className={`px-4 sm:px-5 py-2.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all btn-press whitespace-nowrap ${
+                className={`px-4 sm:px-5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap ${
                   isCreatingBorrower ||
                   (currentStep === 3 && !isChequeStepValid) ||
                   (currentStep === 4 && !isStep3Valid) ||
                   (currentStep === 5 && !isStep4Valid)
-                    ? 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700'
-                    : 'bg-[#C5A059] text-slate-950 hover:bg-[#D4AF37] font-bold shadow-lg cursor-pointer'
+                    ? styles.nextBtnDisabled
+                    : `${styles.nextBtn} cursor-pointer`
                 }`}
               >
                 {isCreatingBorrower ? 'Creating Borrower...' : 'Next Step'} {!isCreatingBorrower && <ChevronRight className="w-4 h-4" />}
@@ -953,9 +984,18 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
               <button
                 type="button"
                 onClick={handleFinalCreate}
-                className="px-5 sm:px-6 py-2.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white flex items-center gap-1.5 shadow-lg cursor-pointer btn-press whitespace-nowrap"
+                disabled={isSaving}
+                className={`${styles.saveBtn} px-5 sm:px-6 py-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap`}
               >
-                <Check className="w-4 h-4" /> Save Loan
+                {isSaving ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" /> Saving...
+                  </>
+                ) : (
+                  <>
+                    <Check className="w-4 h-4" /> Save Loan
+                  </>
+                )}
               </button>
             )}
           </div>

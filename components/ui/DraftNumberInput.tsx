@@ -13,6 +13,7 @@ interface DraftNumberInputProps {
   ariaLabel?: string;
   readOnly?: boolean;
   commitOnChange?: boolean;
+  showAmountWords?: boolean;
 }
 
 /** Edits locally and commits only when the user leaves the cell or presses Enter. */
@@ -26,10 +27,12 @@ export const DraftNumberInput = React.memo<DraftNumberInputProps>(({
   ariaLabel,
   readOnly = false,
   commitOnChange = false,
+  showAmountWords = false,
 }) => {
   const [draft, setDraft] = useState(() => (value > 0 ? formatIndianCommas(value) : ''));
   const isFocused = useRef(false);
   const committedValue = useRef(value);
+  const currentNumericValue = parseFormattedNumber(draft);
 
   useEffect(() => {
     if (!isFocused.current) {
@@ -57,6 +60,8 @@ export const DraftNumberInput = React.memo<DraftNumberInputProps>(({
       placeholder={placeholder}
       aria-label={ariaLabel}
       readOnly={readOnly}
+      data-amount-words={showAmountWords && currentNumericValue > 0 ? 'true' : undefined}
+      data-amount-words-value={showAmountWords && currentNumericValue > 0 ? String(currentNumericValue) : undefined}
       onFocus={() => {
         isFocused.current = true;
       }}

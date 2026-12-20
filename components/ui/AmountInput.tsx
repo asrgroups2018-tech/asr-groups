@@ -154,6 +154,8 @@ export const AmountInput: React.FC<AmountInputProps> = ({
           disabled={disabled}
           placeholder={placeholder}
           value={displayValue}
+          data-amount-words={showWords ? 'false' : currentNum > 0 ? 'true' : undefined}
+          data-amount-words-value={!showWords && currentNum > 0 ? String(currentNum) : undefined}
           onChange={handleChange}
           onBlur={deferChange ? commitDeferredValue : undefined}
           onKeyDown={(e) => {

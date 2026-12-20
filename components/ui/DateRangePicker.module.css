@@ -1,0 +1,256 @@
+/* Scoped DateRangePicker styles — light & dark theme aware */
+
+.triggerBtn {
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  color: var(--foreground);
+  box-shadow: 0 1px 2px rgb(15 23 42 / 4%);
+  transition: border-color 140ms ease-out, background-color 140ms ease-out, box-shadow 140ms ease-out;
+}
+
+.triggerBtn:hover {
+  border-color: color-mix(in srgb, var(--gold-primary) 55%, var(--border-strong));
+}
+
+:global(html[data-theme='dark']) .triggerBtn {
+  background: var(--surface);
+  border-color: var(--border);
+  color: #f8fafc;
+}
+
+:global(html[data-theme='dark']) .triggerBtn:hover {
+  border-color: rgba(238, 216, 161, 0.45);
+}
+
+.dateDialog {
+  position: relative;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  box-shadow:
+    0 24px 48px rgba(15, 23, 42, 0.18),
+    0 0 0 1px rgba(197, 160, 89, 0.12);
+}
+
+.dateDialog::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, #701a35 0%, var(--gold-primary) 55%, var(--gold-light) 100%);
+}
+
+:global(html[data-theme='dark']) .dateDialog {
+  background: linear-gradient(180deg, #1f111b 0%, #150b12 100%);
+  border-color: rgba(238, 216, 161, 0.24);
+  box-shadow:
+    0 26px 60px rgba(0, 0, 0, 0.72),
+    0 0 28px rgba(197, 160, 89, 0.12);
+}
+
+.dialogHeader {
+  border-bottom: 1px solid var(--border);
+}
+
+:global(html[data-theme='dark']) .dialogHeader {
+  border-bottom-color: rgba(255, 255, 255, 0.08);
+}
+
+.headerIcon {
+  background: color-mix(in srgb, var(--maroon-primary) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--gold-primary) 35%, transparent);
+  color: var(--maroon-primary);
+}
+
+:global(html[data-theme='dark']) .headerIcon {
+  background: rgba(131, 24, 67, 0.38);
+  border-color: rgba(238, 216, 161, 0.28);
+  color: #eed8a1;
+}
+
+.doneBtn {
+  background: linear-gradient(135deg, #d8b36a 0%, #f2d79b 50%, #c5a059 100%);
+  border: 1px solid rgba(197, 160, 89, 0.65);
+  color: #1a0a13;
+  box-shadow: 0 2px 8px rgba(197, 160, 89, 0.26);
+  transition: filter 140ms ease-out, box-shadow 140ms ease-out, transform 90ms ease-out;
+}
+
+.doneBtn:hover {
+  filter: brightness(1.06);
+  box-shadow: 0 4px 14px rgba(197, 160, 89, 0.4);
+}
+
+.doneBtn:active {
+  transform: scale(0.98);
+}
+
+.closeBtn {
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  transition: background-color 140ms ease-out, color 140ms ease-out, border-color 140ms ease-out;
+}
+
+.closeBtn:hover {
+  background: var(--surface-subtle);
+  border-color: var(--border-strong);
+  color: var(--foreground);
+}
+
+:global(html[data-theme='dark']) .closeBtn {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #94a3b8;
+}
+
+:global(html[data-theme='dark']) .closeBtn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(238, 216, 161, 0.3);
+  color: #f8fafc;
+}
+
+.rangePreviewBox {
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+}
+
+:global(html[data-theme='dark']) .rangePreviewBox {
+  background: rgba(255, 255, 255, 0.03);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.rangeEndpoint {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--foreground);
+  transition: border-color 140ms ease-out, background-color 140ms ease-out, box-shadow 140ms ease-out;
+}
+
+.rangeEndpoint:hover {
+  border-color: color-mix(in srgb, var(--gold-primary) 45%, var(--border));
+}
+
+:global(html[data-theme='dark']) .rangeEndpoint {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.1);
+  color: #e2e8f0;
+}
+
+:global(html[data-theme='dark']) .rangeEndpoint:hover {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(238, 216, 161, 0.32);
+}
+
+.rangeEndpointActive {
+  border-color: var(--gold-primary) !important;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--gold-primary) 22%, transparent);
+}
+
+.tabBar {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+}
+
+:global(html[data-theme='dark']) .tabBar {
+  background: rgba(0, 0, 0, 0.28);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.tabBtn {
+  color: var(--text-muted);
+  transition: background-color 140ms ease-out, color 140ms ease-out;
+}
+
+.tabBtn:hover {
+  color: var(--foreground);
+}
+
+.tabBtnActive {
+  background: var(--surface);
+  color: var(--maroon-primary);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+}
+
+:global(html[data-theme='dark']) .tabBtnActive {
+  background: linear-gradient(135deg, rgba(131, 24, 67, 0.55) 0%, rgba(75, 16, 44, 0.72) 100%);
+  color: #f5e2b5;
+  border: 1px solid rgba(238, 216, 161, 0.32);
+}
+
+.presetBtn {
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  color: var(--foreground);
+  transition: background-color 140ms ease-out, border-color 140ms ease-out, color 140ms ease-out;
+}
+
+.presetBtn:hover {
+  background: color-mix(in srgb, var(--gold-primary) 10%, var(--surface));
+  border-color: color-mix(in srgb, var(--gold-primary) 42%, var(--border));
+}
+
+:global(html[data-theme='dark']) .presetBtn {
+  background: rgba(255, 255, 255, 0.035);
+  border-color: rgba(255, 255, 255, 0.09);
+  color: #e2e8f0;
+}
+
+:global(html[data-theme='dark']) .presetBtn:hover {
+  background: rgba(238, 216, 161, 0.08);
+  border-color: rgba(238, 216, 161, 0.32);
+  color: #f8fafc;
+}
+
+.presetBtnActive {
+  background: linear-gradient(135deg, #701a35 0%, #561228 100%) !important;
+  border-color: rgba(238, 216, 161, 0.45) !important;
+  color: #ffffff !important;
+  font-weight: 700;
+  box-shadow: 0 2px 10px rgba(112, 26, 53, 0.28);
+}
+
+.customPickerBtn {
+  background: color-mix(in srgb, var(--gold-primary) 14%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--gold-primary) 45%, transparent);
+  color: var(--maroon-primary);
+  transition: background-color 140ms ease-out, border-color 140ms ease-out, box-shadow 140ms ease-out;
+}
+
+.customPickerBtn:hover {
+  background: color-mix(in srgb, var(--gold-primary) 22%, var(--surface));
+  border-color: var(--gold-primary);
+}
+
+:global(html[data-theme='dark']) .customPickerBtn {
+  background: rgba(197, 160, 89, 0.12);
+  border-color: rgba(238, 216, 161, 0.38);
+  color: #eed8a1;
+}
+
+:global(html[data-theme='dark']) .customPickerBtn:hover {
+  background: rgba(197, 160, 89, 0.2);
+  border-color: rgba(238, 216, 161, 0.6);
+}
+
+.calendarGridCard {
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+}
+
+:global(html[data-theme='dark']) .calendarGridCard {
+  background: rgba(255, 255, 255, 0.03);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.dialogFooter {
+  border-top: 1px solid var(--border);
+}
+
+:global(html[data-theme='dark']) .dialogFooter {
+  border-top-color: rgba(255, 255, 255, 0.08);
+}

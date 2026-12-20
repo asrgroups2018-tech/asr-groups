@@ -1,10 +1,11 @@
 'use client';
 
 import React, { useMemo } from 'react';
-import { Building2, Check, RefreshCw } from 'lucide-react';
+import { Building2, Check } from 'lucide-react';
 import { Company } from '@/lib/types';
 import { MoneyDisplay } from '@/components/ui/MoneyDisplay';
 import { DraftNumberInput } from '@/components/ui/DraftNumberInput';
+import styles from '../NewLoanModal.module.css';
 
 interface CompaniesStepProps {
   companies: Company[];
@@ -149,45 +150,45 @@ export const CompaniesStep: React.FC<CompaniesStepProps> = ({
   return (
     <div className="space-y-6">
       {/* ── Section 1: Company Selection Cards ── */}
-      <div className="bg-[#240F1D] p-5 rounded-xl border border-[#3D1A2C] space-y-5">
+      <div className={`${styles.nlCard} p-4 sm:p-5 rounded-xl space-y-4 sm:space-y-5 shadow-sm`}>
         {/* Header */}
         <div>
-          <h3 className="text-sm font-bold text-[#EED8A1] flex items-center gap-2 font-serif">
+          <h3 className={`${styles.nlHeading} text-sm font-bold flex items-center gap-2 font-serif`}>
             <Building2 className="w-4 h-4 text-[#C5A059]" /> Select Funding Companies
           </h3>
-          <p className="text-[11px] text-slate-400 mt-0.5">
+          <p className={`${styles.nlMuted} text-[11px] mt-0.5`}>
             Choose funding entities from ASR Internal Group and Outside Parties
           </p>
         </div>
 
         {/* Quick Selection Toolbar */}
-        <div className="flex items-center gap-2 flex-wrap text-xs pt-1 border-t border-[#3D1A2C]">
-          <span className="text-[10px] font-mono uppercase text-slate-400 font-bold mr-1">Quick Select:</span>
+        <div className={`${styles.nlDivider} flex items-center gap-2 flex-wrap text-xs pt-2.5`}>
+          <span className={`${styles.nlMuted} text-[10px] font-mono uppercase font-bold mr-1`}>Quick Select:</span>
           <button
             type="button"
             onClick={handleSelectAllAsr}
-            className="px-2.5 py-1 bg-[#160810] hover:bg-[#C5A059]/20 hover:text-[#EED8A1] border border-[#3D1A2C] rounded text-[11px] font-mono cursor-pointer transition-colors"
+            className={`${styles.nlPillBtn} px-2.5 py-1 rounded text-[11px] font-mono cursor-pointer`}
           >
             All ASR GROUP ({asrCompanies.length})
           </button>
           <button
             type="button"
             onClick={handleSelectAllOutside}
-            className="px-2.5 py-1 bg-[#160810] hover:bg-[#C5A059]/20 hover:text-[#EED8A1] border border-[#3D1A2C] rounded text-[11px] font-mono cursor-pointer transition-colors"
+            className={`${styles.nlPillBtn} px-2.5 py-1 rounded text-[11px] font-mono cursor-pointer`}
           >
             All Outside Parties ({outsideCompanies.length})
           </button>
           <button
             type="button"
             onClick={handleSelectAllActive}
-            className="px-2.5 py-1 bg-[#160810] hover:bg-[#C5A059]/20 hover:text-[#EED8A1] border border-[#3D1A2C] rounded text-[11px] font-mono cursor-pointer transition-colors"
+            className={`${styles.nlPillBtn} px-2.5 py-1 rounded text-[11px] font-mono cursor-pointer`}
           >
             All Active ({activeCompanies.length})
           </button>
           <button
             type="button"
             onClick={handleClearAll}
-            className="px-2 py-1 text-slate-400 hover:text-rose-400 text-[11px] font-mono cursor-pointer ml-auto transition-colors"
+            className={`${styles.nlMuted} px-2 py-1 hover:text-rose-500 text-[11px] font-mono cursor-pointer ml-auto transition-colors`}
           >
             Clear All
           </button>
@@ -196,8 +197,8 @@ export const CompaniesStep: React.FC<CompaniesStepProps> = ({
         {/* ASR Companies Group */}
         <div className="space-y-2.5">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-mono font-bold uppercase text-emerald-400 flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 inline-block" />
+            <span className={`${styles.nlEmeraldText} text-xs font-mono font-bold uppercase flex items-center gap-1.5`}>
+              <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block" />
               ASR Companies ({asrCompanies.length})
             </span>
           </div>
@@ -210,28 +211,23 @@ export const CompaniesStep: React.FC<CompaniesStepProps> = ({
                 <div
                   key={company.id}
                   onClick={() => handleToggleCompany(company.id)}
-                  className={`p-3 rounded-xl border transition-all cursor-pointer select-none flex flex-col justify-between ${
-                    isSelected
-                      ? 'bg-[#331427] border-[#C5A059] shadow-md ring-1 ring-[#C5A059]/40'
-                      : 'bg-[#160810] border-[#3D1A2C] hover:border-slate-600 opacity-75 hover:opacity-100'
+                  className={`p-3 rounded-xl cursor-pointer select-none flex flex-col justify-between ${
+                    isSelected ? styles.companyCardSelected : styles.companyCard
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="font-bold text-xs text-white truncate font-serif">{company.name}</div>
-                      {/* Short code only — no ASR GROUP text inside the box */}
-                      <div className="text-[10px] font-mono text-emerald-400 font-bold mt-0.5">
+                      <div className={`${styles.nlTextStrong} font-bold text-xs truncate font-serif`}>{company.name}</div>
+                      <div className={`${styles.nlEmeraldText} text-[10px] font-mono font-bold mt-0.5`}>
                         {company.shortCode}
                       </div>
                     </div>
                     <div
-                      className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 border transition-colors ${
-                        isSelected
-                          ? 'bg-[#C5A059] border-[#C5A059] text-slate-950 font-bold'
-                          : 'border-[#3D1A2C] bg-[#160810]'
+                      className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 transition-colors ${
+                        isSelected ? styles.companyCheckSelected : styles.companyCheck
                       }`}
                     >
-                      {isSelected && <Check className="w-3.5 h-3.5" />}
+                      {isSelected && <Check className={`w-3.5 h-3.5 stroke-[3] ${styles.companyCheckIcon}`} />}
                     </div>
                   </div>
                 </div>
@@ -241,10 +237,10 @@ export const CompaniesStep: React.FC<CompaniesStepProps> = ({
         </div>
 
         {/* Outside Parties Group (Includes MM Associates & Fincube) */}
-        <div className="space-y-2.5 pt-2 border-t border-[#3D1A2C]">
+        <div className={`${styles.nlDivider} space-y-2.5 pt-3`}>
           <div className="flex items-center justify-between">
-            <span className="text-xs font-mono font-bold uppercase text-purple-400 flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-purple-400 inline-block" />
+            <span className={`${styles.nlPurpleText} text-xs font-mono font-bold uppercase flex items-center gap-1.5`}>
+              <span className="w-2 h-2 rounded-full bg-purple-500 inline-block" />
               Outside Parties ({outsideCompanies.length})
             </span>
           </div>
@@ -257,28 +253,23 @@ export const CompaniesStep: React.FC<CompaniesStepProps> = ({
                 <div
                   key={company.id}
                   onClick={() => handleToggleCompany(company.id)}
-                  className={`p-3 rounded-xl border transition-all cursor-pointer select-none flex flex-col justify-between ${
-                    isSelected
-                      ? 'bg-[#331427] border-[#C5A059] shadow-md ring-1 ring-[#C5A059]/40'
-                      : 'bg-[#160810] border-[#3D1A2C] hover:border-slate-600 opacity-75 hover:opacity-100'
+                  className={`p-3 rounded-xl cursor-pointer select-none flex flex-col justify-between ${
+                    isSelected ? styles.companyCardSelected : styles.companyCard
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="font-bold text-xs text-white truncate font-serif">{company.name}</div>
-                      {/* Short code only — no Outside Party text inside the box */}
-                      <div className="text-[10px] font-mono text-purple-300 font-bold mt-0.5">
+                      <div className={`${styles.nlTextStrong} font-bold text-xs truncate font-serif`}>{company.name}</div>
+                      <div className={`${styles.nlPurpleText} text-[10px] font-mono font-bold mt-0.5`}>
                         {company.shortCode}
                       </div>
                     </div>
                     <div
-                      className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 border transition-colors ${
-                        isSelected
-                          ? 'bg-[#C5A059] border-[#C5A059] text-slate-950 font-bold'
-                          : 'border-[#3D1A2C] bg-[#160810]'
+                      className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 transition-colors ${
+                        isSelected ? styles.companyCheckSelected : styles.companyCheck
                       }`}
                     >
-                      {isSelected && <Check className="w-3.5 h-3.5" />}
+                      {isSelected && <Check className={`w-3.5 h-3.5 stroke-[3] ${styles.companyCheckIcon}`} />}
                     </div>
                   </div>
                 </div>
@@ -290,22 +281,22 @@ export const CompaniesStep: React.FC<CompaniesStepProps> = ({
 
       {/* ── Section 2: Contribution Split Configuration (Shown when companies are selected) ── */}
       {selectedCompanies.length > 0 && (
-        <div className="bg-[#240F1D] p-5 rounded-xl border border-[#3D1A2C] space-y-4">
+        <div className={`${styles.nlCard} p-5 rounded-xl space-y-4 shadow-sm`}>
           {/* Split Section Header with Toggle Buttons */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-[#3D1A2C]">
-            <span className="text-xs font-mono font-bold uppercase text-[#EED8A1] tracking-wider">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2.5" style={{ borderBottom: '1px solid var(--nl-border-subtle)' }}>
+            <span className={`${styles.nlHeading} text-xs font-mono font-bold uppercase tracking-wider`}>
               Contribution Split Configuration ({selectedCompanies.length} Companies Selected)
             </span>
 
             {/* Split Mode Toggle Button: Percentage (%) vs Exact Amount (₹) */}
-            <div className="flex items-center bg-[#160810] p-1 rounded-lg border border-[#3D1A2C] self-start sm:self-auto">
+            <div className={`${styles.nlCardAlt} flex items-center p-1 rounded-lg self-start sm:self-auto`}>
               <button
                 type="button"
                 onClick={() => setSplitMode('PERCENT')}
                 className={`px-3 py-1 rounded text-xs font-semibold cursor-pointer transition-all ${
                   splitMode === 'PERCENT'
-                    ? 'bg-[#C5A059] text-slate-950 font-bold shadow-xs'
-                    : 'text-slate-400 hover:text-white'
+                    ? `${styles.nextBtn} font-bold`
+                    : `${styles.nlMuted} hover:bg-[#C5A059]/12`
                 }`}
               >
                 Percentage (%)
@@ -315,8 +306,8 @@ export const CompaniesStep: React.FC<CompaniesStepProps> = ({
                 onClick={() => setSplitMode('MANUAL')}
                 className={`px-3 py-1 rounded text-xs font-semibold cursor-pointer transition-all ${
                   splitMode === 'MANUAL'
-                    ? 'bg-[#C5A059] text-slate-950 font-bold shadow-xs'
-                    : 'text-slate-400 hover:text-white'
+                    ? `${styles.nextBtn} font-bold`
+                    : `${styles.nlMuted} hover:bg-[#C5A059]/12`
                 }`}
               >
                 Exact Amount (₹)
@@ -333,13 +324,13 @@ export const CompaniesStep: React.FC<CompaniesStepProps> = ({
               return (
                 <div
                   key={company.id}
-                  className="p-3.5 bg-[#160810] rounded-xl border border-[#3D1A2C] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  className={`${styles.nlCardAlt} p-3.5 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3`}
                 >
                   <div className="min-w-0">
-                    <div className="font-bold text-xs text-white font-serif">{company.name}</div>
+                    <div className={`${styles.nlTextStrong} font-bold text-xs font-serif`}>{company.name}</div>
                     {/* Short code only */}
                     <div className={`text-[10px] font-mono font-bold mt-0.5 ${
-                      company.isOutsideParty ? 'text-purple-300' : 'text-emerald-400'
+                      company.isOutsideParty ? styles.nlPurpleText : styles.nlEmeraldText
                     }`}>
                       {company.shortCode}
                     </div>
@@ -354,17 +345,17 @@ export const CompaniesStep: React.FC<CompaniesStepProps> = ({
                             value={pct}
                             onCommit={(val) => handlePctChange(company.id, Math.min(100, Math.max(0, val)))}
                             placeholder="0"
-                            className="w-20 bg-[#240F1D] border border-[#3D1A2C] rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold text-right text-[#EED8A1] focus:outline-hidden focus:border-[#C5A059]"
+                            className={`${styles.nlInput} w-20 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold text-right`}
                           />
-                          <span className="text-xs text-slate-400 font-mono font-bold">%</span>
+                          <span className={`${styles.nlMuted} text-xs font-mono font-bold`}>%</span>
                         </div>
 
                         {/* Calculated Amount Display */}
-                        <div className="min-w-[120px] text-right font-mono font-bold text-xs text-[#EED8A1]">
+                        <div className={`${styles.nlHeading} min-w-[120px] text-right font-mono font-bold text-xs`}>
                           <MoneyDisplay
                             amount={Math.round((totalAmount * pct) / 100)}
                             size="sm"
-                            amountClassName="text-[#EED8A1] font-bold text-xs block text-right"
+                            amountClassName={`${styles.nlHeading} font-bold text-xs block text-right`}
                           />
                         </div>
                       </>
@@ -377,12 +368,13 @@ export const CompaniesStep: React.FC<CompaniesStepProps> = ({
                             value={manualAmt}
                             onCommit={(val) => handleAmountChange(company.id, val)}
                             placeholder="0"
-                            className="w-32 bg-[#240F1D] border border-[#3D1A2C] rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold text-right text-[#EED8A1] focus:outline-hidden focus:border-[#C5A059]"
+                            showAmountWords={true}
+                            className={`${styles.nlInput} w-32 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold text-right`}
                           />
                         </div>
 
                         {/* Calculated Percentage Display */}
-                        <div className="min-w-[80px] text-right font-mono font-bold text-xs text-slate-300">
+                        <div className={`${styles.nlText} min-w-[80px] text-right font-mono font-bold text-xs`}>
                           {totalAmount > 0 ? ((manualAmt / totalAmount) * 100).toFixed(1) : '0.0'}%
                         </div>
                       </>
@@ -395,10 +387,8 @@ export const CompaniesStep: React.FC<CompaniesStepProps> = ({
 
           {/* Validation Summary Bar */}
           <div
-            className={`p-3.5 rounded-xl border flex items-center justify-between text-xs font-mono ${
-              isStep3Valid
-                ? 'bg-emerald-950/40 border-emerald-500/50 text-emerald-400'
-                : 'bg-rose-950/40 border-rose-500/50 text-rose-400'
+            className={`p-3.5 rounded-xl border flex items-center justify-between gap-2 text-xs font-mono ${
+              isStep3Valid ? styles.nlStatusOk : styles.nlStatusErr
             }`}
           >
             <div>
@@ -407,7 +397,7 @@ export const CompaniesStep: React.FC<CompaniesStepProps> = ({
                   ? `Total Allocated %: ${splitTotalPercent.toFixed(1)}% / 100%`
                   : `Total Allocated: ₹${splitTotalManualAmount.toLocaleString('en-IN')} / ₹${totalAmount.toLocaleString('en-IN')}`}
               </span>
-              <span className="text-[11px] opacity-80 mt-0.5 block font-sans">
+              <span className="text-[11px] opacity-85 mt-0.5 block font-sans">
                 {isStep3Valid
                   ? 'Split ratio matches loan capital.'
                   : splitMode === 'PERCENT'
@@ -419,7 +409,7 @@ export const CompaniesStep: React.FC<CompaniesStepProps> = ({
             <button
               type="button"
               onClick={() => autoDistributePercent(selectedCompanyIds)}
-              className="px-2.5 py-1 bg-[#160810] border border-current rounded-lg text-[11px] font-bold hover:bg-white/10 cursor-pointer transition-colors"
+              className={`${styles.nlPillBtn} px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer shrink-0`}
             >
               Auto Equal
             </button>

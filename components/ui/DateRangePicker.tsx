@@ -2,6 +2,7 @@
 
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
+import styles from './DateRangePicker.module.css';
 import { ModalFrame } from './ModalFrame';
 import {
   CalendarDays,
@@ -313,8 +314,8 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
   return (
     <div className={`relative inline-block text-left ${className}`} ref={containerRef}>
       {/* Trigger Button */}
-      <div className="flex flex-col">
-        <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 font-mono mb-1">
+      <div className="flex flex-col w-full">
+        <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 font-mono mb-1.5">
           {label}
         </label>
         <button
@@ -327,19 +328,19 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
             }
             setIsOpen((open) => !open);
           }}
-          className="flex items-center justify-between gap-3 px-3.5 py-2 bg-white border border-[#E6E1D6] hover:border-[#701A35] rounded-xl shadow-2xs text-xs font-semibold text-slate-800 transition-all duration-120 cursor-pointer min-w-[240px] btn-press"
+          className={`${styles.triggerBtn} flex h-9 w-full items-center justify-between gap-2.5 px-3 rounded-xl text-xs font-semibold cursor-pointer btn-press`}
         >
-          <span className="truncate font-mono font-medium">{displayText}</span>
-          <div className="flex items-center gap-1.5 text-slate-500 shrink-0">
-            <CalendarDays className="w-4 h-4 text-[#701A35]" />
+          <span className="truncate font-mono font-semibold">{displayText}</span>
+          <div className="flex items-center gap-1.5 text-slate-400 shrink-0">
+            <CalendarDays className="w-4 h-4 text-[#C5A059]" />
           </div>
         </button>
       </div>
 
-      {/* Popover Modal (Smooth, Lag-free, Responsive Enterprise Layout) */}
+      {/* Popover Modal (Symmetrical, Theme-Aware Enterprise Layout) */}
       {isOpen && typeof document !== 'undefined' && createPortal(
         <ModalFrame onClose={() => setIsOpen(false)}
-          className="fixed inset-0 z-[1000] flex items-center justify-center bg-slate-950/25 p-4 backdrop-blur-[2px] motion-popover"
+          className="fixed inset-0 z-[1000] flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-[2px] motion-popover"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget) setIsOpen(false);
           }}
@@ -349,12 +350,12 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
             role="dialog"
             aria-modal="true"
             aria-label="Date range filter"
-            className="relative max-h-[calc(100dvh-2rem)] w-full max-w-[420px] overflow-y-auto overscroll-contain rounded-2xl border border-[#E6E1D6] bg-white p-4 shadow-2xl space-y-3.5 select-none"
+            className={`${styles.dateDialog} max-h-[calc(100dvh-2rem)] w-full max-w-[420px] rounded-2xl p-4 space-y-3.5 select-none`}
           >
           {/* Header */}
-          <div className="flex items-center justify-between pb-2.5 border-b border-[#EDE8DF]">
-            <div className="flex items-center gap-2">
-              <div className="w-7 h-7 rounded-lg bg-[#701A35]/10 text-[#701A35] flex items-center justify-center">
+          <div className={`${styles.dialogHeader} flex items-center justify-between pb-3`}>
+            <div className="flex items-center gap-2.5">
+              <div className={`${styles.headerIcon} w-7 h-7 rounded-lg flex items-center justify-center`}>
                 <Calendar className="w-3.5 h-3.5" />
               </div>
               <h3 className="text-sm font-bold text-slate-900 font-serif">
@@ -362,12 +363,12 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
               </h3>
             </div>
 
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2">
               {(value.startDate || value.endDate) && (
                 <button
                   type="button"
                   onClick={handleClear}
-                  className="text-xs text-rose-600 hover:text-rose-700 font-semibold cursor-pointer btn-press px-2 py-0.5 rounded-lg hover:bg-rose-50 transition-colors duration-120"
+                  className="text-xs text-rose-500 hover:text-rose-400 font-semibold cursor-pointer btn-press px-2 py-1 rounded-lg hover:bg-rose-500/10 transition-colors duration-120"
                 >
                   Clear
                 </button>
@@ -375,7 +376,7 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
               <button
                 type="button"
                 onClick={handleDone}
-                className="px-3.5 py-1 bg-[#701A35] hover:bg-[#5C142B] text-white text-xs font-bold rounded-lg shadow-2xs transition-all duration-120 cursor-pointer btn-press"
+                className={`${styles.doneBtn} px-3.5 py-1.5 text-xs font-bold rounded-lg cursor-pointer`}
               >
                 Done
               </button>
@@ -384,7 +385,7 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
                 onClick={() => setIsOpen(false)}
                 aria-label="Close date range filter"
                 title="Close"
-                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-500 transition-colors hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
+                className={`${styles.closeBtn} inline-flex h-7 w-7 items-center justify-center rounded-lg cursor-pointer`}
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -392,7 +393,7 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
           </div>
 
           {/* Connected Range Display Card (From ➔ To) */}
-          <div className="p-2.5 bg-[#FAF8F5] rounded-xl border border-[#E6E1D6] flex items-center justify-between gap-2 text-xs">
+          <div className={`${styles.rangePreviewBox} p-2 rounded-xl flex items-center justify-between gap-2 text-xs`}>
             {/* Start Date Box */}
             <button
               type="button"
@@ -400,11 +401,9 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
                 setActiveSegment('start');
                 setActiveTab('calendar');
               }}
-              className={`flex-1 p-2 rounded-lg border text-left transition-all duration-140 cursor-pointer btn-press ${
-                activeSegment === 'start' && activeTab === 'calendar'
-                  ? 'bg-white border-[#701A35] text-[#701A35] shadow-2xs ring-2 ring-[#701A35]/25'
-                  : 'bg-white/80 border-slate-200 hover:bg-white text-slate-700'
-              }`}
+              className={`${styles.rangeEndpoint} ${
+                activeSegment === 'start' && activeTab === 'calendar' ? styles.rangeEndpointActive : ''
+              } flex-1 px-2.5 py-2 rounded-lg text-left cursor-pointer`}
             >
               <span className="block text-[9px] uppercase tracking-wider font-bold text-slate-400 font-mono">
                 From Date
@@ -414,7 +413,7 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
               </span>
             </button>
 
-            <ArrowRight className="w-4 h-4 text-[#701A35] shrink-0 transition-transform duration-120" />
+            <ArrowRight className="w-4 h-4 text-[#C5A059] shrink-0" />
 
             {/* End Date Box */}
             <button
@@ -423,11 +422,9 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
                 setActiveSegment('end');
                 setActiveTab('calendar');
               }}
-              className={`flex-1 p-2 rounded-lg border text-left transition-all duration-140 cursor-pointer btn-press ${
-                activeSegment === 'end' && activeTab === 'calendar'
-                  ? 'bg-white border-[#701A35] text-[#701A35] shadow-2xs ring-2 ring-[#701A35]/25'
-                  : 'bg-white/80 border-slate-200 hover:bg-white text-slate-700'
-              }`}
+              className={`${styles.rangeEndpoint} ${
+                activeSegment === 'end' && activeTab === 'calendar' ? styles.rangeEndpointActive : ''
+              } flex-1 px-2.5 py-2 rounded-lg text-left cursor-pointer`}
             >
               <span className="block text-[9px] uppercase tracking-wider font-bold text-slate-400 font-mono">
                 To Date
@@ -439,15 +436,13 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
           </div>
 
           {/* Tab Switcher */}
-          <div className="flex items-center p-1 bg-slate-100 rounded-xl border border-slate-200 text-xs font-semibold">
+          <div className={`${styles.tabBar} flex items-center p-1 rounded-xl text-xs font-semibold gap-1`}>
             <button
               type="button"
               onClick={() => setActiveTab('presets')}
-              className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition-all duration-140 cursor-pointer btn-press flex items-center justify-center gap-1.5 ${
-                activeTab === 'presets'
-                  ? 'bg-white text-[#701A35] shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+              className={`${styles.tabBtn} ${
+                activeTab === 'presets' ? styles.tabBtnActive : ''
+              } flex-1 py-1.5 rounded-lg text-xs font-bold cursor-pointer flex items-center justify-center gap-1.5`}
             >
               <span>Presets</span>
             </button>
@@ -455,60 +450,48 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
             <button
               type="button"
               onClick={() => setActiveTab('calendar')}
-              className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition-all duration-140 cursor-pointer btn-press flex items-center justify-center gap-1.5 ${
-                activeTab === 'calendar'
-                  ? 'bg-white text-[#701A35] shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+              className={`${styles.tabBtn} ${
+                activeTab === 'calendar' ? styles.tabBtnActive : ''
+              } flex-1 py-1.5 rounded-lg text-xs font-bold cursor-pointer flex items-center justify-center gap-1.5`}
             >
-              <Calendar className="w-3.5 h-3.5 text-[#701A35]" />
+              <Calendar className="w-3.5 h-3.5" />
               <span>Calendar</span>
             </button>
 
             <button
               type="button"
               onClick={() => setActiveTab('month-year')}
-              className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition-all duration-140 cursor-pointer btn-press flex items-center justify-center gap-1.5 ${
-                activeTab === 'month-year'
-                  ? 'bg-white text-[#701A35] shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+              className={`${styles.tabBtn} ${
+                activeTab === 'month-year' ? styles.tabBtnActive : ''
+              } flex-1 py-1.5 rounded-lg text-xs font-bold cursor-pointer flex items-center justify-center gap-1.5`}
             >
-              <Layers className="w-3.5 h-3.5 text-slate-500" />
+              <Layers className="w-3.5 h-3.5" />
               <span>Month/Year</span>
             </button>
           </div>
 
           {/* ═══════════════════════════════════════════════════════════════════════
-              TAB 1: CLEAN ORGANIZED 2-COLUMN PRESETS GRID (LAG-FREE SMOOTH SELECTION)
+              TAB 1: SYMMETRICAL 2-COLUMN PRESETS GRID (5 vs 5 BALANCED ROWS)
              ═══════════════════════════════════════════════════════════════════════ */}
           {activeTab === 'presets' && (
-            <div className="space-y-3 transition-opacity duration-150 ease-out">
+            <div className="space-y-3">
               {/* Primary Full Width Option: All Dates */}
               <button
                 type="button"
                 onClick={() => handlePresetClick('all')}
-                className={`w-full p-2.5 rounded-xl border text-left transition-all duration-140 ease-out flex items-center justify-between cursor-pointer btn-press ${
-                  isAllDates
-                    ? 'bg-[#701A35] text-white border-[#701A35] shadow-xs'
-                    : 'bg-[#FAF8F5] text-slate-800 border-[#E6E1D6] hover:bg-[#F4EFE6]'
-                }`}
+                className={`${isAllDates ? styles.presetBtnActive : styles.presetBtn} w-full p-2.5 rounded-xl text-left flex items-center justify-between cursor-pointer`}
               >
                 <div className="flex items-center gap-2.5">
                   <div
-                    className={`w-6 h-6 rounded-lg flex items-center justify-center text-xs font-bold transition-colors duration-140 ${
-                      isAllDates ? 'bg-white/20 text-[#EED8A1]' : 'bg-slate-200 text-slate-600'
+                    className={`w-7 h-7 rounded-lg flex items-center justify-center text-xs font-bold ${
+                      isAllDates ? 'bg-white/20 text-[#EED8A1]' : 'bg-slate-200/70 text-slate-600'
                     }`}
                   >
                     ∞
                   </div>
                   <div>
                     <span className="text-xs font-bold block">All Dates (No Filter)</span>
-                    <span
-                      className={`text-[10px] block transition-colors duration-140 ${
-                        isAllDates ? 'text-amber-200' : 'text-slate-500'
-                      }`}
-                    >
+                    <span className={`text-[10px] block ${isAllDates ? 'text-amber-200/90' : 'text-slate-500'}`}>
                       Show full lifetime database records
                     </span>
                   </div>
@@ -523,12 +506,12 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
                 </div>
               </button>
 
-              {/* Symmetrical 2-Column Grid */}
-              <div className="grid grid-cols-2 gap-2">
-                {/* Column 1: Historical / Standard */}
+              {/* Symmetrical 2-Column Grid (5 left, 5 right) */}
+              <div className="grid grid-cols-2 gap-2.5">
+                {/* Column 1: Past & Current */}
                 <div className="space-y-1.5">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 font-mono block px-1">
-                    Past & Recent
+                    Past &amp; Current
                   </span>
 
                   {[
@@ -537,7 +520,6 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
                     { id: 'last_7_days', label: 'Last 7 Days' },
                     { id: 'last_30_days', label: 'Last 30 Days' },
                     { id: 'curr_month', label: 'Current Month' },
-                    { id: 'prev_month', label: 'Previous Month' },
                   ].map((p) => {
                     const isSelected = activePreset === p.id;
                     return (
@@ -545,11 +527,7 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
                         key={p.id}
                         type="button"
                         onClick={() => handlePresetClick(p.id)}
-                        className={`w-full px-3 py-2 rounded-xl text-xs font-medium transition-all duration-140 ease-out flex items-center justify-between cursor-pointer btn-press border ${
-                          isSelected
-                            ? 'bg-[#701A35] text-white font-bold border-[#701A35] shadow-xs'
-                            : 'bg-[#FAF8F5] text-slate-700 hover:bg-[#F4EFE6] border-[#E6E1D6]'
-                        }`}
+                        className={`${isSelected ? styles.presetBtnActive : styles.presetBtn} w-full px-3 py-2 rounded-xl text-xs font-medium flex items-center justify-between cursor-pointer`}
                       >
                         <span className="truncate">{p.label}</span>
                         <span
@@ -564,16 +542,17 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
                   })}
                 </div>
 
-                {/* Column 2: Forward Looking / Custom */}
+                {/* Column 2: Upcoming & Custom */}
                 <div className="space-y-1.5">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 font-mono block px-1">
-                    Future & Custom
+                    Upcoming &amp; Custom
                   </span>
 
                   {[
                     { id: 'tomorrow', label: 'Tomorrow' },
                     { id: 'next_7_days', label: 'Next 7 Days' },
                     { id: 'next_30_days', label: 'Next 30 Days' },
+                    { id: 'prev_month', label: 'Previous Month' },
                   ].map((p) => {
                     const isSelected = activePreset === p.id;
                     return (
@@ -581,11 +560,7 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
                         key={p.id}
                         type="button"
                         onClick={() => handlePresetClick(p.id)}
-                        className={`w-full px-3 py-2 rounded-xl text-xs font-medium transition-all duration-140 ease-out flex items-center justify-between cursor-pointer btn-press border ${
-                          isSelected
-                            ? 'bg-[#701A35] text-white font-bold border-[#701A35] shadow-xs'
-                            : 'bg-[#FAF8F5] text-slate-700 hover:bg-[#F4EFE6] border-[#E6E1D6]'
-                        }`}
+                        className={`${isSelected ? styles.presetBtnActive : styles.presetBtn} w-full px-3 py-2 rounded-xl text-xs font-medium flex items-center justify-between cursor-pointer`}
                       >
                         <span className="truncate">{p.label}</span>
                         <span
@@ -605,10 +580,10 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
                       setActiveTab('calendar');
                       setActivePreset('custom');
                     }}
-                    className="w-full px-3 py-2 rounded-xl text-xs font-bold transition-all duration-140 ease-out flex items-center justify-between cursor-pointer btn-press border border-amber-300 bg-amber-50/80 text-amber-900 hover:bg-amber-100 shadow-2xs"
+                    className={`${styles.customPickerBtn} w-full px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-between cursor-pointer`}
                   >
                     <span>Custom Picker</span>
-                    <Calendar className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                    <Calendar className="w-3.5 h-3.5 shrink-0" />
                   </button>
                 </div>
               </div>
@@ -619,7 +594,7 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
               TAB 2: INTERACTIVE CALENDAR WITH SMOOTH RANGE HIGHLIGHTING
              ═══════════════════════════════════════════════════════════════════════ */}
           {activeTab === 'calendar' && (
-            <div className="space-y-3 transition-opacity duration-150 ease-out">
+            <div className="space-y-3">
               {/* Calendar Navigation Header */}
               <div className="flex items-center justify-between px-1">
                 <button
@@ -627,7 +602,7 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
                   onClick={() => {
                     setCalendarAnchor(new Date(currentYear, currentMonthIdx - 1, 1));
                   }}
-                  className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 cursor-pointer btn-press transition-colors duration-120"
+                  className={`${styles.closeBtn} p-1.5 rounded-lg cursor-pointer`}
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
@@ -637,7 +612,7 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
                     {FULL_MONTH_NAMES[currentMonthIdx]} {currentYear}
                   </span>
                   <span className="text-[10px] font-mono text-slate-500">
-                    Selecting: <strong className="text-[#701A35] font-bold">{activeSegment === 'start' ? 'Start Date' : 'End Date'}</strong>
+                    Selecting: <strong className="text-[#C5A059] font-bold">{activeSegment === 'start' ? 'Start Date' : 'End Date'}</strong>
                   </span>
                 </div>
 
@@ -646,14 +621,14 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
                   onClick={() => {
                     setCalendarAnchor(new Date(currentYear, currentMonthIdx + 1, 1));
                   }}
-                  className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 cursor-pointer btn-press transition-colors duration-120"
+                  className={`${styles.closeBtn} p-1.5 rounded-lg cursor-pointer`}
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
               </div>
 
               {/* Calendar Grid */}
-              <div className="p-2.5 rounded-xl bg-[#FAF8F5] border border-[#E6E1D6]">
+              <div className={`${styles.calendarGridCard} p-2.5 rounded-xl`}>
                 {/* Day of Week Header */}
                 <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-slate-400 font-mono mb-1">
                   {['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map((d) => (
@@ -685,12 +660,12 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
                         key={dayNum}
                         type="button"
                         onClick={() => handleDaySelect(cellDate)}
-                        className={`h-7 w-7 mx-auto rounded-lg flex items-center justify-center font-bold text-xs cursor-pointer btn-press transition-all duration-120 ${
+                        className={`h-7 w-7 mx-auto rounded-lg flex items-center justify-center font-bold text-xs cursor-pointer transition-all duration-120 ${
                           isStart || isEnd
                             ? 'bg-[#701A35] text-white scale-105 shadow-2xs font-bold'
                             : isInRange
-                            ? 'bg-[#701A35]/12 text-[#701A35] font-semibold rounded-none'
-                            : 'text-slate-700 hover:bg-amber-100/70 hover:scale-105'
+                            ? 'bg-[#701A35]/20 text-[#701A35] font-semibold rounded-none'
+                            : 'text-slate-700 hover:bg-amber-500/15 hover:scale-105'
                         }`}
                       >
                         {dayNum}
@@ -706,7 +681,7 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
               TAB 3: QUICK MONTH & YEAR JUMP MATRIX
              ═══════════════════════════════════════════════════════════════════════ */}
           {activeTab === 'month-year' && (
-            <div className="space-y-3 transition-opacity duration-150 ease-out">
+            <div className="space-y-3">
               {/* Year Chips */}
               <div>
                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 font-mono block mb-1.5">
@@ -722,11 +697,7 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
                         onClick={() => {
                           setCalendarAnchor(new Date(y, currentMonthIdx, 1));
                         }}
-                        className={`py-1.5 rounded-lg font-bold text-center transition-all duration-120 cursor-pointer btn-press ${
-                          isSelected
-                            ? 'bg-[#701A35] text-white shadow-2xs'
-                            : 'bg-[#FAF8F5] text-slate-700 hover:bg-[#F3EFE6] border border-[#E6E1D6]'
-                        }`}
+                        className={`${isSelected ? styles.presetBtnActive : styles.presetBtn} py-1.5 rounded-lg font-bold text-center cursor-pointer`}
                       >
                         {y}
                       </button>
@@ -748,11 +719,7 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
                         key={m}
                         type="button"
                         onClick={() => handleMonthYearSelect(idx, currentYear)}
-                        className={`py-2 rounded-xl font-bold text-center transition-all duration-120 cursor-pointer btn-press ${
-                          isSelected
-                            ? 'bg-[#701A35] text-white shadow-2xs'
-                            : 'bg-[#FAF8F5] text-slate-700 hover:bg-[#F3EFE6] border border-[#E6E1D6]'
-                        }`}
+                        className={`${isSelected ? styles.presetBtnActive : styles.presetBtn} py-2 rounded-xl font-bold text-center cursor-pointer`}
                       >
                         {FULL_MONTH_NAMES[idx]}
                       </button>
@@ -764,8 +731,8 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
           )}
 
           {/* Footer Info Strip */}
-          <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500 font-mono">
-            <span className="transition-all duration-140">
+          <div className={`${styles.dialogFooter} pt-2.5 flex items-center justify-between text-[11px] text-slate-500 font-mono`}>
+            <span>
               {isAllDates
                 ? 'All Dates Active'
                 : totalDaysSelected

@@ -1,0 +1,111 @@
+/* Scoped loading shimmer skeleton for AppShell — light & dark theme aware */
+
+@keyframes shellShimmerSweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.skeletonPage {
+  background: var(--background);
+}
+
+.skeletonSidebar {
+  background:
+    radial-gradient(ellipse 120% 45% at 50% 0%, rgba(131, 24, 67, 0.24) 0%, transparent 60%),
+    linear-gradient(180deg, #160710 0%, #1a0a13 50%, #13050d 100%);
+  border-right: 1px solid rgba(197, 160, 89, 0.16);
+}
+
+.skeletonMobileBar {
+  background: #1a0a13;
+  border-bottom: 1px solid #2c1420;
+}
+
+.skeletonSurface {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+}
+
+:global(html[data-theme='dark']) .skeletonSurface {
+  background: var(--surface);
+  border-color: var(--border);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.25);
+}
+
+.skeletonHeaderAccent {
+  position: relative;
+  overflow: hidden;
+}
+
+.skeletonHeaderAccent::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0.75rem;
+  bottom: 0.75rem;
+  width: 3px;
+  border-radius: 0 9999px 9999px 0;
+  background: var(--gold-primary);
+  opacity: 0.85;
+}
+
+.shimmerBlock {
+  position: relative;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--surface-subtle) 85%, var(--border));
+}
+
+.shimmerBlock::after,
+.shimmerDark::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.58) 50%,
+    transparent 100%
+  );
+  transform: translateX(-100%);
+  animation: shellShimmerSweep 1.45s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+:global(html[data-theme='dark']) .shimmerBlock {
+  background: color-mix(in srgb, var(--surface-subtle) 82%, var(--surface-raised));
+}
+
+:global(html[data-theme='dark']) .shimmerBlock::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.08) 50%,
+    transparent 100%
+  );
+}
+
+.shimmerDark {
+  position: relative;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.065);
+}
+
+.shimmerDark::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(238, 216, 161, 0.14) 50%,
+    transparent 100%
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shimmerBlock::after,
+  .shimmerDark::after {
+    animation: none;
+  }
+}

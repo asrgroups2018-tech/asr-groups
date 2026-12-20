@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { DropdownOption } from '@/lib/types';
+import { CustomSelect } from './CustomSelect';
 
 interface DatabaseSelectProps {
   optionType: string;
@@ -136,14 +137,18 @@ export const DatabaseSelect: React.FC<DatabaseSelectProps> = ({
   return (
     <div ref={containerRef} className="relative">
       <div className="flex items-center gap-1.5">
-        <select
+        <CustomSelect
           value={value}
-          onChange={(event) => onChange(event.target.value)}
-          className={`min-w-0 flex-1 rounded-md border border-[#3D1A2C] bg-[#240F1D] px-2 text-slate-100 outline-none focus:border-[#C5A059] ${compact ? 'h-8 text-[11px]' : 'h-10 text-sm'} ${className}`}
-        >
-          <option value="">{placeholder}</option>
-          {visibleOptions.map((option) => <option key={option.id} value={option.value}>{option.label}</option>)}
-        </select>
+          options={[
+            { value: '', label: placeholder },
+            ...visibleOptions.map((option) => ({ value: option.value, label: option.label })),
+          ]}
+          onChange={onChange}
+          placeholder={placeholder}
+          size={compact ? 'sm' : 'md'}
+          className="min-w-0 flex-1"
+          buttonClassName={`${compact ? 'h-8 text-[11px] py-1' : 'h-10 text-sm py-1.5'} bg-[#240F1D] border-[#3D1A2C] text-slate-100 ${className}`}
+        />
         {allowManage && (
           <button
             type="button"

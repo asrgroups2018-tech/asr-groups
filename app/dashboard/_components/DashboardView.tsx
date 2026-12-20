@@ -394,16 +394,24 @@ export const DashboardView: React.FC = () => {
   const hasProgressData = !isLoading || portfolioMetrics.totalInstallments > 0 || totalFundedSum > 0;
 
   useEffect(() => {
-    if (!hasProgressData || hasAnimatedBarsRef.current) return;
-    hasAnimatedBarsRef.current = true;
+    if (!hasProgressData) return;
 
+    let cancelled = false;
     const prefersReducedMotion =
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-    if (prefersReducedMotion) {
-      const rafId = requestAnimationFrame(() => setBarProgress(1));
-      return () => cancelAnimationFrame(rafId);
+    if (hasAnimatedBarsRef.current || prefersReducedMotion) {
+      const rafId = requestAnimationFrame(() => {
+        if (!cancelled) {
+          setBarProgress(1);
+          hasAnimatedBarsRef.current = true;
+        }
+      });
+      return () => {
+        cancelled = true;
+        cancelAnimationFrame(rafId);
+      };
     }
 
     let rafId = 0;
@@ -411,15 +419,21 @@ export const DashboardView: React.FC = () => {
     const start = performance.now();
 
     const step = (now: number) => {
+      if (cancelled) return;
       const t = Math.min(1, (now - start) / duration);
       setBarProgress(t);
       if (t < 1) {
         rafId = requestAnimationFrame(step);
+      } else {
+        hasAnimatedBarsRef.current = true;
       }
     };
 
     rafId = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(rafId);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+    };
   }, [hasProgressData]);
 
   // Real 6-month recovery trajectory computed dynamically from loan installments
@@ -641,12 +655,12 @@ export const DashboardView: React.FC = () => {
       </div>
 
       {/* ─── Hero Metric Banner: ALL-TIME PORTFOLIO (NEVER MOVES WITH TIME FILTER) ─── */}
-      <div className={`${styles.heroBanner} p-3.5 sm:p-5 text-white`}>
+      <div className={`${styles.heroBanner} p-3.5 sm:p-5`}>
         <div className="absolute right-0 top-0 -mt-10 -mr-10 w-64 h-64 rounded-full bg-[#C5A059]/10 blur-3xl pointer-events-none" />
 
         <div className="relative z-10 space-y-3">
-          <div className="flex items-center gap-2 text-[#C5A059] text-[11px] sm:text-xs font-mono font-bold uppercase tracking-wider sm:tracking-widest">
-            <TrendingUp className="w-3.5 h-3.5 shrink-0 text-[#C5A059]" />
+          <div className={`${styles.heroKicker} flex items-center gap-2 text-[11px] sm:text-xs font-mono font-bold uppercase tracking-wider sm:tracking-widest`}>
+            <TrendingUp className={`w-3.5 h-3.5 shrink-0 ${styles.heroKickerIcon}`} />
             <span>All-Time Portfolio Overview</span>
           </div>
 
@@ -655,10 +669,10 @@ export const DashboardView: React.FC = () => {
             {/* 1. Total Outstanding Due Balance */}
             <div className={styles.heroSubCard}>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wider font-mono">
+                <span className={`${styles.heroLabel} text-[10px] font-bold uppercase tracking-wider font-mono`}>
                   Current Outstanding Due
                 </span>
-                <span className="w-6 h-6 rounded-lg bg-[#C5A059]/15 border border-[#C5A059]/25 text-[#EED8A1] flex items-center justify-center shrink-0">
+                <span className={`${styles.heroIconGold} w-6 h-6 rounded-lg flex items-center justify-center shrink-0`}>
                   <Clock className="w-3.5 h-3.5" />
                 </span>
               </div>
@@ -666,10 +680,10 @@ export const DashboardView: React.FC = () => {
                 <MoneyDisplay
                   amount={portfolioMetrics.totalOutstanding}
                   size="2xl"
-                  amountClassName="text-[#EED8A1] tracking-tight font-black text-xl sm:text-2xl leading-none"
+                  amountClassName={`${styles.heroAmountGold} tracking-tight font-black text-xl sm:text-2xl leading-none`}
                 />
               </div>
-              <span className="text-[11px] text-slate-300/80 font-medium leading-tight">
+              <span className={`${styles.heroCaption} text-[11px] font-medium leading-tight`}>
                 Capital remaining to be collected
               </span>
             </div>
@@ -677,10 +691,10 @@ export const DashboardView: React.FC = () => {
             {/* 2. Total Lifetime Capital Deployed */}
             <div className={styles.heroSubCard}>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wider font-mono">
+                <span className={`${styles.heroLabel} text-[10px] font-bold uppercase tracking-wider font-mono`}>
                   Total Capital Deployed
                 </span>
-                <span className="w-6 h-6 rounded-lg bg-white/10 border border-white/15 text-slate-200 flex items-center justify-center shrink-0">
+                <span className={`${styles.heroIconNeutral} w-6 h-6 rounded-lg flex items-center justify-center shrink-0`}>
                   <CreditCard className="w-3.5 h-3.5" />
                 </span>
               </div>
@@ -688,10 +702,10 @@ export const DashboardView: React.FC = () => {
                 <MoneyDisplay
                   amount={portfolioMetrics.totalDeployed}
                   size="xl"
-                  amountClassName="text-white tracking-tight font-black text-xl sm:text-2xl leading-none"
+                  amountClassName={`${styles.heroAmountStrong} tracking-tight font-black text-xl sm:text-2xl leading-none`}
                 />
               </div>
-              <span className="text-[11px] text-slate-300/80 font-medium leading-tight">
+              <span className={`${styles.heroCaption} text-[11px] font-medium leading-tight`}>
                 Principal across {portfolioMetrics.totalLoansCount} borrower accounts
               </span>
             </div>
@@ -699,10 +713,10 @@ export const DashboardView: React.FC = () => {
             {/* 3. Total Recovered / Settled */}
             <div className={styles.heroSubCard}>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wider font-mono">
+                <span className={`${styles.heroLabel} text-[10px] font-bold uppercase tracking-wider font-mono`}>
                   Total Capital Recovered
                 </span>
-                <span className="inline-flex items-center gap-1 text-[10px] text-emerald-300 bg-emerald-950/70 border border-emerald-500/35 px-2 py-0.5 rounded-md font-mono font-bold leading-none shrink-0">
+                <span className={`${styles.heroRateBadge} inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-md font-mono font-bold leading-none shrink-0`}>
                   <CheckCircle2 className="w-3 h-3" />
                   {portfolioMetrics.collectionRate}%
                 </span>
@@ -711,10 +725,10 @@ export const DashboardView: React.FC = () => {
                 <MoneyDisplay
                   amount={portfolioMetrics.totalRecovered}
                   size="xl"
-                  amountClassName="text-emerald-400 tracking-tight font-black text-xl sm:text-2xl leading-none"
+                  amountClassName={`${styles.heroAmountEmerald} tracking-tight font-black text-xl sm:text-2xl leading-none`}
                 />
               </div>
-              <span className="text-[11px] text-slate-300/80 font-medium leading-tight">
+              <span className={`${styles.heroCaption} text-[11px] font-medium leading-tight`}>
                 Confirmed settled installment receipts
               </span>
             </div>
