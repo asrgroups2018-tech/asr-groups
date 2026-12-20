@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useEffect } from 'react';
+import styles from './Toast.module.css';
 import { useApp } from '@/lib/store';
-import { CheckCircle2, AlertTriangle, XCircle, Info, X } from 'lucide-react';
+import { CheckCircle2, AlertTriangle, XCircle, Bell, X } from 'lucide-react';
 
 export const ToastContainer: React.FC = () => {
   const { toasts, removeToast } = useApp();
@@ -14,47 +15,75 @@ export const ToastContainer: React.FC = () => {
 
   if (toasts.length === 0) return null;
 
-  return (
-    <div className="fixed bottom-5 right-5 z-50 flex flex-col gap-2.5 max-w-md w-full pointer-events-none px-4 sm:px-0">
-      {toasts.map((toast) => {
-        const icons = {
-          success: <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />,
-          warning: <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />,
-          error: <XCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />,
-          info: <Info className="w-5 h-5 text-blue-600 shrink-0 mt-0.5" />,
-        };
+  const variantMap = {
+    success: {
+      icon: <CheckCircle2 className="w-4 h-4" />,
+      cardClass: styles.toastSuccess,
+      badgeClass: styles.iconBadgeSuccess,
+      progressClass: styles.progressSuccess,
+    },
+    warning: {
+      icon: <AlertTriangle className="w-4 h-4" />,
+      cardClass: styles.toastWarning,
+      badgeClass: styles.iconBadgeWarning,
+      progressClass: styles.progressWarning,
+    },
+    error: {
+      icon: <XCircle className="w-4 h-4" />,
+      cardClass: styles.toastError,
+      badgeClass: styles.iconBadgeError,
+      progressClass: styles.progressError,
+    },
+    info: {
+      icon: <Bell className="w-4 h-4" />,
+      cardClass: styles.toastInfo,
+      badgeClass: styles.iconBadgeInfo,
+      progressClass: styles.progressInfo,
+    },
+  };
 
-        const bgBorders = {
-          success: 'bg-white border-emerald-200 text-slate-800 shadow-emerald-950/5',
-          warning: 'bg-white border-amber-200 text-slate-800 shadow-amber-950/5',
-          error: 'bg-white border-rose-200 text-slate-800 shadow-rose-950/5',
-          info: 'bg-white border-blue-200 text-slate-800 shadow-blue-950/5',
-        };
+  return (
+    <div
+      aria-live="polite"
+      aria-atomic="false"
+      className="fixed top-16 right-3 left-3 sm:left-auto sm:top-5 sm:right-5 z-[1300] flex flex-col gap-2 sm:w-[348px] sm:max-w-[calc(100vw-2.5rem)] pointer-events-none"
+    >
+      {toasts.map((toast) => {
+        const variant = variantMap[toast.type] || variantMap.info;
 
         return (
           <div
             key={toast.id}
-            className={`pointer-events-auto rounded-xl border p-4 shadow-lg backdrop-blur-md flex items-start gap-3 transition-all duration-300 animate-in fade-in slide-in-from-bottom-2 ${
-              bgBorders[toast.type]
-            }`}
+            role="status"
+            className={`${styles.toastCard} ${variant.cardClass} pointer-events-auto flex items-center gap-3`}
           >
-            {icons[toast.type]}
+            <div
+              className={`${variant.badgeClass} flex h-8 w-8 shrink-0 items-center justify-center rounded-xl`}
+            >
+              {variant.icon}
+            </div>
+
             <div className="flex-1 min-w-0">
-              <h4 className="text-sm font-semibold text-slate-900 leading-tight">
+              <h4 className={`${styles.toastTitle} text-xs sm:text-[13px] font-bold leading-tight tracking-tight`}>
                 {toast.title}
               </h4>
               {toast.description && (
-                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                <p className={`${styles.toastDesc} text-[11px] mt-0.5 leading-snug`}>
                   {toast.description}
                 </p>
               )}
             </div>
+
             <button
+              type="button"
               onClick={() => removeToast(toast.id)}
-              className="text-slate-400 hover:text-slate-600 p-0.5 rounded-md hover:bg-slate-100 transition-colors"
+              aria-label="Dismiss notification"
+              className={`${styles.toastDismiss} inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg cursor-pointer`}
             >
-              <X className="w-4 h-4" />
+              <X className="w-3.5 h-3.5" />
             </button>
+
+            <span className={`${styles.toastProgressBar} ${variant.progressClass}`} aria-hidden="true" />
           </div>
         );
       })}

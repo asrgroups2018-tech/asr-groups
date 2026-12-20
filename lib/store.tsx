@@ -449,11 +449,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [authenticatedUser, permissionMatrix]
   );
 
-  // Toast Helpers
+  // Toast Helpers (deduplicate identical active alerts and cap visible stack)
   const showToast = useCallback(
     (title: string, description?: string, type: ToastMessage['type'] = 'info') => {
       const id = `toast-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
-      setToasts((prev) => [...prev, { id, title, description, type, timestamp: Date.now() }]);
+      setToasts((prev) => {
+        const filtered = prev.filter(
+          (t) =>
+            !(
+              t.title === title &&
+              (t.description ?? '') === (description ?? '') &&
+              t.type === type
+            )
+        );
+        return [...filtered.slice(-2), { id, title, description, type, timestamp: Date.now() }];
+      });
     },
     []
   );

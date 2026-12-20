@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
+import styles from './DashboardView.module.css';
 import { useRouter } from 'next/navigation';
 import { useApp } from '@/lib/store';
 import {
@@ -22,6 +23,7 @@ import {
 } from 'lucide-react';
 import { StatusPill } from '@/components/ui/StatusPill';
 import { MoneyDisplay } from '@/components/ui/MoneyDisplay';
+import { formatINR } from '@/lib/utils/formatCurrency';
 import { toIsoDate } from '@/components/ui/DatePicker';
 import { getStatusCategory, isBounceStatus, isPaidStatus } from '@/lib/utils/statusMapping';
 
@@ -54,6 +56,15 @@ function normalizeChequeDate(dateString: string): string | null {
   return date ? toIsoDate(date) : null;
 }
 
+function formatCompactINR(value: number): string {
+  const v = Number(value || 0);
+  if (v <= 0) return '₹0';
+  if (v >= 10000000) return `₹${(v / 10000000).toFixed(1).replace(/\.0$/, '')}Cr`;
+  if (v >= 100000) return `₹${(v / 100000).toFixed(1).replace(/\.0$/, '')}L`;
+  if (v >= 1000) return `₹${(v / 1000).toFixed(1).replace(/\.0$/, '')}K`;
+  return `₹${Math.round(v)}`;
+}
+
 export const DashboardView: React.FC = () => {
   const router = useRouter();
   const {
@@ -67,6 +78,7 @@ export const DashboardView: React.FC = () => {
   } = useApp();
 
   const [timeFilter, setTimeFilter] = useState<'all' | 'today' | 'week' | 'month' | 'quarter'>('all');
+  const [hoveredTrendMonth, setHoveredTrendMonth] = useState<string | null>(null);
   const todayChequeDate = toIsoDate(new Date());
   const pendingChequesToday = useMemo(
     () => (cheques || []).filter(
@@ -244,6 +256,7 @@ export const DashboardView: React.FC = () => {
       place: string;
       installmentId: string;
       dueDate: string;
+      dueMs: number;
       amountDue: number;
       status: string;
     }> = [];
@@ -290,6 +303,7 @@ export const DashboardView: React.FC = () => {
               place: l.place || 'CHENNAI',
               installmentId: ins.id,
               dueDate: ins.dueDate,
+              dueMs: dueMs ?? Number.MAX_SAFE_INTEGER,
               amountDue: amt,
               status: ins.status,
             });
@@ -297,6 +311,8 @@ export const DashboardView: React.FC = () => {
         });
       });
     }
+
+    periodSchedule.sort((a, b) => a.dueMs - b.dueMs);
 
     return {
       periodCollections,
@@ -372,8 +388,96 @@ export const DashboardView: React.FC = () => {
     return companyFunding.reduce((s, c) => s + c.totalFunded, 0);
   }, [companyFunding]);
 
-  // Sparkline data
-  const sparkline = dashboardData?.sparkline || [48, 54, 62, 68, 71, 75, portfolioMetrics.collectionRate || 78];
+  // Real loading progress animation for dashboard progress bars
+  const [barProgress, setBarProgress] = useState(0);
+  const hasAnimatedBarsRef = useRef(false);
+  const hasProgressData = !isLoading || portfolioMetrics.totalInstallments > 0 || totalFundedSum > 0;
+
+  useEffect(() => {
+    if (!hasProgressData || hasAnimatedBarsRef.current) return;
+    hasAnimatedBarsRef.current = true;
+
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (prefersReducedMotion) {
+      const rafId = requestAnimationFrame(() => setBarProgress(1));
+      return () => cancelAnimationFrame(rafId);
+    }
+
+    let rafId = 0;
+    const duration = 1150;
+    const start = performance.now();
+
+    const step = (now: number) => {
+      const t = Math.min(1, (now - start) / duration);
+      setBarProgress(t);
+      if (t < 1) {
+        rafId = requestAnimationFrame(step);
+      }
+    };
+
+    rafId = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(rafId);
+  }, [hasProgressData]);
+
+  // Real 6-month recovery trajectory computed dynamically from loan installments
+  const recoveryTrajectory = useMemo(() => {
+    const now = new Date();
+    const points: Array<{ label: string; fullMonth: string; pct: number }> = [];
+
+    for (let i = 5; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      const label = d.toLocaleString('en-US', { month: 'short' });
+      const fullMonth = d.toLocaleString('en-US', { month: 'short', year: 'numeric' });
+      const mStart = new Date(d.getFullYear(), d.getMonth(), 1, 0, 0, 0, 0).getTime();
+      const mEnd = new Date(d.getFullYear(), d.getMonth() + 1, 0, 23, 59, 59, 999).getTime();
+
+      let dueInMonth = 0;
+      let collectedInMonth = 0;
+
+      if (loans && loans.length > 0) {
+        loans.forEach((l) => {
+          (l.installments || []).forEach((ins) => {
+            const amt = Number(ins.amountDue || 0);
+            const st = String(ins.status || '').toUpperCase();
+            const dueD = parseDateString(ins.dueDate);
+            const recdD = parseDateString(ins.recdDate);
+            const dueMs = dueD ? dueD.getTime() : null;
+            const recdMs = recdD ? recdD.getTime() : null;
+
+            if (dueMs !== null && dueMs >= mStart && dueMs <= mEnd) {
+              dueInMonth += amt;
+              if (isPaidStatus(st) && recdMs === null) {
+                collectedInMonth += amt;
+              }
+            }
+
+            if (isPaidStatus(st) && recdMs !== null && recdMs >= mStart && recdMs <= mEnd) {
+              collectedInMonth += amt;
+            }
+          });
+        });
+      }
+
+      const denominator = Math.max(dueInMonth, collectedInMonth);
+      const pct = denominator > 0 ? Math.min(100, Number(((collectedInMonth / denominator) * 100).toFixed(1))) : 0;
+
+      points.push({
+        label,
+        fullMonth,
+        pct,
+      });
+    }
+
+    return points;
+  }, [loans]);
+
+  const trajectoryPeak = useMemo(() => {
+    const maxPoint = recoveryTrajectory.reduce((max, p) => Math.max(max, p.pct), 0);
+    return Number(Math.max(portfolioMetrics.collectionRate, maxPoint).toFixed(1));
+  }, [recoveryTrajectory, portfolioMetrics.collectionRate]);
 
   // Dynamic 6-Month Trend based on live calendar months
   const monthlyTrend = useMemo(() => {
@@ -477,32 +581,41 @@ export const DashboardView: React.FC = () => {
       )}
 
       {/* ─── Top Brand Header & Filter Bar ─── */}
-      <div className="dashboard-heading bg-white p-4 sm:p-5 lg:p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-[#701A35] text-[#EED8A1] shadow-sm flex items-center justify-center shrink-0">
-              <TrendingUp className="w-5 h-5" />
+      <div className={`${styles.dashboardHeader} p-3.5 sm:px-5 sm:py-4 rounded-2xl flex flex-col xl:flex-row xl:items-center justify-between gap-3.5`}>
+        <div className={styles.dashboardHeaderAccent} aria-hidden="true" />
+        <div className="min-w-0 flex-1 pl-1.5">
+          <div className="flex items-start sm:items-center gap-3">
+            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#701A35] text-[#EED8A1] shadow-sm flex items-center justify-center shrink-0 mt-0.5 sm:mt-0">
+              <TrendingUp className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
-            <div>
-              <h1 className="text-xl sm:text-2xl font-bold font-serif text-slate-950 tracking-tight">
+            <div className="min-w-0 flex-1">
+              <h1 className="text-lg sm:text-2xl font-bold font-serif text-slate-950 tracking-tight leading-snug">
                 Executive Financial Command
               </h1>
-              <p className="text-xs text-slate-600 font-medium mt-0.5">
-                ASR GROUP Syndication & Collections Management · {portfolioMetrics.totalLoansCount} Active Client Loans · {portfolioMetrics.totalInstallments} Scheduled EMIs
-              </p>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs text-slate-600 font-medium mt-1">
+                <span>ASR GROUP Syndication &amp; Collections Management</span>
+                <div className="inline-flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center font-mono text-[10px] sm:text-[11px] font-semibold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md border border-slate-200/80 whitespace-nowrap">
+                    {portfolioMetrics.totalLoansCount} Active Client Loans
+                  </span>
+                  <span className="inline-flex items-center font-mono text-[10px] sm:text-[11px] font-semibold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md border border-slate-200/80 whitespace-nowrap">
+                    {portfolioMetrics.totalInstallments} Scheduled EMIs
+                  </span>
+                </div>
+              </div>
             </div>
           </div>
         </div>
 
         {/* Time Period Filter (Applies ONLY to Period-scoped cards & lists below) */}
-        <div className="w-full min-w-0 shrink-0 sm:w-fit">
-          <div className="dashboard-timeframes flex w-full flex-nowrap items-center gap-1 rounded-xl border border-slate-200/80 bg-slate-100/80 p-1 sm:gap-1.5">
+        <div className="w-full min-w-0 shrink-0 xl:w-fit">
+          <div className={`${styles.timeframeGrid} w-full rounded-xl border border-slate-200/80 bg-slate-100/80 p-1`}>
             {[
-              { id: 'all', label: 'All Time' },
-              { id: 'today', label: 'Today' },
-              { id: 'week', label: 'This Week' },
-              { id: 'month', label: 'This Month' },
-              { id: 'quarter', label: 'This Quarter' },
+              { id: 'all', label: 'All Time', tier: 'primary' },
+              { id: 'today', label: 'Today', tier: 'primary' },
+              { id: 'week', label: 'This Week', tier: 'primary' },
+              { id: 'month', label: 'This Month', tier: 'secondary' },
+              { id: 'quarter', label: 'This Quarter', tier: 'secondary' },
             ].map((f) => {
               const isActive = timeFilter === f.id;
               return (
@@ -511,7 +624,9 @@ export const DashboardView: React.FC = () => {
                   type="button"
                   aria-pressed={isActive}
                   onClick={() => setTimeFilter(f.id as any)}
-                  className={`min-h-11 min-w-0 flex-1 whitespace-nowrap rounded-lg px-1 py-2.5 text-[10px] font-bold btn-press transition-colors cursor-pointer sm:min-h-0 sm:flex-none sm:px-3 sm:py-2 sm:text-xs ${
+                  className={`${
+                    f.tier === 'primary' ? styles.timeframePrimary : styles.timeframeSecondary
+                  } min-h-9 min-w-0 whitespace-nowrap rounded-lg px-2 py-2 text-[11px] font-bold btn-press transition-colors cursor-pointer sm:min-h-0 sm:px-3 sm:py-2 sm:text-xs ${
                     isActive
                       ? 'bg-[#701A35] text-white shadow-xs'
                       : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
@@ -526,67 +641,82 @@ export const DashboardView: React.FC = () => {
       </div>
 
       {/* ─── Hero Metric Banner: ALL-TIME PORTFOLIO (NEVER MOVES WITH TIME FILTER) ─── */}
-      <div className="relative rounded-xl bg-gradient-to-br from-[#1A0A13] via-[#2A1020] to-[#14060E] border-2 border-[#701A35]/50 p-4 sm:p-5 text-white shadow-sm overflow-hidden">
-        <div className="absolute right-0 top-0 -mt-8 -mr-8 w-64 h-64 rounded-full bg-[#C5A059]/10 blur-3xl pointer-events-none" />
+      <div className={`${styles.heroBanner} p-3.5 sm:p-5 text-white`}>
+        <div className="absolute right-0 top-0 -mt-10 -mr-10 w-64 h-64 rounded-full bg-[#C5A059]/10 blur-3xl pointer-events-none" />
 
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="space-y-3 w-full">
-            <div className="flex items-center gap-2 text-[#C5A059] text-xs font-mono font-bold uppercase tracking-widest">
-              <TrendingUp className="w-3.5 h-3.5 shrink-0 text-[#C5A059]" />
-              <span>All-Time Portfolio Overview · Lifetime</span>
-            </div>
+        <div className="relative z-10 space-y-3">
+          <div className="flex items-center gap-2 text-[#C5A059] text-[11px] sm:text-xs font-mono font-bold uppercase tracking-wider sm:tracking-widest">
+            <TrendingUp className="w-3.5 h-3.5 shrink-0 text-[#C5A059]" />
+            <span>All-Time Portfolio Overview</span>
+          </div>
 
-            {/* Clear Side-by-Side Financial Hierarchy */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-0.5">
-              {/* 1. Total Outstanding Due Balance */}
-              <div className="space-y-0.5">
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block font-mono">
+          {/* 3 Equal-Height Aligned Portfolio Tiles */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-stretch">
+            {/* 1. Total Outstanding Due Balance */}
+            <div className={styles.heroSubCard}>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wider font-mono">
                   Current Outstanding Due
                 </span>
+                <span className="w-6 h-6 rounded-lg bg-[#C5A059]/15 border border-[#C5A059]/25 text-[#EED8A1] flex items-center justify-center shrink-0">
+                  <Clock className="w-3.5 h-3.5" />
+                </span>
+              </div>
+              <div className="flex items-baseline">
                 <MoneyDisplay
                   amount={portfolioMetrics.totalOutstanding}
                   size="2xl"
-                  amountClassName="text-[#EED8A1] tracking-tight block font-black text-xl sm:text-2xl"
+                  amountClassName="text-[#EED8A1] tracking-tight font-black text-xl sm:text-2xl leading-none"
                 />
-                <span className="text-[10px] text-slate-400 block font-medium">
-                  Capital remaining to be collected
-                </span>
               </div>
+              <span className="text-[11px] text-slate-300/80 font-medium leading-tight">
+                Capital remaining to be collected
+              </span>
+            </div>
 
-              {/* 2. Total Lifetime Capital Deployed */}
-              <div className="space-y-0.5 sm:border-l sm:border-white/10 sm:pl-4">
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block font-mono">
+            {/* 2. Total Lifetime Capital Deployed */}
+            <div className={styles.heroSubCard}>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wider font-mono">
                   Total Capital Deployed
                 </span>
+                <span className="w-6 h-6 rounded-lg bg-white/10 border border-white/15 text-slate-200 flex items-center justify-center shrink-0">
+                  <CreditCard className="w-3.5 h-3.5" />
+                </span>
+              </div>
+              <div className="flex items-baseline">
                 <MoneyDisplay
                   amount={portfolioMetrics.totalDeployed}
                   size="xl"
-                  amountClassName="text-white tracking-tight block font-black text-lg sm:text-xl"
+                  amountClassName="text-white tracking-tight font-black text-xl sm:text-2xl leading-none"
                 />
-                <span className="text-[10px] text-slate-400 block font-medium">
-                  Principal across {portfolioMetrics.totalLoansCount} borrower accounts
-                </span>
               </div>
+              <span className="text-[11px] text-slate-300/80 font-medium leading-tight">
+                Principal across {portfolioMetrics.totalLoansCount} borrower accounts
+              </span>
+            </div>
 
-              {/* 3. Total Recovered / Settled */}
-              <div className="space-y-0.5 sm:border-l sm:border-white/10 sm:pl-4">
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block font-mono">
+            {/* 3. Total Recovered / Settled */}
+            <div className={styles.heroSubCard}>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wider font-mono">
                   Total Capital Recovered
                 </span>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <MoneyDisplay
-                    amount={portfolioMetrics.totalRecovered}
-                    size="xl"
-                    amountClassName="text-emerald-400 tracking-tight font-black text-lg sm:text-xl"
-                  />
-                  <span className="inline-flex items-center justify-center text-[10px] text-emerald-300 bg-emerald-950/60 border border-emerald-500/30 px-1.5 py-0.5 rounded font-mono font-bold leading-none">
-                    {portfolioMetrics.collectionRate}%
-                  </span>
-                </div>
-                <span className="text-[10px] text-slate-400 block font-medium">
-                  Confirmed settled installment receipts
+                <span className="inline-flex items-center gap-1 text-[10px] text-emerald-300 bg-emerald-950/70 border border-emerald-500/35 px-2 py-0.5 rounded-md font-mono font-bold leading-none shrink-0">
+                  <CheckCircle2 className="w-3 h-3" />
+                  {portfolioMetrics.collectionRate}%
                 </span>
               </div>
+              <div className="flex items-baseline">
+                <MoneyDisplay
+                  amount={portfolioMetrics.totalRecovered}
+                  size="xl"
+                  amountClassName="text-emerald-400 tracking-tight font-black text-xl sm:text-2xl leading-none"
+                />
+              </div>
+              <span className="text-[11px] text-slate-300/80 font-medium leading-tight">
+                Confirmed settled installment receipts
+              </span>
             </div>
           </div>
         </div>
@@ -608,71 +738,71 @@ export const DashboardView: React.FC = () => {
       </div>
 
       {/* ─── 4 High-Impact Period-Scoped KPI Badges ─── */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 items-stretch">
         {/* Card 1: Active Syndicated Loans (Count) */}
-        <div className="bg-gradient-to-br from-[#701A35]/12 via-[#FAF8F5] to-white p-3 rounded-xl border-2 border-[#701A35]/30 shadow-sm hover:border-[#701A35]/50 transition-all flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold text-[#701A35] font-mono uppercase tracking-wider">
+        <div className={`${styles.kpiCard} ${styles.kpiMaroon} min-w-0`}>
+          <div className="flex items-center justify-between gap-2">
+            <span className="min-w-0 text-[10px] leading-tight font-bold text-[#701A35] font-mono uppercase tracking-wider">
               Active Client Facilities
             </span>
-            <div className="p-1 rounded-lg bg-[#701A35]/10 text-[#701A35]">
+            <div className="shrink-0 w-7 h-7 rounded-lg bg-[#701A35]/10 text-[#701A35] flex items-center justify-center">
               <Users className="w-3.5 h-3.5" />
             </div>
           </div>
-          <div className="mt-1.5">
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-xl font-black font-mono text-[#701A35]">
-                {portfolioMetrics.activeLoansCount}
-              </span>
-              <span className="text-[10px] text-slate-600 font-medium">Active Loans</span>
-            </div>
-            <span className="text-[10px] text-slate-600 font-medium mt-0.5 block">
+          <div className="flex items-baseline gap-1.5 min-w-0">
+            <span className="text-xl sm:text-[22px] leading-none font-black font-mono text-[#701A35] tabular-nums">
+              {portfolioMetrics.activeLoansCount}
+            </span>
+            <span className="whitespace-nowrap text-[11px] text-slate-600 font-semibold">Active Loans</span>
+          </div>
+          <div className={`${styles.kpiFooter} flex items-center justify-between gap-1 text-[11px] leading-tight text-slate-600 font-medium`}>
+            <span>
               Across <strong className="text-slate-800">{portfolioMetrics.totalLoansCount}</strong> total borrowers
             </span>
           </div>
         </div>
 
         {/* Card 2: Period Collections */}
-        <div className="bg-gradient-to-br from-emerald-100/90 via-emerald-50 to-white p-3 rounded-xl border-2 border-emerald-300 shadow-sm hover:border-emerald-400 transition-all flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold text-emerald-900 font-mono uppercase tracking-wider">
+        <div className={`${styles.kpiCard} ${styles.kpiEmerald} min-w-0`}>
+          <div className="flex items-center justify-between gap-2">
+            <span className="min-w-0 text-[10px] leading-tight font-bold text-emerald-900 font-mono uppercase tracking-wider">
               Period Collections
             </span>
-            <div className="p-1 rounded-lg bg-emerald-100 text-emerald-700">
+            <div className="shrink-0 w-7 h-7 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center">
               <Banknote className="w-3.5 h-3.5" />
             </div>
           </div>
-          <div className="mt-1.5">
+          <div className="flex items-baseline min-w-0">
             <MoneyDisplay
               amount={periodData.periodCollections}
               size="lg"
-              amountClassName="text-emerald-700 block font-black text-xl tracking-tight"
+              amountClassName="text-emerald-700 font-black text-xl sm:text-[22px] leading-none tracking-tight"
             />
-            <span className="text-[10px] text-emerald-800 font-bold mt-0.5 block">
-              Direct settlements in {filterLabel}
-            </span>
+          </div>
+          <div className={`${styles.kpiFooter} flex items-center justify-between gap-1 text-[11px] leading-tight text-emerald-800 font-semibold`}>
+            <span className="truncate">Direct settlements in {filterLabel}</span>
           </div>
         </div>
 
         {/* Card 3: Unpaid Past Due */}
-        <div className="bg-gradient-to-br from-amber-100/90 via-amber-50 to-white p-3 rounded-xl border-2 border-amber-300 shadow-sm hover:border-amber-400 transition-all flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold text-amber-900 font-mono uppercase tracking-wider">
+        <div className={`${styles.kpiCard} ${styles.kpiAmber} min-w-0`}>
+          <div className="flex items-center justify-between gap-2">
+            <span className="min-w-0 text-[10px] leading-tight font-bold text-amber-900 font-mono uppercase tracking-wider">
               Unpaid Past Due
             </span>
-            <div className="p-1 rounded-lg bg-amber-100 text-amber-800">
+            <div className="shrink-0 w-7 h-7 rounded-lg bg-amber-100 text-amber-800 flex items-center justify-center">
               <Clock className="w-3.5 h-3.5" />
             </div>
           </div>
-          <div className="mt-1.5">
+          <div className="flex items-baseline min-w-0">
             <MoneyDisplay
               amount={periodData.periodUnpaidPastDue}
               size="lg"
-              amountClassName="text-amber-800 block font-black text-xl tracking-tight"
+              amountClassName="text-amber-800 font-black text-xl sm:text-[22px] leading-none tracking-tight"
             />
-            <span className="text-[10px] text-amber-800 font-bold mt-0.5 block">
-              {periodData.periodUnpaidCount} Pending EMIs
-            </span>
+          </div>
+          <div className={`${styles.kpiFooter} flex items-center justify-between gap-1 text-[11px] leading-tight text-amber-800 font-semibold`}>
+            <span className="whitespace-nowrap">{periodData.periodUnpaidCount} Pending EMIs</span>
           </div>
         </div>
 
@@ -682,94 +812,120 @@ export const DashboardView: React.FC = () => {
             setActiveMainTab('cheques');
             router.push('/cheques');
           }}
-          className="bg-gradient-to-br from-amber-100/90 via-amber-50 to-white p-3 rounded-xl border-2 border-amber-300 shadow-sm hover:border-amber-400 hover:shadow-md transition-all flex flex-col justify-between cursor-pointer group"
+          className={`${styles.kpiCard} ${styles.kpiGold} min-w-0 cursor-pointer group`}
           role="button"
           tabIndex={0}
           aria-label="View Pending Cheque Deposits"
         >
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold text-amber-900 font-mono uppercase tracking-wider">
+          <div className="flex items-center justify-between gap-2">
+            <span className="min-w-0 text-[10px] leading-tight font-bold text-amber-900 font-mono uppercase tracking-wider">
               Cheque Deposits Pending
             </span>
-            <div className="p-1 rounded-lg bg-amber-100 text-amber-800 group-hover:bg-amber-200 transition-colors">
+            <div className="shrink-0 w-7 h-7 rounded-lg bg-amber-100 text-amber-800 group-hover:bg-amber-200 transition-colors flex items-center justify-center">
               <Landmark className="w-3.5 h-3.5" />
             </div>
           </div>
-          <div className="mt-1.5">
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-xl font-black font-mono text-amber-800">
-                {chequePendingStats.count}
-              </span>
-              <span className="text-[10px] text-amber-900 font-semibold">Pending Cheques</span>
-            </div>
-            <div className="text-[10px] text-amber-800 font-bold mt-0.5 flex items-center justify-between">
-              <span>Next: {chequePendingStats.nextDateFormatted}</span>
-              <ChevronRight className="w-3.5 h-3.5 opacity-60 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all" />
-            </div>
+          <div className="flex items-baseline gap-1.5 min-w-0">
+            <span className="text-xl sm:text-[22px] leading-none font-black font-mono text-amber-800 tabular-nums">
+              {chequePendingStats.count}
+            </span>
+            <span className="whitespace-nowrap text-[11px] text-amber-900 font-semibold">Pending Cheques</span>
+          </div>
+          <div className={`${styles.kpiFooter} flex items-center justify-between gap-1 text-[11px] leading-tight text-amber-800 font-semibold`}>
+            <span className="min-w-0 truncate">Next: {chequePendingStats.nextDateFormatted}</span>
+            <ChevronRight className="w-3.5 h-3.5 shrink-0 opacity-60 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all" />
           </div>
         </div>
       </div>
 
       {/* ─── Graphical Band: Portfolio Health Donut + Sparkline + Company Distribution ─── */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
         {/* Card 1: Portfolio Installment Health Breakdown */}
-        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between space-y-4">
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-slate-900 font-serif flex items-center gap-2">
+        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between space-y-3">
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <h3 className="min-w-0 text-sm leading-tight font-bold text-slate-900 font-serif flex items-center gap-2">
                 <PieIcon className="w-4 h-4 text-[#701A35]" /> Installment Health (All-Time)
               </h3>
-              <span className="text-xs font-mono font-bold text-slate-600 bg-slate-100 px-2.5 py-0.5 rounded-full border border-slate-200">
-                {portfolioMetrics.totalInstallments} Total EMIs
+              <span className="shrink-0 inline-flex items-center gap-1.5 whitespace-nowrap text-[10px] leading-none font-mono font-bold text-slate-600 bg-slate-100 px-2 py-1.5 rounded-full border border-slate-200">
+                <span className="text-xs">{portfolioMetrics.totalInstallments}</span>
+                <span>Total EMIs</span>
               </span>
             </div>
 
             {/* Health Distribution Progress Bar */}
             <div className="space-y-2">
-              <div className="h-3.5 w-full bg-slate-100 rounded-full overflow-hidden flex shadow-inner">
-                <div
-                  style={{ width: `${portfolioMetrics.settledPercent}%` }}
-                  className="bg-emerald-500 h-full transition-all duration-300"
-                  title={`Settled: ${portfolioMetrics.settledCount} (${portfolioMetrics.settledPercent}%)`}
-                />
-                <div
-                  style={{ width: `${portfolioMetrics.bouncedPercent}%` }}
-                  className="bg-rose-500 h-full transition-all duration-300"
-                  title={`Returned: ${portfolioMetrics.bouncedCount} (${portfolioMetrics.bouncedPercent}%)`}
-                />
-                <div
-                  style={{ width: `${portfolioMetrics.unclassifiedPercent}%` }}
-                  className="bg-slate-400 h-full transition-all duration-300"
-                  title={`Unclassified: ${portfolioMetrics.unclassifiedCount} (${portfolioMetrics.unclassifiedPercent}%)`}
-                />
-                <div
-                  style={{
-                    width: `${Math.max(
+              {(() => {
+                const hasInstallments = portfolioMetrics.totalInstallments > 0;
+                const pendingPct = hasInstallments
+                  ? Math.max(
                       0,
-                      100 - portfolioMetrics.settledPercent - portfolioMetrics.bouncedPercent - portfolioMetrics.unclassifiedPercent
-                    )}%`,
-                  }}
-                  className="bg-amber-400 h-full transition-all duration-300"
-                  title={`Pending: ${portfolioMetrics.pendingCount}`}
-                />
-              </div>
+                      100 -
+                        portfolioMetrics.settledPercent -
+                        portfolioMetrics.bouncedPercent -
+                        portfolioMetrics.unclassifiedPercent
+                    )
+                  : 0;
+                const healthEase = 1 - Math.pow(1 - Math.min(1, barProgress / 0.8), 3);
+                const healthBarWidth = hasInstallments ? 100 * healthEase : 0;
+                const isHealthAnimating = barProgress < 1;
+
+                return (
+                  <div
+                    className={styles.healthTrack}
+                    role="progressbar"
+                    aria-label="Installment health distribution"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={Math.round(healthBarWidth)}
+                  >
+                    <div
+                      style={{ width: `${healthBarWidth.toFixed(2)}%` }}
+                      className={`${styles.healthFillWrapper} ${
+                        isHealthAnimating ? styles.fillLive : styles.fillSmooth
+                      }`}
+                    >
+                      <div
+                        style={{ width: `${portfolioMetrics.settledPercent}%` }}
+                        className={styles.healthSegSettled}
+                        title={`Settled: ${portfolioMetrics.settledCount} (${portfolioMetrics.settledPercent}%)`}
+                      />
+                      <div
+                        style={{ width: `${portfolioMetrics.bouncedPercent}%` }}
+                        className={styles.healthSegReturned}
+                        title={`Returned: ${portfolioMetrics.bouncedCount} (${portfolioMetrics.bouncedPercent}%)`}
+                      />
+                      <div
+                        style={{ width: `${portfolioMetrics.unclassifiedPercent}%` }}
+                        className={styles.healthSegUnclass}
+                        title={`Unclassified: ${portfolioMetrics.unclassifiedCount} (${portfolioMetrics.unclassifiedPercent}%)`}
+                      />
+                      <div
+                        style={{ width: `${pendingPct}%` }}
+                        className={styles.healthSegPending}
+                        title={`Pending: ${portfolioMetrics.pendingCount}`}
+                      />
+                    </div>
+                  </div>
+                );
+              })()}
 
               <div className="grid grid-cols-4 gap-1.5 pt-1 text-center font-mono">
-                <div className="p-2 bg-emerald-50 rounded-xl border border-emerald-200/80">
-                  <span className="text-[9px] font-bold text-emerald-800 block">SETTLED</span>
-                  <span className="font-bold text-emerald-700 text-xs block mt-0.5">{portfolioMetrics.settledCount}</span>
+                <div className="p-1.5 sm:p-2 bg-emerald-50 rounded-xl border border-emerald-200/80 min-w-0">
+                  <span className="text-[8px] sm:text-[9px] font-bold text-emerald-800 block truncate">SETTLED</span>
+                  <span className="font-bold text-emerald-700 text-xs block mt-0.5 tabular-nums">{portfolioMetrics.settledCount}</span>
                 </div>
-                <div className="p-2 bg-rose-50 rounded-xl border border-rose-200/80">
-                  <span className="text-[9px] font-bold text-rose-800 block">RETURNED</span>
-                  <span className="font-bold text-rose-700 text-xs block mt-0.5">{portfolioMetrics.bouncedCount}</span>
+                <div className="p-1.5 sm:p-2 bg-rose-50 rounded-xl border border-rose-200/80 min-w-0">
+                  <span className="text-[8px] sm:text-[9px] font-bold text-rose-800 block truncate">RETURNED</span>
+                  <span className="font-bold text-rose-700 text-xs block mt-0.5 tabular-nums">{portfolioMetrics.bouncedCount}</span>
                 </div>
-                <div className="p-2 bg-amber-50 rounded-xl border border-amber-200/80">
-                  <span className="text-[9px] font-bold text-amber-800 block">PENDING</span>
-                  <span className="font-bold text-amber-700 text-xs block mt-0.5">{portfolioMetrics.pendingCount}</span>
+                <div className="p-1.5 sm:p-2 bg-amber-50 rounded-xl border border-amber-200/80 min-w-0">
+                  <span className="text-[8px] sm:text-[9px] font-bold text-amber-800 block truncate">PENDING</span>
+                  <span className="font-bold text-amber-700 text-xs block mt-0.5 tabular-nums">{portfolioMetrics.pendingCount}</span>
                 </div>
-                <div className="p-2 bg-slate-100 rounded-xl border border-slate-200/80">
-                  <span className="text-[9px] font-bold text-slate-700 block">UNCLASS</span>
-                  <span className="font-bold text-slate-700 text-xs block mt-0.5">{portfolioMetrics.unclassifiedCount}</span>
+                <div className="p-1.5 sm:p-2 bg-slate-100 rounded-xl border border-slate-200/80 min-w-0">
+                  <span className="text-[8px] sm:text-[9px] font-bold text-slate-700 block truncate">UNCLASS</span>
+                  <span className="font-bold text-slate-700 text-xs block mt-0.5 tabular-nums">{portfolioMetrics.unclassifiedCount}</span>
                 </div>
               </div>
             </div>
@@ -829,35 +985,74 @@ export const DashboardView: React.FC = () => {
             <div className="flex items-center justify-between text-xs">
               <span className="text-slate-600 font-medium">Recovery Trajectory</span>
               <span className="font-mono font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
-                {portfolioMetrics.collectionRate}% Peak
+                {trajectoryPeak}% Peak
               </span>
             </div>
-            <div className="flex items-end gap-1.5 h-10 pt-1">
-              {sparkline.map((val, i) => (
-                <div key={i} className="flex-1 flex flex-col items-center gap-1">
-                  <div
-                    style={{ height: `${(val / 100) * 32}px` }}
-                    className="w-full bg-[#701A35] hover:bg-[#C5A059] transition-all rounded-xs cursor-default"
-                    title={`Trajectory Point ${i + 1}: ${val}%`}
-                  />
-                </div>
-              ))}
+            <div className="flex items-end gap-1.5 pt-1">
+              {(() => {
+                const stagger =
+                  recoveryTrajectory.length > 1
+                    ? Math.min(0.08, 0.35 / (recoveryTrajectory.length - 1))
+                    : 0;
+                const fillWindow = Math.max(
+                  0.4,
+                  1 - stagger * Math.max(0, recoveryTrajectory.length - 1)
+                );
+                const isAnimating = barProgress < 1;
+
+                return recoveryTrajectory.map((point, i) => {
+                  const clampedVal = Math.min(100, Math.max(0, point.pct));
+                  const startAt = i * stagger;
+                  const localT = Math.min(1, Math.max(0, (barProgress - startAt) / fillWindow));
+                  const eased = 1 - Math.pow(1 - localT, 3);
+                  const displayHeight = clampedVal * eased;
+
+                  return (
+                    <div key={point.fullMonth} className="flex-1 flex flex-col items-center gap-1 min-w-0">
+                      <div
+                        className={styles.trajectoryTrack}
+                        role="progressbar"
+                        aria-label={`${point.fullMonth} recovery trajectory`}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={Math.round(displayHeight)}
+                        title={`${point.fullMonth}: ${clampedVal}%`}
+                      >
+                        {clampedVal > 0 && (
+                          <div
+                            style={{
+                              height: `${displayHeight.toFixed(2)}%`,
+                              minHeight: eased > 0 ? '3px' : undefined,
+                            }}
+                            className={`${styles.trajectoryFill} ${
+                              isAnimating ? styles.fillLive : styles.fillSmooth
+                            }`}
+                          />
+                        )}
+                      </div>
+                      <span className="text-[9px] font-mono text-slate-400 leading-none">
+                        {point.label}
+                      </span>
+                    </div>
+                  );
+                });
+              })()}
             </div>
           </div>
         </div>
 
         {/* Card 2 & 3: Horizontal Company-Wise Funding Distribution */}
-        <div className="lg:col-span-2 bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
+        <div className="lg:col-span-2 bg-white p-4 sm:p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="min-w-0">
               <h3 className="text-sm font-bold text-slate-900 font-serif flex items-center gap-2">
-                <Building2 className="w-4 h-4 text-[#701A35]" /> Company-Wise Capital Deployment
+                <Building2 className="w-4 h-4 text-[#701A35] shrink-0" /> Company-Wise Capital Deployment
               </h3>
               <p className="text-xs text-slate-500 font-medium mt-0.5">
                 Capital funded by ASR GROUP Own Entities vs. Outside Parties
               </p>
             </div>
-            <div className="text-right">
+            <div className="sm:text-right shrink-0">
               <MoneyDisplay
                 amount={totalFundedSum}
                 size="sm"
@@ -866,125 +1061,266 @@ export const DashboardView: React.FC = () => {
             </div>
           </div>
 
-          <div className="space-y-3 pt-2">
-            {companyFunding.slice(0, 6).map((c) => {
-              const pct = totalFundedSum > 0 ? (c.totalFunded / totalFundedSum) * 100 : 0;
-              return (
-                <div
-                  key={c.shortCode}
-                  onClick={() => {
-                    setActiveMainTab('companies');
-                    router.push('/companies');
-                  }}
-                  className="space-y-1 cursor-pointer hover:bg-slate-50/80 p-1.5 -mx-1.5 rounded-xl transition-all duration-100 btn-press"
-                >
-                  <div className="flex items-center justify-between text-xs font-mono">
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-slate-900">{c.shortCode}</span>
-                      <span className="text-[10px] text-slate-400">({c.isOutsideParty ? 'Outside Party' : 'ASR Own'})</span>
+          <div className="space-y-2.5 pt-1">
+            {(() => {
+              const visibleCompanies = companyFunding.slice(0, 6);
+              const stagger =
+                visibleCompanies.length > 1
+                  ? Math.min(0.08, 0.35 / (visibleCompanies.length - 1))
+                  : 0;
+              const fillWindow = Math.max(0.4, 1 - stagger * Math.max(0, visibleCompanies.length - 1));
+
+              return visibleCompanies.map((c, idx) => {
+                const pct = totalFundedSum > 0 ? (c.totalFunded / totalFundedSum) * 100 : 0;
+                const startAt = idx * stagger;
+                const localT = Math.min(1, Math.max(0, (barProgress - startAt) / fillWindow));
+                const eased = 1 - Math.pow(1 - localT, 3);
+                const displayPct = pct * eased;
+                const isAnimating = barProgress < 1;
+
+                return (
+                  <div
+                    key={c.shortCode}
+                    onClick={() => {
+                      setActiveMainTab('companies');
+                      router.push('/companies');
+                    }}
+                    className={`${styles.deploymentRow} space-y-1 cursor-pointer hover:bg-slate-50/80 p-1.5 -mx-1.5 rounded-xl transition-all duration-100 btn-press`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs font-mono">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="font-bold text-slate-900 shrink-0">{c.shortCode}</span>
+                        <span className="text-[10px] text-slate-400 truncate">({c.isOutsideParty ? 'Outside Party' : 'ASR Own'})</span>
+                      </div>
+                      <div className="text-right flex items-baseline gap-1.5 sm:gap-2 shrink-0">
+                        <MoneyDisplay
+                          amount={c.totalFunded}
+                          size="sm"
+                          amountClassName="text-slate-900"
+                        />
+                        <span className="text-slate-400 tabular-nums text-[11px] sm:text-xs">({displayPct.toFixed(1)}%)</span>
+                      </div>
                     </div>
-                    <div className="text-right flex items-baseline gap-2">
-                      <MoneyDisplay
-                        amount={c.totalFunded}
-                        size="sm"
-                        amountClassName="text-slate-900"
-                      />
-                      <span className="text-slate-400">({pct.toFixed(1)}%)</span>
-                    </div>
-                  </div>
-                  <div className="h-2 w-full bg-slate-100 rounded-full overflow-hidden">
                     <div
-                      style={{ width: `${pct}%` }}
-                      className={`h-full rounded-full ${
-                        c.isOutsideParty ? 'bg-purple-600' : 'bg-[#701A35]'
-                      }`}
-                    />
+                      className={styles.deploymentTrack}
+                      role="progressbar"
+                      aria-label={`${c.shortCode} capital deployment`}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={Number(displayPct.toFixed(1))}
+                    >
+                      <div
+                        style={{
+                          width: `${displayPct.toFixed(2)}%`,
+                          minWidth: pct > 0 && eased > 0 ? '3px' : undefined,
+                        }}
+                        className={`${styles.deploymentFill} ${
+                          isAnimating ? styles.fillLive : styles.fillSmooth
+                        } ${c.isOutsideParty ? styles.deploymentFillOutside : styles.deploymentFillOwn}`}
+                      />
+                    </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              });
+            })()}
           </div>
         </div>
       </div>
 
       {/* ─── Lower Band: 6-Month Trend + Current Period Due Schedule List ─── */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
         {/* 6-Month Dynamic Calendar Trend */}
-        <div className="lg:col-span-2 bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold text-slate-900 font-serif flex items-center gap-2">
-              <TrendingUp className="w-4 h-4 text-[#701A35]" /> 6-Month Disbursements vs Recoveries
-            </h3>
-            <div className="flex items-center gap-3 text-[11px] font-mono">
-              <span className="flex items-center gap-1.5 text-slate-600">
-                <span className="w-2.5 h-2.5 rounded-full bg-[#701A35]" /> Disbursed
-              </span>
-              <span className="flex items-center gap-1.5 text-emerald-700 font-bold">
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" /> Collected
-              </span>
-            </div>
-          </div>
+        {(() => {
+          const rawMax = Math.max(0, ...monthlyTrend.map((t) => Math.max(t.disbursed, t.collected)));
+          const maxVal = rawMax > 0 ? rawMax : 1;
+          const stagger =
+            monthlyTrend.length > 1
+              ? Math.min(0.07, 0.35 / (monthlyTrend.length - 1))
+              : 0;
+          const fillWindow = Math.max(0.4, 1 - stagger * Math.max(0, monthlyTrend.length - 1));
+          const isAnimating = barProgress < 1;
 
-          <div className="grid grid-cols-6 gap-2 h-44 items-end pt-4 border-b border-slate-200">
-            {monthlyTrend.map((m) => {
-              const maxVal = Math.max(1000000, ...monthlyTrend.map((t) => Math.max(t.disbursed, t.collected)));
-              const disHeight = Math.max(12, (m.disbursed / maxVal) * 140);
-              const colHeight = Math.max(12, (m.collected / maxVal) * 140);
+          return (
+            <div className="lg:col-span-2 bg-white p-4 sm:p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between gap-4 sm:gap-5">
+              {/* Header */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div className="min-w-0">
+                  <h3 className="text-sm leading-tight font-bold text-slate-900 font-serif flex items-center gap-2">
+                    <TrendingUp className="w-4 h-4 text-[#701A35] shrink-0" />
+                    <span>6-Month Disbursements vs Recoveries</span>
+                  </h3>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Monthly capital disbursed compared against confirmed installment collections
+                  </p>
+                </div>
 
-              return (
-                <div key={m.month} className="flex flex-col items-center gap-1">
-                  <div className="flex items-end gap-1.5 w-full justify-center">
-                    <div
-                      style={{ height: `${disHeight}px` }}
-                      className="w-4 sm:w-6 bg-[#701A35] rounded-t-sm"
-                      data-amount-words="true"
-                      data-amount-words-value={String(m.disbursed)}
-                      aria-label={`${m.month} Disbursed`}
-                    />
-                    <div
-                      style={{ height: `${colHeight}px` }}
-                      className="w-4 sm:w-6 bg-emerald-500 rounded-t-sm"
-                      data-amount-words="true"
-                      data-amount-words-value={String(m.collected)}
-                      aria-label={`${m.month} Collected`}
-                    />
-                  </div>
-                  <span className="text-[10px] text-slate-500 font-mono text-center block truncate w-full mt-1">
-                    {m.month.slice(0, 3)}
+                <div className="flex items-center gap-2 text-[11px] font-mono shrink-0">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200/80 text-slate-700 font-semibold">
+                    <span className="w-2 h-2 rounded-full bg-[#701A35]" />
+                    Disbursed
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200/80 text-emerald-700 font-semibold">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                    Collected
                   </span>
                 </div>
-              );
-            })}
-          </div>
-        </div>
+              </div>
+
+              {/* Plot Area with Y-Axis + Gridlines + Tall Bars */}
+              <div className="flex items-stretch gap-2 sm:gap-3">
+                {/* Y-Axis Scale */}
+                <div className="flex flex-col justify-between items-end text-[9px] sm:text-[10px] font-mono text-slate-400 pb-6 select-none shrink-0 min-w-[36px] sm:min-w-[46px]">
+                  <span>{rawMax > 0 ? formatCompactINR(rawMax) : '—'}</span>
+                  <span>{rawMax > 0 ? formatCompactINR(rawMax * 0.5) : '—'}</span>
+                  <span>₹0</span>
+                </div>
+
+                {/* Bars & Baseline */}
+                <div className="flex-1 min-w-0 flex flex-col">
+                  <div className="relative h-44 sm:h-60 w-full">
+                    {/* Horizontal Reference Gridlines (100%, 50%, 0%) */}
+                    <div className="absolute inset-0 pointer-events-none flex flex-col justify-between">
+                      <div className={styles.trendGridLine} />
+                      <div className={styles.trendGridLine} />
+                      <div className={styles.trendAxisBase} />
+                    </div>
+
+                    {/* Month Columns */}
+                    <div className="relative z-10 grid grid-cols-6 gap-1 sm:gap-3 h-full items-end px-0.5 sm:px-1">
+                      {monthlyTrend.map((m, idx) => {
+                        const startAt = idx * stagger;
+                        const localT = Math.min(1, Math.max(0, (barProgress - startAt) / fillWindow));
+                        const eased = 1 - Math.pow(1 - localT, 3);
+
+                        const disTargetPct = m.disbursed > 0 ? Math.min(100, Math.max(3, (m.disbursed / maxVal) * 100)) : 0;
+                        const colTargetPct = m.collected > 0 ? Math.min(100, Math.max(3, (m.collected / maxVal) * 100)) : 0;
+                        const disPct = disTargetPct * eased;
+                        const colPct = colTargetPct * eased;
+                        const isHovered = hoveredTrendMonth === m.month;
+                        const tooltipAlign =
+                          idx === 0
+                            ? 'left-0'
+                            : idx === monthlyTrend.length - 1
+                            ? 'right-0'
+                            : 'left-1/2 -translate-x-1/2';
+
+                        return (
+                          <div
+                            key={m.month}
+                            onMouseEnter={() => setHoveredTrendMonth(m.month)}
+                            onMouseLeave={() => setHoveredTrendMonth((prev) => (prev === m.month ? null : prev))}
+                            onClick={() => setHoveredTrendMonth((prev) => (prev === m.month ? null : m.month))}
+                            className={`${styles.trendColumn} relative h-full flex items-end justify-center gap-0.5 sm:gap-2 px-0.5 sm:px-1 cursor-pointer sm:cursor-default`}
+                          >
+                            {isHovered && (
+                              <div
+                                className={`${styles.trendTooltip} ${tooltipAlign} absolute top-2 z-20 px-2.5 py-1.5 rounded-lg text-[10px] font-mono whitespace-nowrap pointer-events-none`}
+                              >
+                                <div className="font-bold text-slate-900 mb-0.5">{m.month}</div>
+                                <div className="flex items-center justify-between gap-3 text-slate-600">
+                                  <span>Disbursed</span>
+                                  <span className="font-bold text-slate-900">{formatINR(m.disbursed)}</span>
+                                </div>
+                                <div className="flex items-center justify-between gap-3 text-emerald-700">
+                                  <span>Collected</span>
+                                  <span className="font-bold">{formatINR(m.collected)}</span>
+                                </div>
+                              </div>
+                            )}
+
+                            <div
+                              style={{
+                                height: `${disPct.toFixed(2)}%`,
+                                minHeight: m.disbursed > 0 && eased > 0 ? '4px' : undefined,
+                              }}
+                              className={`${styles.trendBarDisbursed} ${
+                                isAnimating ? styles.fillLive : styles.fillSmooth
+                              } w-3 sm:w-7 lg:w-8`}
+                              data-amount-words="true"
+                              data-amount-words-value={String(m.disbursed)}
+                              aria-label={`${m.month} Disbursed`}
+                            />
+                            <div
+                              style={{
+                                height: `${colPct.toFixed(2)}%`,
+                                minHeight: m.collected > 0 && eased > 0 ? '4px' : undefined,
+                              }}
+                              className={`${styles.trendBarCollected} ${
+                                isAnimating ? styles.fillLive : styles.fillSmooth
+                              } w-3 sm:w-7 lg:w-8`}
+                              data-amount-words="true"
+                              data-amount-words-value={String(m.collected)}
+                              aria-label={`${m.month} Collected`}
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* X-Axis Month Labels directly under the baseline */}
+                  <div className="grid grid-cols-6 gap-1 sm:gap-3 pt-2 px-0.5 sm:px-1">
+                    {monthlyTrend.map((m) => (
+                      <span
+                        key={m.month}
+                        className={`text-[10px] font-mono text-center block truncate transition-colors ${
+                          hoveredTrendMonth === m.month
+                            ? 'text-slate-900 font-bold'
+                            : 'text-slate-500 font-medium'
+                        }`}
+                      >
+                        {m.month.slice(0, 3)}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Dynamic Period Due Schedule Quick List */}
-        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4 flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-slate-900 font-serif flex items-center gap-2">
-                <Calendar className="w-4 h-4 text-[#701A35]" /> Due in {filterLabel}
-              </h3>
+        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between gap-3">
+          <div className="flex flex-col min-h-0 flex-1">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="text-sm leading-tight font-bold text-slate-900 font-serif flex items-center gap-2 min-w-0">
+                    <Calendar className="w-4 h-4 text-[#701A35] shrink-0" />
+                    <span className="truncate">Due in {filterLabel}</span>
+                  </h3>
+                  {periodData.totalScheduledCount > 0 && (
+                    <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-mono font-bold bg-[#701A35]/10 text-[#701A35] tabular-nums shrink-0">
+                      {periodData.totalScheduledCount}
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] leading-snug text-slate-500 mt-1">
+                  Active collection entries requiring settlement
+                </p>
+              </div>
               <button
+                type="button"
                 onClick={() => {
                   setActiveMainTab('schedule');
                   router.push('/schedule');
                 }}
-                className="text-xs text-[#701A35] hover:underline font-semibold cursor-pointer"
+                className={`${styles.dueScheduleBtn} shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer`}
               >
-                View Schedule
+                <span>View Schedule</span>
+                <ChevronRight className="w-3 h-3" />
               </button>
             </div>
-            <p className="text-xs text-slate-500 mt-1">Active collection entries requiring settlement</p>
 
             {periodData.periodSchedule.length === 0 ? (
-              <div className="py-8 px-4 text-center space-y-2 border border-dashed border-slate-200 rounded-xl mt-3 bg-slate-50/50">
+              <div className="flex-1 flex flex-col items-center justify-center py-8 px-4 text-center space-y-2 border border-dashed border-slate-200 rounded-xl mt-3 bg-slate-50/50">
                 <Inbox className="w-8 h-8 text-slate-300 mx-auto" />
                 <p className="text-xs font-bold text-slate-700">No installments due in this timeframe</p>
                 <p className="text-[11px] text-slate-500 max-w-xs mx-auto">
                   Select <strong>All Time</strong> or browse the full schedule.
                 </p>
                 <button
+                  type="button"
                   onClick={() => setTimeFilter('all')}
                   className="mt-2 px-3 py-1 bg-white border border-slate-300 hover:bg-slate-50 text-[#701A35] text-[11px] font-bold rounded-lg cursor-pointer"
                 >
@@ -992,37 +1328,75 @@ export const DashboardView: React.FC = () => {
                 </button>
               </div>
             ) : (
-              <div className="divide-y divide-slate-100 mt-3 max-h-56 overflow-y-auto pr-3 space-y-1">
-                {periodData.periodSchedule.map((item) => (
-                  <div
-                    key={item.installmentId}
-                    onClick={() => {
-                      setSelectedLoanId(item.loanId);
-                      setActiveMainTab('loans');
-                      router.push(`/loans/${item.loanId}`);
-                    }}
-                    className="py-2.5 px-2 flex items-center justify-between cursor-pointer hover:bg-slate-50 text-xs font-mono transition-all duration-100 rounded-xl btn-press"
-                  >
-                    <div className="min-w-0 pr-3">
-                      <span className="font-bold text-slate-900 block truncate">{item.customerName}</span>
-                      <span className="text-[10px] text-slate-400 block">{item.place}</span>
-                    </div>
-                    <div className="text-right shrink-0 pr-1">
-                      <MoneyDisplay
-                        amount={item.amountDue}
-                        size="sm"
-                        amountClassName="text-slate-900 font-bold block"
-                      />
-                      <div className="flex items-center justify-end gap-1.5 mt-0.5">
-                        <span className="text-[10px] text-slate-500">{item.dueDate}</span>
-                        <StatusPill status={item.status} size="xs" showIcon={false} />
+              <div className={`${styles.dueListScroll} mt-3 max-h-[212px] overflow-y-auto pr-1.5 space-y-2`}>
+                {periodData.periodSchedule.map((item) => {
+                  const parsedDue = parseDateString(item.dueDate);
+                  const todayStart = new Date();
+                  todayStart.setHours(0, 0, 0, 0);
+                  const isOverdue = parsedDue !== null && parsedDue.getTime() < todayStart.getTime();
+                  const formattedDueDate = parsedDue
+                    ? parsedDue.toLocaleDateString('en-IN', {
+                        day: '2-digit',
+                        month: 'short',
+                        year: 'numeric',
+                      })
+                    : item.dueDate;
+
+                  return (
+                    <div
+                      key={item.installmentId}
+                      onClick={() => {
+                        setSelectedLoanId(item.loanId);
+                        setActiveMainTab('loans');
+                        router.push(`/loans/${item.loanId}`);
+                      }}
+                      className={`${styles.dueItemRow} ${isOverdue ? styles.dueItemOverdue : ''} cursor-pointer group btn-press`}
+                    >
+                      <div className="min-w-0">
+                        <span
+                          className="text-xs font-bold leading-snug text-slate-900 block truncate"
+                          title={item.customerName}
+                        >
+                          {item.customerName}
+                        </span>
+                        <div className="flex items-center gap-1.5 mt-1 text-[10px] font-mono text-slate-500">
+                          <span className="uppercase tracking-wide text-slate-400 truncate">{item.place}</span>
+                          <span className="text-slate-300">·</span>
+                          <span className={`whitespace-nowrap ${isOverdue ? 'text-amber-600 font-semibold' : ''}`}>
+                            {formattedDueDate}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="text-right shrink-0 flex flex-col items-end gap-1">
+                        <MoneyDisplay
+                          amount={item.amountDue}
+                          size="sm"
+                          amountClassName="text-slate-900 font-bold block whitespace-nowrap leading-none"
+                        />
+                        <div className="flex items-center gap-1.5">
+                          <StatusPill status={item.status} size="xs" showIcon={false} />
+                          <ChevronRight className="w-3.5 h-3.5 text-slate-400 opacity-60 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all" />
+                        </div>
                       </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
+
+          {periodData.totalScheduledCount > 0 && (
+            <div className="pt-2.5 border-t border-slate-200 flex items-center justify-between gap-2 text-[11px] font-mono">
+              <span className="text-slate-500">
+                Showing <strong className="text-slate-700">{periodData.periodSchedule.length}</strong> of{' '}
+                <strong className="text-slate-700">{periodData.totalScheduledCount}</strong> due
+              </span>
+              <span className="text-[10px] text-slate-400">
+                Earliest due first
+              </span>
+            </div>
+          )}
         </div>
       </div>
     </div>

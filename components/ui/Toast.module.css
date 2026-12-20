@@ -1,0 +1,231 @@
+/* Scoped notification toast styles — light & dark theme aware */
+
+@keyframes toastEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(16px, -6px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes toastProgress {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.toastCard {
+  position: relative;
+  overflow: hidden;
+  border-radius: 0.875rem;
+  padding: 0.75rem 0.875rem 0.825rem 1rem;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  background: color-mix(in srgb, var(--surface) 96%, transparent);
+  border: 1px solid var(--border);
+  box-shadow:
+    0 12px 30px rgba(15, 23, 42, 0.12),
+    0 2px 6px rgba(15, 23, 42, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  animation: toastEnter 200ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.toastCard::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0.55rem;
+  bottom: 0.55rem;
+  width: 3px;
+  border-radius: 0 9999px 9999px 0;
+}
+
+:global(html[data-theme='dark']) .toastCard {
+  background: linear-gradient(135deg, rgba(33, 15, 26, 0.96) 0%, rgba(18, 10, 16, 0.97) 100%);
+  border-color: rgba(255, 255, 255, 0.11);
+  box-shadow:
+    0 16px 38px rgba(0, 0, 0, 0.58),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+/* Type variants */
+.toastInfo {
+  border-color: color-mix(in srgb, var(--gold-primary) 38%, var(--border));
+}
+.toastInfo::before {
+  background: linear-gradient(180deg, var(--gold-light), var(--gold-primary));
+  box-shadow: 0 0 10px rgba(197, 160, 89, 0.5);
+}
+:global(html[data-theme='dark']) .toastInfo {
+  border-color: rgba(238, 216, 161, 0.28);
+  box-shadow:
+    0 16px 38px rgba(0, 0, 0, 0.6),
+    0 0 22px rgba(197, 160, 89, 0.15),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.toastSuccess {
+  border-color: rgba(16, 185, 129, 0.34);
+}
+.toastSuccess::before {
+  background: linear-gradient(180deg, #34d399, #059669);
+  box-shadow: 0 0 10px rgba(16, 185, 129, 0.5);
+}
+:global(html[data-theme='dark']) .toastSuccess {
+  border-color: rgba(52, 211, 153, 0.28);
+  box-shadow:
+    0 16px 38px rgba(0, 0, 0, 0.6),
+    0 0 22px rgba(16, 185, 129, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.toastWarning {
+  border-color: rgba(245, 158, 11, 0.36);
+}
+.toastWarning::before {
+  background: linear-gradient(180deg, #fbbf24, #d97706);
+  box-shadow: 0 0 10px rgba(245, 158, 11, 0.5);
+}
+:global(html[data-theme='dark']) .toastWarning {
+  border-color: rgba(251, 191, 36, 0.28);
+  box-shadow:
+    0 16px 38px rgba(0, 0, 0, 0.6),
+    0 0 22px rgba(245, 158, 11, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.toastError {
+  border-color: rgba(244, 63, 94, 0.36);
+}
+.toastError::before {
+  background: linear-gradient(180deg, #fb7185, #e11d48);
+  box-shadow: 0 0 10px rgba(244, 63, 94, 0.5);
+}
+:global(html[data-theme='dark']) .toastError {
+  border-color: rgba(251, 113, 133, 0.3);
+  box-shadow:
+    0 16px 38px rgba(0, 0, 0, 0.6),
+    0 0 22px rgba(244, 63, 94, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* Icon badges */
+.iconBadgeInfo {
+  background: linear-gradient(135deg, rgba(131, 24, 67, 0.12) 0%, rgba(197, 160, 89, 0.16) 100%);
+  border: 1px solid rgba(197, 160, 89, 0.38);
+  color: #8b6a2b;
+}
+:global(html[data-theme='dark']) .iconBadgeInfo {
+  background: linear-gradient(135deg, rgba(131, 24, 67, 0.42) 0%, rgba(197, 160, 89, 0.18) 100%);
+  border-color: rgba(238, 216, 161, 0.35);
+  color: #eed8a1;
+  box-shadow: 0 0 12px rgba(197, 160, 89, 0.16);
+}
+
+.iconBadgeSuccess {
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(16, 185, 129, 0.3);
+  color: #059669;
+}
+:global(html[data-theme='dark']) .iconBadgeSuccess {
+  background: rgba(16, 185, 129, 0.15);
+  color: #6ee7b7;
+}
+
+.iconBadgeWarning {
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.32);
+  color: #d97706;
+}
+:global(html[data-theme='dark']) .iconBadgeWarning {
+  background: rgba(245, 158, 11, 0.15);
+  color: #fcd34d;
+}
+
+.iconBadgeError {
+  background: rgba(244, 63, 94, 0.12);
+  border: 1px solid rgba(244, 63, 94, 0.3);
+  color: #e11d48;
+}
+:global(html[data-theme='dark']) .iconBadgeError {
+  background: rgba(244, 63, 94, 0.15);
+  color: #fda4af;
+}
+
+.toastTitle {
+  color: var(--foreground);
+}
+
+.toastDesc {
+  color: var(--text-muted);
+}
+
+:global(html[data-theme='dark']) .toastTitle {
+  color: #f8fafc;
+}
+
+:global(html[data-theme='dark']) .toastDesc {
+  color: #cbd5e1;
+}
+
+.toastDismiss {
+  color: var(--text-muted);
+  border: 1px solid transparent;
+  transition: background-color 140ms ease-out, color 140ms ease-out, border-color 140ms ease-out;
+}
+
+.toastDismiss:hover {
+  background: var(--surface-subtle);
+  border-color: var(--border);
+  color: var(--foreground);
+}
+
+:global(html[data-theme='dark']) .toastDismiss {
+  color: #94a3b8;
+}
+
+:global(html[data-theme='dark']) .toastDismiss:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #f8fafc;
+}
+
+.toastProgressBar {
+  position: absolute;
+  left: 0.75rem;
+  right: 0.75rem;
+  bottom: 0;
+  height: 2px;
+  border-radius: 9999px;
+  transform-origin: left center;
+  animation: toastProgress 5000ms linear forwards;
+  opacity: 0.72;
+}
+
+.progressInfo {
+  background: linear-gradient(90deg, var(--gold-primary), var(--gold-light));
+}
+.progressSuccess {
+  background: linear-gradient(90deg, #059669, #34d399);
+}
+.progressWarning {
+  background: linear-gradient(90deg, #d97706, #fbbf24);
+}
+.progressError {
+  background: linear-gradient(90deg, #e11d48, #fb7185);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toastCard {
+    animation: none;
+  }
+  .toastProgressBar {
+    animation: none;
+  }
+}

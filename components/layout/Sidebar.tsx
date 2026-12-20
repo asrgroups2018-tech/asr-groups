@@ -3,6 +3,7 @@
 import React, { useRef, useState } from 'react';
 import Image from 'next/image';
 import { useRouter, usePathname } from 'next/navigation';
+import styles from './Sidebar.module.css';
 import { useApp } from '@/lib/store';
 import {
   LayoutDashboard,
@@ -18,7 +19,7 @@ import {
   ChevronRight,
   X,
   Bell,
-  ChevronDown,
+  ChevronUp,
   LogOut,
   Loader2,
   ShieldAlert,
@@ -45,9 +46,9 @@ interface NavItem {
 export const Sidebar: React.FC<SidebarProps> = ({ isOpenMobile, onCloseMobile }) => {
   const router = useRouter();
   const pathname = usePathname();
-  const { 
-    setActiveMainTab, 
-    setSelectedUserId, 
+  const {
+    setActiveMainTab,
+    setSelectedUserId,
     setSelectedCustomerId,
     setSelectedCompanyId,
     setSelectedLoanId,
@@ -56,14 +57,49 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpenMobile, onCloseMobile })
     simulatedRoleId,
     roles,
     showToast,
+    systemSettings,
+    cheques,
+    approvalRequests,
   } = useApp();
 
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [isSignOutOpen, setIsSignOutOpen] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
-  const profileRef = useRef<HTMLDivElement>(null);
+  const profileButtonRef = useRef<HTMLButtonElement>(null);
 
   const activeRoleName = roles.find((role) => role.id === simulatedRoleId)?.name || 'Role';
+  const brandLogo = systemSettings?.companyProfile?.logoUrl?.trim() || '/groups-finalized.png';
+
+  const canViewCheques =
+    !currentActor.partnerCompanyId &&
+    (currentActor.assignedRoleIds.includes(0) || hasModulePermission('cheques', 'view'));
+  const canViewRequests =
+    !currentActor.partnerCompanyId &&
+    (currentActor.assignedRoleIds.includes(0) || hasModulePermission('requests', 'view'));
+
+  const pendingChequesCount = canViewCheques
+    ? (cheques || []).filter((c) => c.status === 'Pending').length
+    : 0;
+  const pendingApprovalsCount = canViewRequests
+    ? (approvalRequests || []).filter((r) => r.status === 'Pending').length
+    : 0;
+  const totalAlertCount = pendingChequesCount + pendingApprovalsCount;
+
+  const handleOpenNotifications = () => {
+    const parts: string[] = [];
+    if (pendingApprovalsCount > 0) {
+      parts.push(`${pendingApprovalsCount} pending approval${pendingApprovalsCount === 1 ? '' : 's'}`);
+    }
+    if (pendingChequesCount > 0) {
+      parts.push(`${pendingChequesCount} pending cheque${pendingChequesCount === 1 ? '' : 's'} awaiting deposit`);
+    }
+
+    if (parts.length > 0) {
+      showToast('Notifications', parts.join(' · '), 'info');
+    } else {
+      showToast('Notifications', 'All caught up — no pending notifications.', 'info');
+    }
+  };
 
   const handleSignOut = async () => {
     setIsSigningOut(true);
@@ -111,9 +147,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpenMobile, onCloseMobile })
   const navItems = currentActor.partnerCompanyId
     ? allNavItems.filter((item) => item.id === 'partner' || item.id === 'schedule' || item.id === 'reports')
     : allNavItems.filter((item) => {
-    if (currentActor.assignedRoleIds.includes(0)) return true;
-    return hasModulePermission(item.id, 'view');
-  });
+        if (currentActor.assignedRoleIds.includes(0)) return true;
+        return hasModulePermission(item.id, 'view');
+      });
 
   const handleNavClick = (tabId: string, href: string) => {
     setActiveMainTab(tabId);
@@ -121,6 +157,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpenMobile, onCloseMobile })
     setSelectedCustomerId(null);
     setSelectedCompanyId(null);
     setSelectedLoanId(null);
+    setIsProfileOpen(false);
     onCloseMobile();
     router.push(href);
   };
@@ -130,149 +167,307 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpenMobile, onCloseMobile })
       {/* Mobile Backdrop */}
       {isOpenMobile && (
         <div
-          onClick={onCloseMobile}
+          onClick={() => {
+            setIsProfileOpen(false);
+            onCloseMobile();
+          }}
           aria-hidden="true"
-          className="fixed inset-0 z-40 bg-black/60 backdrop-blur-xs md:hidden"
+          className="fixed inset-0 z-40 bg-black/65 backdrop-blur-xs md:hidden"
         />
       )}
 
       {/* Sidebar Container */}
       <aside
         aria-label="Primary navigation"
-        className={`fixed inset-y-0 left-0 z-40 h-full w-60 shrink-0 bg-[#1A0A13] text-slate-300 flex flex-col border-r border-[#2C1420] transition-transform duration-300 ease-in-out select-none md:relative md:inset-auto md:left-auto md:translate-x-0 ${
+        className={`${styles.sidebarShell} fixed inset-y-0 left-0 z-40 flex h-dvh w-[272px] max-w-[85vw] shrink-0 flex-col text-slate-300 transition-transform duration-300 ease-out select-none md:relative md:inset-auto md:left-auto md:h-full md:w-60 md:max-w-none md:translate-x-0 ${
           isOpenMobile ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
         {/* Brand Header */}
-        <div className="flex shrink-0 items-center justify-between border-b border-[#2C1420] px-3 py-2.5">
-          <div className="flex items-center gap-3">
-            {/* Circular Logo - no square container or background */}
-            <div className="relative h-9 w-9 shrink-0 overflow-hidden rounded-full shadow-xs">
-              <Image
-                src="/groups-finalized.png"
-                alt="ASR GROUP Logo"
-                fill
-                sizes="36px"
-                className="object-cover"
-                priority
-              />
+        <div className={`${styles.brandHeader} flex shrink-0 items-center justify-between gap-2 px-3 py-2.5`}>
+          <button
+            type="button"
+            onClick={() =>
+              handleNavClick(
+                currentActor.partnerCompanyId ? 'partner' : 'dashboard',
+                currentActor.partnerCompanyId ? '/partner' : '/dashboard'
+              )
+            }
+            className="flex min-w-0 items-center gap-3 text-left cursor-pointer"
+          >
+            <div className={`${styles.brandLogoRing} relative h-9 w-9 shrink-0 overflow-hidden`}>
+              {brandLogo.startsWith('/') ? (
+                <Image
+                  src={brandLogo}
+                  alt="ASR GROUP Logo"
+                  fill
+                  sizes="36px"
+                  className="object-cover"
+                  priority
+                />
+              ) : (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  src={brandLogo}
+                  alt="ASR GROUP Logo"
+                  className="h-full w-full object-cover"
+                />
+              )}
             </div>
-            <div>
-              <h1 className="font-serif text-sm font-bold text-[#EED8A1] tracking-wide leading-tight">
+            <div className="min-w-0">
+              <h1 className="truncate font-serif text-sm font-bold tracking-wide text-[#EED8A1] leading-tight">
                 ASR GROUP
               </h1>
             </div>
-          </div>
+          </button>
 
           <button
             type="button"
-            onClick={onCloseMobile}
-            className="md:hidden text-slate-400 hover:text-white p-1 rounded-lg hover:bg-white/10"
+            onClick={() => {
+              setIsProfileOpen(false);
+              onCloseMobile();
+            }}
+            className={`${styles.mobileCloseBtn} md:hidden inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg cursor-pointer`}
             aria-label="Close navigation menu"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Navigation Section */}
-        <div className="min-h-0 flex-1 overflow-hidden px-2.5 py-3">
-          <div>
-            <nav aria-label="Main menu" className="space-y-0.5">
-              {navItems.map((item) => {
-                const isActive =
-                  (item.id === 'dashboard' && (pathname === '/' || pathname === '/dashboard' || pathname.startsWith('/dashboard'))) ||
-                  (item.id !== 'dashboard' && pathname.startsWith(`/${item.id}`));
+        <div className={`${styles.navScroll} min-h-0 flex-1 overflow-y-auto overscroll-contain px-2.5 py-2`}>
+          <nav aria-label="Main menu" className="space-y-0.5">
+            {navItems.map((item) => {
+              const isActive =
+                (item.id === 'dashboard' && (pathname === '/' || pathname === '/dashboard' || pathname.startsWith('/dashboard'))) ||
+                (item.id !== 'dashboard' && pathname.startsWith(`/${item.id}`));
 
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => handleNavClick(item.id, item.href)}
-                    onMouseEnter={() => router.prefetch(item.href)}
-                    onFocus={() => router.prefetch(item.href)}
-                    aria-current={isActive ? 'page' : undefined}
-                    className={`card-float w-full flex items-center justify-between rounded-lg px-2.5 py-2 text-[11px] font-semibold transition-all duration-140 ease-out group cursor-pointer btn-press ${
-                      isActive
-                        ? 'bg-[#2E1220] text-[#EED8A1] border border-[#C5A059]/40 shadow-xs font-bold'
-                        : 'text-slate-300/80 hover:text-white hover:bg-white/5 border border-transparent'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3">
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleNavClick(item.id, item.href)}
+                  onMouseEnter={() => router.prefetch(item.href)}
+                  onFocus={() => router.prefetch(item.href)}
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer group ${
+                    isActive ? styles.navItemActive : styles.navItem
+                  }`}
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span
+                      className={`${styles.navIconWrap} shrink-0 ${
+                        isActive ? styles.navIconWrapActive : ''
+                      }`}
+                    >
+                      {item.icon}
+                    </span>
+                    <span className="truncate">{item.label}</span>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {item.badge && (
                       <span
-                        className={`transition-colors ${
-                          isActive
-                            ? 'text-[#C5A059]'
-                            : 'text-slate-400 group-hover:text-slate-200'
+                        className={`px-1.5 py-0.5 rounded-full text-[10px] border ${
+                          item.badgeClass || 'bg-white/10 text-white'
                         }`}
                       >
-                        {item.icon}
+                        {item.badge}
                       </span>
-                      <span className="truncate">{item.label}</span>
-                    </div>
-
-                    <div className="flex items-center gap-1.5">
-                      {item.badge && (
-                        <span
-                          className={`px-1.5 py-0.5 rounded-full text-[10px] border ${
-                            item.badgeClass || 'bg-white/10 text-white'
-                          }`}
-                        >
-                          {item.badge}
-                        </span>
-                      )}
-                      {isActive && (
-                        <ChevronRight className="w-3.5 h-3.5 text-[#C5A059]" />
-                      )}
-                    </div>
-                  </button>
-                );
-              })}
-            </nav>
-          </div>
+                    )}
+                    {isActive && (
+                      <ChevronRight className={`${styles.navChevronActive} w-3.5 h-3.5`} />
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </nav>
         </div>
 
         {/* Account controls stay at the bottom so sign out is always easy to find. */}
-        <div className="relative shrink-0 border-t border-[#2C1420] p-2.5" ref={profileRef}>
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <span className="text-[9px] font-bold uppercase tracking-[0.16em] text-slate-500">Workspace</span>
+        <div className={`${styles.workspaceFooter} relative shrink-0 p-2.5 space-y-1.5`}>
+          <div className="flex items-center justify-between gap-2 px-0.5">
+            <span className="text-[9px] font-bold uppercase tracking-[0.16em] text-[#C5A059]/75">
+              Workspace
+            </span>
             <div className="flex items-center gap-1.5">
-              <button type="button" onClick={() => showToast('Notifications', 'No new unread notifications.', 'info')} className="relative inline-flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 text-slate-400 transition hover:border-white/20 hover:bg-white/10 hover:text-white" title="Notifications" aria-label="Notifications"><Bell className="h-3.5 w-3.5" /></button>
-              <ThemeToggle className="!h-7 !w-7 !border-white/10 !bg-white/5 !text-slate-300 hover:!border-white/20 hover:!bg-white/10 hover:!text-white" />
+              <button
+                type="button"
+                onClick={handleOpenNotifications}
+                className={`${styles.workspaceActionBtn} relative inline-flex h-7 w-7 items-center justify-center rounded-lg cursor-pointer`}
+                title={totalAlertCount > 0 ? `Notifications (${totalAlertCount})` : 'Notifications'}
+                aria-label={totalAlertCount > 0 ? `Notifications, ${totalAlertCount} pending` : 'Notifications'}
+              >
+                <Bell className="h-3.5 w-3.5" />
+              </button>
+              <ThemeToggle className={`${styles.workspaceThemeBtn} !h-7 !w-7 !rounded-lg cursor-pointer`} />
             </div>
           </div>
-          <button type="button" onClick={() => setIsProfileOpen((open) => !open)} className="flex w-full items-center gap-2 rounded-lg border border-white/10 bg-white/5 p-1.5 text-left transition hover:border-[#C5A059]/40 hover:bg-white/10" aria-expanded={isProfileOpen}>
-            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-amber-400/40 bg-[#831843] text-[10px] font-bold tracking-wider text-amber-100">{currentActor.initials}</div>
-            <div className="min-w-0 flex-1"><p className="truncate text-[11px] font-bold text-white">{currentActor.name}</p><p className="mt-0.5 flex items-center gap-1 text-[9px] font-semibold text-slate-400"><span className="truncate">{activeRoleName}</span><ChevronDown className="h-3 w-3 shrink-0" /></p></div>
+
+          <button
+            ref={profileButtonRef}
+            type="button"
+            onClick={() => setIsProfileOpen((open) => !open)}
+            className={`${styles.profileTrigger} ${
+              isProfileOpen ? styles.profileTriggerOpen : ''
+            } flex w-full items-center gap-2 rounded-xl p-1.5 text-left cursor-pointer`}
+            aria-expanded={isProfileOpen}
+          >
+            <div
+              className={`${styles.avatarBadge} flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[10px] font-bold tracking-wider`}
+            >
+              {currentActor.initials}
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[11px] font-bold text-white leading-tight">
+                {currentActor.name}
+              </p>
+              <p className="mt-0.5 flex items-center gap-1 text-[9px] font-medium text-slate-400 leading-tight">
+                <span className="truncate">{activeRoleName}</span>
+              </p>
+            </div>
+            <ChevronUp
+              className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform duration-150 ${
+                isProfileOpen ? 'rotate-180 text-[#EED8A1]' : ''
+              }`}
+            />
           </button>
-          {isProfileOpen && <FloatingPopover anchorRef={profileRef} open={isProfileOpen} onClose={() => setIsProfileOpen(false)} preferredSide="top" width={256} className="rounded-2xl border border-[#3C2330] bg-[#21121B] p-3 shadow-2xl">
-            <div className="border-b border-white/10 px-2 pb-3"><p className="text-xs font-bold text-white">{currentActor.name}</p><p className="mt-1 truncate text-[11px] text-slate-400">{currentActor.email}</p><div className="mt-2 flex flex-wrap items-center gap-1.5"><RoleBadge roleId={simulatedRoleId} roleName={activeRoleName} size="xs" /><span className="font-mono text-[10px] text-slate-500">ID: {currentActor.id}</span></div></div>
-            <div className="pt-2"><button type="button" onClick={() => { setIsProfileOpen(false); setIsSignOutOpen(true); }} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-xs font-medium text-rose-300 transition hover:bg-rose-500/10 hover:text-rose-200"><LogOut className="h-3.5 w-3.5" /><span>Sign Out</span></button></div>
-          </FloatingPopover>}
+
+          {isProfileOpen && (
+            <FloatingPopover
+              anchorRef={profileButtonRef}
+              open={isProfileOpen}
+              onClose={() => setIsProfileOpen(false)}
+              preferredSide="top"
+              className={`${styles.profilePopover} rounded-2xl p-3`}
+            >
+              <div className="border-b border-white/10 pb-2.5">
+                <div className="flex items-center gap-2.5">
+                  <div
+                    className={`${styles.avatarBadge} flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[11px] font-bold tracking-wider`}
+                  >
+                    {currentActor.initials}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-xs font-bold text-white">{currentActor.name}</p>
+                    <p className="truncate text-[10px] text-slate-400 mt-0.5">{currentActor.email}</p>
+                  </div>
+                </div>
+                <div className={`${styles.popoverMetaRow} mt-2.5 flex flex-wrap items-center justify-between gap-1.5 rounded-xl px-2 py-1.5`}>
+                  <RoleBadge
+                    roleId={simulatedRoleId}
+                    roleName={activeRoleName}
+                    size="xs"
+                    showId={false}
+                    className={styles.popoverRoleBadge}
+                  />
+                  <span className="font-mono text-[10px] text-slate-400">ID: {currentActor.id}</span>
+                </div>
+              </div>
+              <div className="pt-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsProfileOpen(false);
+                    setIsSignOutOpen(true);
+                  }}
+                  className={`${styles.signOutAction} flex w-full items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold cursor-pointer`}
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span>Sign Out</span>
+                </button>
+              </div>
+            </FloatingPopover>
+          )}
         </div>
       </aside>
 
       {isSignOutOpen && (
-        <ModalFrame onClose={() => setIsSignOutOpen(false)} dismissible={!isSigningOut}
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 px-4 backdrop-blur-sm"
+        <ModalFrame
+          onClose={() => setIsSignOutOpen(false)}
+          dismissible={!isSigningOut}
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/65 px-4 backdrop-blur-sm"
           role="presentation"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget && !isSigningOut) setIsSignOutOpen(false);
           }}
         >
-          <div className="w-full max-w-md overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="sidebar-sign-out-title">
-            <div className="flex items-start gap-4 border-b border-slate-100 px-6 py-5">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-rose-50 text-rose-600"><ShieldAlert className="h-5 w-5" /></div>
-              <div className="min-w-0 flex-1">
-                <h2 id="sidebar-sign-out-title" className="text-base font-bold text-slate-900">Sign out of ASR GROUP?</h2>
-                <p className="mt-1 text-sm leading-5 text-slate-500">Your current session will be securely ended on this device.</p>
+          <div
+            className={`${styles.signOutDialog} motion-modal w-full max-w-[420px] rounded-2xl`}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="sidebar-sign-out-title"
+          >
+            <div className="p-4 sm:p-5 space-y-4">
+              <div className="flex items-start gap-3.5">
+                <div
+                  className={`${styles.signOutIconWrap} flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-xl`}
+                >
+                  <ShieldAlert className="h-5 w-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h2
+                    id="sidebar-sign-out-title"
+                    className="font-serif text-base sm:text-[17px] font-bold text-slate-900 leading-snug"
+                  >
+                    Sign out of ASR GROUP?
+                  </h2>
+                  <p className="mt-1 text-xs sm:text-[13px] leading-relaxed text-slate-500">
+                    Your current session will be securely ended on this device.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close sign out dialog"
+                  disabled={isSigningOut}
+                  onClick={() => setIsSignOutOpen(false)}
+                  className={`${styles.signOutCloseBtn} rounded-lg p-1.5 disabled:opacity-50 cursor-pointer shrink-0`}
+                >
+                  <X className="h-4 w-4" />
+                </button>
               </div>
-              <button type="button" aria-label="Close sign out dialog" disabled={isSigningOut} onClick={() => setIsSignOutOpen(false)} className="rounded-xl p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 disabled:opacity-50"><X className="h-4 w-4" /></button>
+
+              {/* Active Session Summary */}
+              <div className={`${styles.signOutSessionCard} flex items-center justify-between gap-3 rounded-xl px-3 py-2.5`}>
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <div
+                    className={`${styles.avatarBadge} flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[11px] font-bold tracking-wider`}
+                  >
+                    {currentActor.initials}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-bold text-slate-900 leading-tight">
+                      {currentActor.name}
+                    </p>
+                    <p className="truncate text-[11px] text-slate-500 mt-0.5 leading-tight">
+                      {currentActor.email}
+                    </p>
+                  </div>
+                </div>
+                <span className="shrink-0 rounded-md border border-[#C5A059]/35 bg-[#701A35]/10 px-2 py-0.5 font-mono text-[10px] font-bold text-[#701A35] whitespace-nowrap">
+                  {activeRoleName}
+                </span>
+              </div>
             </div>
-            <div className="flex flex-col-reverse gap-2 bg-slate-50 px-6 py-4 sm:flex-row sm:justify-end">
-              <button type="button" disabled={isSigningOut} onClick={() => setIsSignOutOpen(false)} className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50">Stay signed in</button>
-              <button type="button" disabled={isSigningOut} onClick={handleSignOut} className="inline-flex items-center justify-center gap-2 rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-rose-700 disabled:opacity-70">
-                {isSigningOut && <Loader2 className="h-4 w-4 animate-spin" />}
-                {isSigningOut ? 'Signing out…' : 'Confirm sign out'}
+
+            <div className={`${styles.signOutFooter} flex flex-col-reverse gap-2 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-end sm:gap-2.5 sm:px-5`}>
+              <button
+                type="button"
+                disabled={isSigningOut}
+                onClick={() => setIsSignOutOpen(false)}
+                className={`${styles.signOutCancelBtn} min-h-[42px] sm:min-h-[38px] w-full sm:w-auto rounded-xl px-4 py-2 text-xs sm:text-[13px] font-semibold disabled:opacity-50 cursor-pointer`}
+              >
+                Stay signed in
+              </button>
+              <button
+                type="button"
+                disabled={isSigningOut}
+                onClick={handleSignOut}
+                className={`${styles.signOutConfirmBtn} min-h-[42px] sm:min-h-[38px] w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-[13px] font-semibold disabled:opacity-70 cursor-pointer`}
+              >
+                {isSigningOut ? <Loader2 className="h-4 w-4 animate-spin" /> : <LogOut className="h-3.5 w-3.5" />}
+                <span>{isSigningOut ? 'Signing out…' : 'Confirm sign out'}</span>
               </button>
             </div>
           </div>
