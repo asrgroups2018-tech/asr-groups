@@ -4,32 +4,51 @@ import { AuditActor, Customer } from '@/lib/types';
 import { logAudit } from './administration';
 import { isPaidStatus } from '@/lib/utils/statusMapping';
 
-let schemaInitialized = false;
+declare global {
+  var __customers_cols_verified_v2: boolean | undefined;
+}
 
-export async function ensureDbInitialized() {
-  if (schemaInitialized) return;
+const CUSTOMER_OPTIONAL_COLUMNS: Array<{ name: string; definition: string }> = [
+  { name: 'code_no', definition: 'TEXT' },
+  { name: 'closing_balance', definition: 'REAL NOT NULL DEFAULT 0' },
+  { name: 'is_active', definition: 'INTEGER NOT NULL DEFAULT 1' },
+  { name: 'phone_country_code', definition: 'TEXT' },
+  { name: 'address', definition: 'TEXT' },
+  { name: 'aadhaar_number', definition: 'TEXT' },
+  { name: 'pan_number', definition: 'TEXT' },
+  { name: 'bank_account_name', definition: 'TEXT' },
+  { name: 'bank_name', definition: 'TEXT' },
+  { name: 'bank_branch', definition: 'TEXT' },
+  { name: 'bank_account_number', definition: 'TEXT' },
+  { name: 'ifsc_code', definition: 'TEXT' },
+  { name: 'micr_code', definition: 'TEXT' },
+  { name: 'upi_id', definition: 'TEXT' },
+  { name: 'notes', definition: 'TEXT' },
+];
+
+export async function ensureDbInitialized(forceColumnCheck = false) {
+  if (!forceColumnCheck && globalThis.__customers_cols_verified_v2) return;
   const client = getTursoClient();
-  try {
-    await initializeSchema(client);
-    const tableInfo = await client.execute('PRAGMA table_info(customers)');
-    const hasCodeNo = tableInfo.rows.some((row) => String(row.name) === 'code_no');
-    if (!hasCodeNo) {
-      await client.execute('ALTER TABLE customers ADD COLUMN code_no TEXT');
+  await initializeSchema(client);
+  const tableInfo = await client.execute('PRAGMA table_info(customers)');
+  const existingCols = new Set(tableInfo.rows.map((row) => String(row.name)));
+  for (const col of CUSTOMER_OPTIONAL_COLUMNS) {
+    if (!existingCols.has(col.name)) {
+      try {
+        await client.execute(`ALTER TABLE customers ADD COLUMN ${col.name} ${col.definition}`);
+      } catch {
+        // Column may already exist from a concurrent request
+      }
     }
-    const hasClosingBalance = tableInfo.rows.some((row) => String(row.name) === 'closing_balance');
-    if (!hasClosingBalance) {
-      await client.execute('ALTER TABLE customers ADD COLUMN closing_balance REAL NOT NULL DEFAULT 0');
-    }
-    await client.execute('CREATE INDEX IF NOT EXISTS idx_customers_code_no ON customers(code_no)');
-    try {
-      await client.execute('ALTER TABLE customers ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1');
-    } catch {
-      // Column may already exist
-    }
-    schemaInitialized = true;
-  } catch (err) {
-    console.error('Turso Schema initialization warning:', err);
   }
+  await client.execute('CREATE INDEX IF NOT EXISTS idx_customers_code_no ON customers(code_no)');
+  globalThis.__customers_cols_verified_v2 = true;
+}
+
+function cleanOptionalText(val: unknown): string | undefined {
+  if (val === null || val === undefined) return undefined;
+  const trimmed = String(val).trim();
+  return trimmed.length > 0 ? trimmed : undefined;
 }
 
 export async function getCustomers(query?: string): Promise<Customer[]> {
@@ -103,7 +122,19 @@ export async function getCustomers(query?: string): Promise<Customer[]> {
       name: String(row.name),
       place: String(row.place || ''),
       codeNo: row.code_no ? String(row.code_no) : cid,
-      phone: row.phone ? String(row.phone) : undefined,
+      phoneCountryCode: cleanOptionalText(row.phone_country_code),
+      phone: cleanOptionalText(row.phone),
+      address: cleanOptionalText(row.address),
+      aadhaarNumber: cleanOptionalText(row.aadhaar_number),
+      panNumber: cleanOptionalText(row.pan_number),
+      bankAccountName: cleanOptionalText(row.bank_account_name),
+      bankName: cleanOptionalText(row.bank_name),
+      bankBranch: cleanOptionalText(row.bank_branch),
+      bankAccountNumber: cleanOptionalText(row.bank_account_number),
+      ifscCode: cleanOptionalText(row.ifsc_code),
+      micrCode: cleanOptionalText(row.micr_code),
+      upiId: cleanOptionalText(row.upi_id),
+      notes: cleanOptionalText(row.notes),
       closingBalance: Number(row.closing_balance || 0),
       createdAt: String(row.created_at || new Date().toISOString().slice(0, 10)),
       totalBorrowed,
@@ -128,7 +159,10 @@ export async function getCustomerById(id: string): Promise<Customer | null> {
   );
 }
 
-export async function createCustomer(data: { name: string; place?: string; codeNo?: string; phone?: string; closingBalance?: number }, actor?: AuditActor): Promise<Customer> {
+export async function createCustomer(
+  data: Partial<Customer> & { name: string },
+  actor?: AuditActor
+): Promise<Customer> {
   await ensureDbInitialized();
   const client = getTursoClient();
 
@@ -154,7 +188,19 @@ export async function createCustomer(data: { name: string; place?: string; codeN
       name: data.name.trim(),
       place: data.place?.trim() || '',
       codeNo: data.codeNo?.trim() || candidateId,
-      phone: data.phone?.trim() || undefined,
+      phoneCountryCode: cleanOptionalText(data.phoneCountryCode),
+      phone: cleanOptionalText(data.phone),
+      address: cleanOptionalText(data.address),
+      aadhaarNumber: cleanOptionalText(data.aadhaarNumber),
+      panNumber: cleanOptionalText(data.panNumber)?.toUpperCase(),
+      bankAccountName: cleanOptionalText(data.bankAccountName),
+      bankName: cleanOptionalText(data.bankName),
+      bankBranch: cleanOptionalText(data.bankBranch),
+      bankAccountNumber: cleanOptionalText(data.bankAccountNumber),
+      ifscCode: cleanOptionalText(data.ifscCode)?.toUpperCase(),
+      micrCode: cleanOptionalText(data.micrCode),
+      upiId: cleanOptionalText(data.upiId),
+      notes: cleanOptionalText(data.notes),
       closingBalance: Number(data.closingBalance || 0),
       createdAt: now,
       totalBorrowed: 0,
@@ -166,8 +212,33 @@ export async function createCustomer(data: { name: string; place?: string; codeN
 
     try {
       await client.execute({
-        sql: 'INSERT INTO customers (id, name, place, code_no, phone, closing_balance, is_active, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?)',
-        args: [candidate.id, candidate.name, candidate.place, candidate.codeNo || null, candidate.phone || null, candidate.closingBalance || 0, candidate.createdAt],
+        sql: `INSERT INTO customers (
+          id, name, place, code_no, phone_country_code, phone, address,
+          aadhaar_number, pan_number, bank_account_name, bank_name, bank_branch,
+          bank_account_number, ifsc_code, micr_code, upi_id, notes, closing_balance,
+          is_active, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+        args: [
+          candidate.id,
+          candidate.name,
+          candidate.place,
+          candidate.codeNo || null,
+          candidate.phoneCountryCode || null,
+          candidate.phone || null,
+          candidate.address || null,
+          candidate.aadhaarNumber || null,
+          candidate.panNumber || null,
+          candidate.bankAccountName || null,
+          candidate.bankName || null,
+          candidate.bankBranch || null,
+          candidate.bankAccountNumber || null,
+          candidate.ifscCode || null,
+          candidate.micrCode || null,
+          candidate.upiId || null,
+          candidate.notes || null,
+          candidate.closingBalance || 0,
+          candidate.createdAt,
+        ],
       });
       newCustomer = candidate;
       break;
@@ -216,19 +287,91 @@ export async function updateCustomer(id: string, updates: Partial<Customer>, act
   const existing = await getCustomerById(id);
   if (!existing) return null;
 
-  const updated = { ...existing, ...updates };
+  const hasField = (key: keyof Customer) => Object.prototype.hasOwnProperty.call(updates, key);
 
-  await client.execute({
-    sql: 'UPDATE customers SET name = ?, place = ?, code_no = ?, phone = ?, closing_balance = ? WHERE id = ?',
-    args: [updated.name, updated.place, updated.codeNo || null, updated.phone || null, Number(updated.closingBalance || 0), id],
-  });
+  const updated: Customer = {
+    ...existing,
+    ...updates,
+    name: hasField('name') ? String(updates.name || '').trim() || existing.name : existing.name,
+    place: hasField('place') ? String(updates.place || '').trim() : existing.place,
+    codeNo: hasField('codeNo') ? cleanOptionalText(updates.codeNo) : existing.codeNo,
+    phoneCountryCode: hasField('phoneCountryCode') ? cleanOptionalText(updates.phoneCountryCode) : existing.phoneCountryCode,
+    phone: hasField('phone') ? cleanOptionalText(updates.phone) : existing.phone,
+    address: hasField('address') ? cleanOptionalText(updates.address) : existing.address,
+    aadhaarNumber: hasField('aadhaarNumber') ? cleanOptionalText(updates.aadhaarNumber) : existing.aadhaarNumber,
+    panNumber: hasField('panNumber') ? cleanOptionalText(updates.panNumber)?.toUpperCase() : existing.panNumber,
+    bankAccountName: hasField('bankAccountName') ? cleanOptionalText(updates.bankAccountName) : existing.bankAccountName,
+    bankName: hasField('bankName') ? cleanOptionalText(updates.bankName) : existing.bankName,
+    bankBranch: hasField('bankBranch') ? cleanOptionalText(updates.bankBranch) : existing.bankBranch,
+    bankAccountNumber: hasField('bankAccountNumber') ? cleanOptionalText(updates.bankAccountNumber) : existing.bankAccountNumber,
+    ifscCode: hasField('ifscCode') ? cleanOptionalText(updates.ifscCode)?.toUpperCase() : existing.ifscCode,
+    micrCode: hasField('micrCode') ? cleanOptionalText(updates.micrCode) : existing.micrCode,
+    upiId: hasField('upiId') ? cleanOptionalText(updates.upiId) : existing.upiId,
+    notes: hasField('notes') ? cleanOptionalText(updates.notes) : existing.notes,
+    closingBalance: hasField('closingBalance') ? Number(updates.closingBalance || 0) : Number(existing.closingBalance || 0),
+  };
+
+  const updateStatement = {
+    sql: `UPDATE customers SET
+      name = ?,
+      place = ?,
+      code_no = ?,
+      phone_country_code = ?,
+      phone = ?,
+      address = ?,
+      aadhaar_number = ?,
+      pan_number = ?,
+      bank_account_name = ?,
+      bank_name = ?,
+      bank_branch = ?,
+      bank_account_number = ?,
+      ifsc_code = ?,
+      micr_code = ?,
+      upi_id = ?,
+      notes = ?,
+      closing_balance = ?
+      WHERE id = ?`,
+    args: [
+      updated.name,
+      updated.place || '',
+      updated.codeNo || null,
+      updated.phoneCountryCode || null,
+      updated.phone || null,
+      updated.address || null,
+      updated.aadhaarNumber || null,
+      updated.panNumber || null,
+      updated.bankAccountName || null,
+      updated.bankName || null,
+      updated.bankBranch || null,
+      updated.bankAccountNumber || null,
+      updated.ifscCode || null,
+      updated.micrCode || null,
+      updated.upiId || null,
+      updated.notes || null,
+      Number(updated.closingBalance || 0),
+      existing.id,
+    ],
+  };
+
+  try {
+    await client.execute(updateStatement);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (message.toLowerCase().includes('no such column')) {
+      globalThis.__customers_cols_verified_v2 = false;
+      await ensureDbInitialized(true);
+      await client.execute(updateStatement);
+    } else {
+      throw err;
+    }
+  }
 
   await logAudit({
     actorId: actor?.id || 'SYSTEM',
     actorName: actor?.name || 'System',
     actorRoleId: actor?.primaryRoleId ?? 0,
     action: 'Updated User',
-    target: `Customer: ${updated.name} (${id})`,
+    target: `Customer: ${updated.name} (${existing.id})`,
     beforeVal: JSON.stringify(existing),
     afterVal: JSON.stringify(updated),
     isSensitive: true,

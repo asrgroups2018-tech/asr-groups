@@ -6,10 +6,10 @@ hi
 1.ASR BUG FIXING server buying
 
 3.ippb post office balance checking
-4.quote preparation for server 
+
 
 6.g4s tcs
 
 8.key-vault 
-9.healthcare plan
+
  

@@ -7,6 +7,7 @@ import { FloatingPopover } from './FloatingPopover';
 export interface CustomSelectOption<T extends string = string> {
   value: T;
   label: string;
+  triggerLabel?: string;
   badge?: React.ReactNode;
   icon?: React.ReactNode;
   colorClass?: string;
@@ -110,7 +111,9 @@ export function CustomSelect<T extends string = string>({
       >
         <div className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
           {selectedOption.icon}
-          <span className={noTruncate ? 'break-words' : 'truncate'}>{selectedOption.label}</span>
+          <span className={noTruncate ? 'break-words' : 'truncate'}>
+            {selectedOption.triggerLabel ?? selectedOption.label}
+          </span>
           {selectedOption.badge}
         </div>
         <ChevronDown

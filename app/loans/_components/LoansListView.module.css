@@ -207,12 +207,31 @@
   top: 0;
   left: 0;
   right: 0;
-  height: 2px;
+  height: 2.5px;
+  transition: height 180ms ease-out, filter 180ms ease-out;
+}
+
+.kpiCard::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 220ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 @media (hover: hover) {
   .kpiCard:hover {
-    transform: translateY(-2px);
+    transform: translateY(-3px);
+  }
+
+  .kpiCard:hover::before {
+    filter: brightness(1.22);
+  }
+
+  .kpiCard:hover::after {
+    opacity: 1;
   }
 }
 
@@ -229,17 +248,29 @@
 .kpiMaroon::before {
   background: linear-gradient(90deg, #701a35, var(--gold-primary));
 }
+.kpiMaroon::after {
+  background: radial-gradient(circle at 82% 18%, rgba(197, 160, 89, 0.2), transparent 62%);
+}
 .kpiMaroon:hover {
-  border-color: rgba(112, 26, 53, 0.4);
-  box-shadow: 0 8px 20px rgba(112, 26, 53, 0.12);
+  border-color: rgba(197, 160, 89, 0.65);
+  box-shadow:
+    0 10px 26px rgba(112, 26, 53, 0.2),
+    0 0 18px rgba(197, 160, 89, 0.24),
+    inset 0 1px 0 rgba(238, 216, 161, 0.35);
 }
 :global(html[data-theme='dark']) .kpiMaroon {
   background: linear-gradient(145deg, rgba(169, 87, 121, 0.14) 0%, var(--surface) 76%);
   border-color: rgba(169, 87, 121, 0.32);
 }
+:global(html[data-theme='dark']) .kpiMaroon::after {
+  background: radial-gradient(circle at 82% 18%, rgba(226, 160, 186, 0.22), transparent 64%);
+}
 :global(html[data-theme='dark']) .kpiMaroon:hover {
-  border-color: rgba(226, 160, 186, 0.52);
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
+  border-color: rgba(238, 216, 161, 0.62);
+  box-shadow:
+    0 12px 28px rgba(112, 26, 53, 0.38),
+    0 0 22px rgba(226, 160, 186, 0.24),
+    inset 0 1px 0 rgba(238, 216, 161, 0.25);
 }
 
 .kpiIndigo {
@@ -250,17 +281,29 @@
 .kpiIndigo::before {
   background: linear-gradient(90deg, #4f46e5, #818cf8);
 }
+.kpiIndigo::after {
+  background: radial-gradient(circle at 82% 18%, rgba(99, 102, 241, 0.2), transparent 62%);
+}
 .kpiIndigo:hover {
-  border-color: rgba(99, 102, 241, 0.44);
-  box-shadow: 0 8px 20px rgba(79, 70, 229, 0.12);
+  border-color: rgba(99, 102, 241, 0.62);
+  box-shadow:
+    0 10px 26px rgba(79, 70, 229, 0.2),
+    0 0 18px rgba(129, 140, 248, 0.24),
+    inset 0 1px 0 rgba(199, 210, 254, 0.4);
 }
 :global(html[data-theme='dark']) .kpiIndigo {
   background: linear-gradient(145deg, rgba(99, 102, 241, 0.14) 0%, var(--surface) 76%);
   border-color: rgba(129, 140, 248, 0.3);
 }
+:global(html[data-theme='dark']) .kpiIndigo::after {
+  background: radial-gradient(circle at 82% 18%, rgba(129, 140, 248, 0.22), transparent 64%);
+}
 :global(html[data-theme='dark']) .kpiIndigo:hover {
-  border-color: rgba(165, 180, 252, 0.52);
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
+  border-color: rgba(165, 180, 252, 0.64);
+  box-shadow:
+    0 12px 28px rgba(79, 70, 229, 0.34),
+    0 0 22px rgba(129, 140, 248, 0.28),
+    inset 0 1px 0 rgba(199, 210, 254, 0.25);
 }
 
 .kpiAmber {
@@ -271,17 +314,29 @@
 .kpiAmber::before {
   background: linear-gradient(90deg, #d97706, #fbbf24);
 }
+.kpiAmber::after {
+  background: radial-gradient(circle at 82% 18%, rgba(245, 158, 11, 0.22), transparent 62%);
+}
 .kpiAmber:hover {
-  border-color: rgba(245, 158, 11, 0.48);
-  box-shadow: 0 8px 20px rgba(217, 119, 6, 0.12);
+  border-color: rgba(245, 158, 11, 0.68);
+  box-shadow:
+    0 10px 26px rgba(217, 119, 6, 0.2),
+    0 0 18px rgba(251, 191, 36, 0.26),
+    inset 0 1px 0 rgba(253, 230, 138, 0.45);
 }
 :global(html[data-theme='dark']) .kpiAmber {
   background: linear-gradient(145deg, rgba(245, 158, 11, 0.13) 0%, var(--surface) 76%);
   border-color: rgba(251, 191, 36, 0.3);
 }
+:global(html[data-theme='dark']) .kpiAmber::after {
+  background: radial-gradient(circle at 82% 18%, rgba(251, 191, 36, 0.22), transparent 64%);
+}
 :global(html[data-theme='dark']) .kpiAmber:hover {
-  border-color: rgba(252, 211, 77, 0.52);
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
+  border-color: rgba(252, 211, 77, 0.66);
+  box-shadow:
+    0 12px 28px rgba(217, 119, 6, 0.32),
+    0 0 22px rgba(251, 191, 36, 0.28),
+    inset 0 1px 0 rgba(253, 230, 138, 0.24);
 }
 
 .kpiEmerald {
@@ -292,17 +347,29 @@
 .kpiEmerald::before {
   background: linear-gradient(90deg, #059669, #34d399);
 }
+.kpiEmerald::after {
+  background: radial-gradient(circle at 82% 18%, rgba(16, 185, 129, 0.2), transparent 62%);
+}
 .kpiEmerald:hover {
-  border-color: rgba(16, 185, 129, 0.46);
-  box-shadow: 0 8px 20px rgba(5, 150, 105, 0.12);
+  border-color: rgba(16, 185, 129, 0.65);
+  box-shadow:
+    0 10px 26px rgba(5, 150, 105, 0.2),
+    0 0 18px rgba(52, 211, 153, 0.26),
+    inset 0 1px 0 rgba(167, 243, 208, 0.45);
 }
 :global(html[data-theme='dark']) .kpiEmerald {
   background: linear-gradient(145deg, rgba(16, 185, 129, 0.13) 0%, var(--surface) 76%);
   border-color: rgba(52, 211, 153, 0.3);
 }
+:global(html[data-theme='dark']) .kpiEmerald::after {
+  background: radial-gradient(circle at 82% 18%, rgba(52, 211, 153, 0.22), transparent 64%);
+}
 :global(html[data-theme='dark']) .kpiEmerald:hover {
-  border-color: rgba(110, 231, 183, 0.5);
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
+  border-color: rgba(110, 231, 183, 0.64);
+  box-shadow:
+    0 12px 28px rgba(5, 150, 105, 0.34),
+    0 0 22px rgba(52, 211, 153, 0.28),
+    inset 0 1px 0 rgba(167, 243, 208, 0.24);
 }
 
 .kpiRose {
@@ -313,17 +380,29 @@
 .kpiRose::before {
   background: linear-gradient(90deg, #e11d48, #fb7185);
 }
+.kpiRose::after {
+  background: radial-gradient(circle at 82% 18%, rgba(244, 63, 94, 0.2), transparent 62%);
+}
 .kpiRose:hover {
-  border-color: rgba(244, 63, 94, 0.46);
-  box-shadow: 0 8px 20px rgba(225, 29, 72, 0.12);
+  border-color: rgba(244, 63, 94, 0.64);
+  box-shadow:
+    0 10px 26px rgba(225, 29, 72, 0.2),
+    0 0 18px rgba(251, 113, 133, 0.26),
+    inset 0 1px 0 rgba(254, 205, 211, 0.42);
 }
 :global(html[data-theme='dark']) .kpiRose {
   background: linear-gradient(145deg, rgba(244, 63, 94, 0.13) 0%, var(--surface) 76%);
   border-color: rgba(251, 113, 133, 0.3);
 }
+:global(html[data-theme='dark']) .kpiRose::after {
+  background: radial-gradient(circle at 82% 18%, rgba(251, 113, 133, 0.22), transparent 64%);
+}
 :global(html[data-theme='dark']) .kpiRose:hover {
-  border-color: rgba(253, 164, 175, 0.5);
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
+  border-color: rgba(253, 164, 175, 0.64);
+  box-shadow:
+    0 12px 28px rgba(225, 29, 72, 0.34),
+    0 0 22px rgba(251, 113, 133, 0.28),
+    inset 0 1px 0 rgba(254, 205, 211, 0.24);
 }
 
 /* ── Desktop Excel Box Grid Table (Real <table>, Fixed 100% Width, Zero Horizontal Scroll) ── */

@@ -1,8 +1,9 @@
 'use client';
 
-import React from 'react';
-import { useRouter } from 'next/navigation';
+import React, { useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useApp } from '@/lib/store';
+import { Customer } from '@/lib/types';
 import {
   Users,
   MapPin,
@@ -10,13 +11,567 @@ import {
   ArrowUpRight,
   TrendingUp,
   ShieldCheck,
+  Wallet,
+  FileCheck2,
+  Calendar,
+  Edit3,
+  Save,
+  X,
+  Phone,
+  Landmark,
+  FileText,
+  CreditCard,
+  Loader2,
+  Home,
+  CheckCircle2,
+  Copy,
+  Check,
 } from 'lucide-react';
 import { StatusPill } from '@/components/ui/StatusPill';
 import { MoneyDisplay } from '@/components/ui/MoneyDisplay';
+import { CustomSelect } from '@/components/ui/CustomSelect';
 import { getDerivedLoanStatus } from '@/app/loans/_components/LoansListView';
+import { COUNTRY_CODE_OPTIONS, formatCustomerPhone } from './customerFields';
+import styles from './CustomersListView.module.css';
+
+interface CustomerProfileEditorProps {
+  customer: Customer;
+  onCancel: () => void;
+  onSaved: () => void;
+}
+
+type EditorSectionFilter = 'all' | 'identity' | 'banking' | 'notes';
+
+async function copyTextValue(text: string): Promise<boolean> {
+  if (!text) return false;
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fallback below
+    }
+  }
+  if (typeof document !== 'undefined') {
+    const el = document.createElement('textarea');
+    el.value = text;
+    el.setAttribute('readonly', '');
+    el.style.position = 'fixed';
+    el.style.opacity = '0';
+    document.body.appendChild(el);
+    el.select();
+    try {
+      return document.execCommand('copy');
+    } finally {
+      document.body.removeChild(el);
+    }
+  }
+  return false;
+}
+
+const CopyValueButton: React.FC<{
+  value?: string | number | null;
+  label: string;
+  compact?: boolean;
+}> = ({ value, label, compact = true }) => {
+  const { showToast } = useApp();
+  const [copied, setCopied] = useState(false);
+  const text = value === undefined || value === null ? '' : String(value).trim();
+
+  if (!text) return null;
+
+  const handleCopy = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const ok = await copyTextValue(text);
+    if (ok) {
+      setCopied(true);
+      showToast('Copied', `${label} copied to clipboard.`, 'success');
+      setTimeout(() => setCopied(false), 1600);
+    } else {
+      showToast('Copy Failed', `Unable to copy ${label}.`, 'warning');
+    }
+  };
+
+  if (!compact) {
+    return (
+      <button
+        type="button"
+        onClick={handleCopy}
+        className={`${styles.copySectionBtn} cursor-pointer shrink-0 ${
+          copied ? styles.copyIconBtnCopied : ''
+        }`}
+        title={`Copy ${label}`}
+        aria-label={`Copy ${label}`}
+      >
+        {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+        <span>{copied ? 'Copied' : 'Copy'}</span>
+      </button>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={handleCopy}
+      className={`${styles.copyIconBtn} cursor-pointer shrink-0 ${
+        copied ? styles.copyIconBtnCopied : ''
+      }`}
+      title={`Copy ${label}`}
+      aria-label={`Copy ${label}`}
+    >
+      {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+    </button>
+  );
+};
+
+const CustomerProfileEditor: React.FC<CustomerProfileEditorProps> = ({
+  customer,
+  onCancel,
+  onSaved,
+}) => {
+  const { updateCustomer, showToast } = useApp();
+
+  const [activeSection, setActiveSection] = useState<EditorSectionFilter>('all');
+  const [name, setName] = useState(customer.name || '');
+  const [place, setPlace] = useState(customer.place || '');
+  const [codeNo, setCodeNo] = useState(customer.codeNo || '');
+  const [phoneCountryCode, setPhoneCountryCode] = useState(customer.phoneCountryCode || '+91');
+  const [phone, setPhone] = useState(customer.phone || '');
+  const [address, setAddress] = useState(customer.address || '');
+  const [closingBalance, setClosingBalance] = useState(
+    customer.closingBalance !== undefined ? String(customer.closingBalance) : '0'
+  );
+
+  const [aadhaarNumber, setAadhaarNumber] = useState(customer.aadhaarNumber || '');
+  const [panNumber, setPanNumber] = useState(customer.panNumber || '');
+
+  const [bankAccountName, setBankAccountName] = useState(customer.bankAccountName || '');
+  const [bankName, setBankName] = useState(customer.bankName || '');
+  const [bankBranch, setBankBranch] = useState(customer.bankBranch || '');
+  const [bankAccountNumber, setBankAccountNumber] = useState(customer.bankAccountNumber || '');
+  const [ifscCode, setIfscCode] = useState(customer.ifscCode || '');
+  const [micrCode, setMicrCode] = useState(customer.micrCode || '');
+  const [upiId, setUpiId] = useState(customer.upiId || '');
+  const [notes, setNotes] = useState(customer.notes || '');
+  const [isSaving, setIsSaving] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim()) {
+      showToast('Validation Error', 'Customer / Client Name is required.', 'warning');
+      return;
+    }
+
+    const numericClosing = closingBalance.trim() === '' ? 0 : Number(closingBalance);
+    if (!Number.isFinite(numericClosing) || numericClosing < 0) {
+      showToast('Validation Error', 'Closing Balance must be zero or a positive number.', 'warning');
+      return;
+    }
+
+    setIsSaving(true);
+    try {
+      const updated = await updateCustomer(customer.id, {
+        name: name.trim(),
+        place: place.trim(),
+        codeNo: codeNo.trim(),
+        phoneCountryCode: phone.trim() ? phoneCountryCode : '',
+        phone: phone.trim(),
+        address: address.trim(),
+        closingBalance: numericClosing,
+        aadhaarNumber: aadhaarNumber.trim(),
+        panNumber: panNumber.trim().toUpperCase(),
+        bankAccountName: bankAccountName.trim(),
+        bankName: bankName.trim(),
+        bankBranch: bankBranch.trim(),
+        bankAccountNumber: bankAccountNumber.trim(),
+        ifscCode: ifscCode.trim().toUpperCase(),
+        micrCode: micrCode.trim(),
+        upiId: upiId.trim(),
+        notes: notes.trim(),
+      });
+
+      if (updated) {
+        onSaved();
+      }
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const showIdentity = activeSection === 'all' || activeSection === 'identity';
+  const showBanking = activeSection === 'all' || activeSection === 'banking';
+  const showNotes = activeSection === 'all' || activeSection === 'notes';
+
+  const sectionTabs: { id: EditorSectionFilter; label: string }[] = [
+    { id: 'all', label: 'All Fields' },
+    { id: 'identity', label: 'Identity & KYC' },
+    { id: 'banking', label: 'Bank & UPI' },
+    { id: 'notes', label: 'Notes' },
+  ];
+
+  return (
+    <form
+      onSubmit={handleSubmit}
+      className={`${styles.customersSurface} rounded-2xl p-3.5 sm:p-5 space-y-3.5 animate-in fade-in duration-150`}
+    >
+      {/* Compact Workspace Toolbar */}
+      <div className={`flex flex-col md:flex-row md:items-center justify-between gap-2.5 pb-3 border-b ${styles.detailDivider}`}>
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <h2 className="text-sm sm:text-base font-bold text-slate-950 font-serif flex items-center gap-1.5">
+              <Edit3 className="w-4 h-4 text-[#C5A059] shrink-0" />
+              <span>Edit Customer Profile</span>
+            </h2>
+            <span className={styles.detailBadgeGold}>
+              <CheckCircle2 className="w-3 h-3" />
+              <span>Only Name Required</span>
+            </span>
+          </div>
+          <p className="text-[11px] text-slate-500 mt-0.5">
+            Fast entry layout — fill only what you need and save directly to the database.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between md:justify-end gap-2 shrink-0">
+          <div className={styles.detailSectionTabGroup} role="tablist" aria-label="Filter editor sections">
+            {sectionTabs.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={activeSection === tab.id}
+                onClick={() => setActiveSection(tab.id)}
+                className={`${styles.detailSectionTab} cursor-pointer ${
+                  activeSection === tab.id ? styles.detailSectionTabActive : ''
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="hidden sm:flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onCancel}
+              disabled={isSaving}
+              className={`${styles.actionBtnSecondary} px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50`}
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Cancel</span>
+            </button>
+            <button
+              type="submit"
+              disabled={isSaving}
+              className={`${styles.actionBtnPrimary} px-3.5 py-1.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50`}
+            >
+              {isSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+              <span>{isSaving ? 'Saving...' : 'Save'}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Compact Two-Column Bento Grid on Desktop / Clean Stacked Sub-Cards on Mobile */}
+      <div className={activeSection === 'all' ? styles.detailEditorBentoGrid : 'space-y-3'}>
+        {/* Left Column: Identity & Address + KYC */}
+        {(showIdentity || activeSection === 'banking') && showIdentity && (
+          <div className="space-y-3 min-w-0">
+            {/* Identity & Contact Sub-Card */}
+            <div className={styles.detailSubCard}>
+              <div className={styles.detailSubSectionTitle}>
+                <span className="inline-flex items-center gap-1.5">
+                  <Users className="w-3.5 h-3.5 text-[#C5A059]" />
+                  <span>Identity, Mobile &amp; Address</span>
+                </span>
+                <span className="text-[9px] font-normal opacity-75 normal-case">Core info</span>
+              </div>
+
+              <div className="space-y-2.5">
+                <div className={styles.detailFormGrid3}>
+                  <div>
+                    <label className={styles.compactLabel}>
+                      Client Name <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      required
+                      placeholder="Borrower or company"
+                      className={`${styles.searchInput} ${styles.compactInput} font-semibold`}
+                    />
+                  </div>
+
+                  <div>
+                    <label className={styles.compactLabel}>Code No</label>
+                    <input
+                      type="text"
+                      value={codeNo}
+                      onChange={(e) => setCodeNo(e.target.value)}
+                      placeholder="e.g. TN-101"
+                      className={`${styles.searchInput} ${styles.compactInput} font-mono`}
+                    />
+                  </div>
+
+                  <div>
+                    <label className={styles.compactLabel}>Place / City</label>
+                    <input
+                      type="text"
+                      value={place}
+                      onChange={(e) => setPlace(e.target.value)}
+                      placeholder="e.g. CHENNAI"
+                      className={`${styles.searchInput} ${styles.compactInput}`}
+                    />
+                  </div>
+                </div>
+
+                <div className={styles.detailRowContact}>
+                  <div>
+                    <label className={styles.compactLabel}>Mobile Number</label>
+                    <div className={styles.detailPhoneSplit}>
+                      <CustomSelect
+                        value={phoneCountryCode}
+                        options={COUNTRY_CODE_OPTIONS}
+                        onChange={setPhoneCountryCode}
+                        size="sm"
+                        className="w-full"
+                        buttonClassName="h-9 px-2 rounded-[0.625rem] text-xs font-mono"
+                        menuClassName="min-w-[195px]"
+                        aria-label="Country code"
+                      />
+                      <input
+                        type="tel"
+                        inputMode="tel"
+                        value={phone}
+                        onChange={(e) => setPhone(e.target.value)}
+                        placeholder="98765 43210"
+                        className={`${styles.searchInput} ${styles.compactInput} font-mono`}
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className={styles.compactLabel}>Closing Balance (₹)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      inputMode="decimal"
+                      value={closingBalance}
+                      onChange={(e) => setClosingBalance(e.target.value)}
+                      placeholder="0"
+                      className={`${styles.searchInput} ${styles.compactInput} font-mono`}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className={styles.compactLabel}>Full Address</label>
+                  <textarea
+                    rows={2}
+                    value={address}
+                    onChange={(e) => setAddress(e.target.value)}
+                    placeholder="Door No, Street, Area, Landmark, Pincode..."
+                    className={`${styles.searchInput} ${styles.compactTextarea}`}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* KYC Sub-Card */}
+            <div className={styles.detailSubCard}>
+              <div className={styles.detailSubSectionTitle}>
+                <span className="inline-flex items-center gap-1.5">
+                  <CreditCard className="w-3.5 h-3.5 text-[#C5A059]" />
+                  <span>KYC Documents</span>
+                </span>
+                <span className="text-[9px] font-normal opacity-75 normal-case">Optional</span>
+              </div>
+
+              <div className={styles.detailFormGrid2}>
+                <div>
+                  <label className={styles.compactLabel}>Aadhaar Number</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={aadhaarNumber}
+                    onChange={(e) => setAadhaarNumber(e.target.value)}
+                    placeholder="1234 5678 9012"
+                    className={`${styles.searchInput} ${styles.compactInput} font-mono`}
+                  />
+                </div>
+
+                <div>
+                  <label className={styles.compactLabel}>PAN Card Number</label>
+                  <input
+                    type="text"
+                    value={panNumber}
+                    onChange={(e) => setPanNumber(e.target.value.toUpperCase())}
+                    placeholder="ABCDE1234F"
+                    className={`${styles.searchInput} ${styles.compactInput} font-mono uppercase`}
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Right Column: Bank & UPI + Notes */}
+        {(showBanking || showNotes) && (
+          <div className="space-y-3 min-w-0">
+            {showBanking && (
+              <div className={styles.detailSubCard}>
+                <div className={styles.detailSubSectionTitle}>
+                  <span className="inline-flex items-center gap-1.5">
+                    <Landmark className="w-3.5 h-3.5 text-[#C5A059]" />
+                    <span>Bank Account &amp; UPI Details</span>
+                  </span>
+                  <span className="text-[9px] font-normal opacity-75 normal-case">Optional</span>
+                </div>
+
+                <div className="space-y-3">
+                  <div className={styles.detailFormGrid2}>
+                    <div>
+                      <label className={styles.compactLabel}>Account Holder Name</label>
+                      <input
+                        type="text"
+                        value={bankAccountName}
+                        onChange={(e) => setBankAccountName(e.target.value)}
+                        placeholder="Name on bank passbook"
+                        className={`${styles.searchInput} ${styles.compactInput}`}
+                      />
+                    </div>
+
+                    <div>
+                      <label className={styles.compactLabel}>Bank Name</label>
+                      <input
+                        type="text"
+                        value={bankName}
+                        onChange={(e) => setBankName(e.target.value)}
+                        placeholder="e.g. HDFC Bank, SBI"
+                        className={`${styles.searchInput} ${styles.compactInput}`}
+                      />
+                    </div>
+                  </div>
+
+                  <div className={styles.detailFormGrid2}>
+                    <div>
+                      <label className={styles.compactLabel}>Branch Name</label>
+                      <input
+                        type="text"
+                        value={bankBranch}
+                        onChange={(e) => setBankBranch(e.target.value)}
+                        placeholder="e.g. T. Nagar Branch"
+                        className={`${styles.searchInput} ${styles.compactInput}`}
+                      />
+                    </div>
+
+                    <div>
+                      <label className={styles.compactLabel}>Bank Account Number</label>
+                      <input
+                        type="text"
+                        value={bankAccountNumber}
+                        onChange={(e) => setBankAccountNumber(e.target.value)}
+                        placeholder="Account number"
+                        className={`${styles.searchInput} ${styles.compactInput} font-mono`}
+                      />
+                    </div>
+                  </div>
+
+                  <div className={styles.detailFormGrid2}>
+                    <div>
+                      <label className={styles.compactLabel}>IFSC Code</label>
+                      <input
+                        type="text"
+                        value={ifscCode}
+                        onChange={(e) => setIfscCode(e.target.value.toUpperCase())}
+                        placeholder="e.g. HDFC0001234"
+                        className={`${styles.searchInput} ${styles.compactInput} font-mono uppercase`}
+                      />
+                    </div>
+
+                    <div>
+                      <label className={styles.compactLabel}>MICR Code</label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={micrCode}
+                        onChange={(e) => setMicrCode(e.target.value)}
+                        placeholder="e.g. 600240002"
+                        className={`${styles.searchInput} ${styles.compactInput} font-mono`}
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className={styles.compactLabel}>UPI ID</label>
+                    <input
+                      type="text"
+                      value={upiId}
+                      onChange={(e) => setUpiId(e.target.value)}
+                      placeholder="e.g. customer@okicici or 9876543210@ybl"
+                      className={`${styles.searchInput} ${styles.compactInput} font-mono`}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {showNotes && (
+              <div className={styles.detailSubCard}>
+                <div className={styles.detailSubSectionTitle}>
+                  <span className="inline-flex items-center gap-1.5">
+                    <FileText className="w-3.5 h-3.5 text-[#C5A059]" />
+                    <span>Notes &amp; Remarks</span>
+                  </span>
+                  <span className="text-[9px] font-normal opacity-75 normal-case">Optional</span>
+                </div>
+
+                <textarea
+                  rows={2}
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="Guarantor info, collection reminders, reference notes..."
+                  className={`${styles.searchInput} ${styles.compactTextarea}`}
+                />
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Crisp Footer Save Bar (Sticky on Mobile for 1-Tap Saving) */}
+      <div className={styles.detailStickyFooter}>
+        <span className="text-[11px] font-mono text-slate-500 hidden sm:inline">
+          Changes persist directly to database upon saving.
+        </span>
+        <div className="flex items-center justify-end gap-2 w-full sm:w-auto">
+          <button
+            type="button"
+            onClick={onCancel}
+            disabled={isSaving}
+            className={`${styles.actionBtnSecondary} flex-1 sm:flex-none px-4 py-2 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-50 justify-center`}
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={isSaving}
+            className={`${styles.actionBtnPrimary} flex-[1.5] sm:flex-none px-5 py-2 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50`}
+          >
+            {isSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+            <span>{isSaving ? 'Saving...' : 'Save & Update Profile'}</span>
+          </button>
+        </div>
+      </div>
+    </form>
+  );
+};
 
 export const CustomerDetailsView: React.FC<{ customerId?: string }> = ({ customerId: routeCustomerId }) => {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const {
     customers,
     selectedCustomerId,
@@ -27,12 +582,16 @@ export const CustomerDetailsView: React.FC<{ customerId?: string }> = ({ custome
     isLoading,
   } = useApp();
 
+  const [manualEditState, setManualEditState] = useState<boolean | null>(null);
+  const queryWantsEdit = searchParams.get('edit') === '1';
+  const isEditing = manualEditState !== null ? manualEditState : queryWantsEdit;
+
   const rawCustomerId = routeCustomerId ?? selectedCustomerId ?? '';
   let decodedCustomerId = String(rawCustomerId);
   try {
     decodedCustomerId = decodeURIComponent(decodedCustomerId);
   } catch {
-    // Keep the original ID if the route contains a literal percent sign.
+    // Keep original value if malformed percent escape is in route.
   }
   const cleanSelectedId = decodedCustomerId.trim().toLowerCase();
   const customer = customers.find(
@@ -45,27 +604,28 @@ export const CustomerDetailsView: React.FC<{ customerId?: string }> = ({ custome
   if (!customer) {
     if (isLoading) {
       return (
-        <div className="space-y-6 animate-pulse">
-          <div className="h-24 bg-slate-200 rounded-2xl w-full" />
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="h-28 bg-slate-200 rounded-xl" />
-            <div className="h-28 bg-slate-200 rounded-xl" />
-            <div className="h-28 bg-slate-200 rounded-xl" />
+        <div className="space-y-4">
+          <div className={`${styles.shimmerBlock} h-20 rounded-2xl w-full`} />
+          <div className={styles.detailKpiGrid}>
+            <div className={`${styles.shimmerBlock} h-20 rounded-2xl`} />
+            <div className={`${styles.shimmerBlock} h-20 rounded-2xl`} />
+            <div className={`${styles.shimmerBlock} h-20 rounded-2xl`} />
           </div>
-          <div className="h-64 bg-slate-200 rounded-2xl w-full" />
+          <div className={`${styles.shimmerBlock} h-64 rounded-2xl w-full`} />
         </div>
       );
     }
     return (
-      <div className="p-8 text-center bg-white rounded-2xl border border-slate-200 shadow-sm">
-        <Users className="w-10 h-10 text-slate-300 mx-auto mb-2" />
-        <h3 className="text-sm font-bold text-slate-800">Customer Not Found</h3>
+      <div className={`${styles.customersSurface} p-8 text-center rounded-2xl`}>
+        <Users className="w-10 h-10 text-slate-400 mx-auto mb-2" />
+        <h3 className="text-sm font-bold text-slate-900">Customer Not Found</h3>
         <button
+          type="button"
           onClick={() => {
             setSelectedCustomerId(null);
             router.push('/customers');
           }}
-          className="mt-3 px-4 py-1.5 text-xs font-bold text-white bg-[#701A35] rounded-xl cursor-pointer"
+          className={`${styles.actionBtnPrimary} mt-3 px-4 py-2 text-xs font-extrabold rounded-xl cursor-pointer`}
         >
           Return to Customers
         </button>
@@ -73,208 +633,516 @@ export const CustomerDetailsView: React.FC<{ customerId?: string }> = ({ custome
     );
   }
 
-  // All loans for this customer
   const customerLoans = loans.filter((l) => l.customerId === customer.id);
+  const totalBorrowed =
+    customerLoans.reduce((sum, l) => sum + (Number(l.totalAmount) || 0), 0) || customer.totalBorrowed || 0;
+  const totalEmis = customerLoans.reduce(
+    (sum, l) => sum + (l.installments?.length || l.installmentCount || 0),
+    0
+  );
+  const formattedPhone = formatCustomerPhone(customer);
+  const bankBranchCombined = [customer.bankName, customer.bankBranch].filter(Boolean).join(' · ');
+  const ifscMicrCombined = [customer.ifscCode, customer.micrCode].filter(Boolean).join(' / ');
 
-  const totalBorrowed = customerLoans.reduce((sum, l) => sum + (l.totalAmount || 0), 0) || customer.totalBorrowed || 0;
+  const identityCopyText = [
+    `Client Name: ${customer.name}`,
+    customer.codeNo ? `Code No: ${customer.codeNo}` : '',
+    formattedPhone ? `Mobile: ${formattedPhone}` : '',
+    customer.place ? `Place: ${customer.place}` : '',
+    `Closing Balance: ₹${customer.closingBalance || 0}`,
+    customer.address ? `Address: ${customer.address}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const bankingCopyText = [
+    customer.bankAccountName ? `Account Holder: ${customer.bankAccountName}` : '',
+    customer.bankName ? `Bank Name: ${customer.bankName}` : '',
+    customer.bankBranch ? `Branch: ${customer.bankBranch}` : '',
+    customer.bankAccountNumber ? `Account Number: ${customer.bankAccountNumber}` : '',
+    customer.ifscCode ? `IFSC: ${customer.ifscCode}` : '',
+    customer.micrCode ? `MICR: ${customer.micrCode}` : '',
+    customer.upiId ? `UPI ID: ${customer.upiId}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const kycNotesCopyText = [
+    customer.aadhaarNumber ? `Aadhaar No: ${customer.aadhaarNumber}` : '',
+    customer.panNumber ? `PAN Card: ${customer.panNumber}` : '',
+    customer.notes ? `Notes: ${customer.notes}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const allProfileCopyText = [identityCopyText, bankingCopyText, kycNotesCopyText]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const handleOpenLoan = (loanId: string) => {
+    setSelectedLoanId(loanId);
+    setActiveMainTab('loans');
+    router.push(`/loans/${loanId}`);
+  };
+
+  const exitEditMode = () => {
+    setManualEditState(false);
+    if (queryWantsEdit) {
+      router.replace(`/customers/${customer.id}`);
+    }
+  };
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-200">
-      {/* ─── Top Header & Back Button ─── */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
-        <div className="flex items-center gap-3">
+    <div className={`${styles.customersPage} space-y-3 sm:space-y-4`}>
+      {/* ─── Compact Executive Header ─── */}
+      <div className={`${styles.customersHeader} p-3 sm:px-5 sm:py-3.5 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3`}>
+        <div className={styles.headerAccent} />
+        <div className="flex items-center gap-2.5 sm:gap-3 pl-2 min-w-0">
           <button
+            type="button"
             onClick={() => {
               setSelectedCustomerId(null);
               router.push('/customers');
             }}
-            className="p-2 rounded-xl text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer border border-slate-200 shadow-2xs"
+            className={`${styles.actionBtnSecondary} p-2 rounded-xl cursor-pointer shrink-0`}
             title="Back to Customers List"
+            aria-label="Back to Customers List"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-xl font-bold text-slate-950 font-serif">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+              <h1 className="text-base sm:text-lg font-bold text-slate-950 font-serif break-words leading-tight">
                 {customer.name}
               </h1>
-              <span className="text-xs font-mono px-2 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200 font-bold">
-                {customer.id}
-              </span>
+              {customer.codeNo && (
+                <span className="text-[10px] sm:text-[11px] font-mono px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 font-bold">
+                  {customer.codeNo}
+                </span>
+              )}
             </div>
-            <p className="text-xs text-slate-600 font-medium mt-0.5">
-              Client Profile · Location: <strong className="text-slate-800">{customer.place || 'CHENNAI'}</strong>
+            <p className="text-[11px] text-slate-500 font-medium mt-0.5 flex items-center gap-2 flex-wrap">
+              <span className="inline-flex items-center gap-1">
+                <MapPin className="w-3 h-3 text-[#C5A059]" />
+                <strong className="text-slate-800">{customer.place || 'CHENNAI'}</strong>
+              </span>
+              {formattedPhone && (
+                <>
+                  <span>·</span>
+                  <span className="inline-flex items-center gap-1 font-mono">
+                    <Phone className="w-3 h-3 text-[#C5A059]" />
+                    <strong className="text-slate-800">{formattedPhone}</strong>
+                  </span>
+                </>
+              )}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-mono font-bold text-emerald-800 bg-emerald-50 border border-emerald-300 px-3 py-1 rounded-full">
-            Active Client Account
+        <div className="flex items-center gap-2 pl-2 sm:pl-0 shrink-0 flex-wrap">
+          {!isEditing && (
+            <button
+              type="button"
+              onClick={() => setManualEditState(true)}
+              className={`${styles.actionBtnPrimary} px-3.5 py-1.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer`}
+            >
+              <Edit3 className="w-3.5 h-3.5" />
+              <span>Edit Profile</span>
+            </button>
+          )}
+          <span className="text-[10px] sm:text-[11px] font-mono font-bold text-emerald-800 bg-emerald-50 border border-emerald-300 px-2.5 py-1 rounded-full">
+            Active Client
           </span>
         </div>
       </div>
 
-      {/* ─── 3 High-Impact KPI Badges ─── */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-        <div className="bg-gradient-to-br from-[#701A35]/12 via-[#FAF8F5] to-white p-4.5 rounded-2xl border-2 border-[#701A35]/30 shadow-sm hover:border-[#701A35]/50 transition-all">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-[#701A35] font-mono block">
-            Total Loan Portfolio
-          </span>
-          <div className="mt-1.5">
-            <MoneyDisplay
-              amount={totalBorrowed}
-              size="xl"
-              amountClassName="text-[#701A35] font-black text-2xl block tracking-tight"
-            />
+      {/* ─── Compact 3-Column Metrics Strip (1 Row on Mobile & Desktop) ─── */}
+      <div className={styles.detailKpiGrid}>
+        <div className={`${styles.kpiCard} ${styles.kpiMaroon} ${styles.detailKpiCompact}`}>
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-[#701A35] font-mono leading-tight">
+              Portfolio
+            </span>
+            <div className="hidden sm:flex w-6 h-6 rounded-lg bg-[#701A35]/10 text-[#701A35] items-center justify-center shrink-0">
+              <Wallet className="w-3.5 h-3.5" />
+            </div>
           </div>
-          <span className="text-[11px] text-slate-600 font-medium mt-1 block">
-            Total borrowed facility amount
-          </span>
+          <MoneyDisplay
+            amount={totalBorrowed}
+            size="lg"
+            amountClassName="text-[#701A35] font-black text-sm sm:text-xl leading-none tracking-tight"
+          />
+          <div className={`${styles.kpiFooter} hidden sm:block text-[10px] text-slate-600 font-medium`}>
+            Total borrowed facility
+          </div>
         </div>
 
-        <div className="bg-gradient-to-br from-rose-100/90 via-rose-50 to-white p-4.5 rounded-2xl border-2 border-rose-300 shadow-sm hover:border-rose-400 transition-all">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-rose-900 font-mono block">
-            Active Loans
-          </span>
-          <div className="mt-1.5">
-            <span className="text-2xl font-black text-[#701A35] font-mono block tracking-tight">
-              {customerLoans.length} Loans
+        <div className={`${styles.kpiCard} ${styles.kpiGold} ${styles.detailKpiCompact}`}>
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-amber-900 font-mono leading-tight">
+              Active Loans
             </span>
+            <div className="hidden sm:flex w-6 h-6 rounded-lg bg-amber-100 text-amber-800 items-center justify-center shrink-0">
+              <FileCheck2 className="w-3.5 h-3.5" />
+            </div>
           </div>
-          <span className="text-[11px] text-rose-800 font-bold mt-1 block">
-            Active borrower contracts
-          </span>
+          <div className="flex items-baseline gap-1">
+            <span className="text-sm sm:text-xl font-black text-amber-800 font-mono leading-none tracking-tight tabular-nums">
+              {customerLoans.length}
+            </span>
+            <span className="text-[10px] sm:text-xs font-bold text-amber-900">Loans</span>
+          </div>
+          <div className={`${styles.kpiFooter} hidden sm:block text-[10px] text-amber-800 font-semibold`}>
+            Active contracts
+          </div>
         </div>
 
-        <div className="bg-gradient-to-br from-emerald-100/90 via-emerald-50 to-white p-4.5 rounded-2xl border-2 border-emerald-300 shadow-sm hover:border-emerald-400 transition-all">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-900 font-mono block">
-            Total EMIs
-          </span>
-          <div className="mt-1.5">
-            <span className="text-2xl font-black text-emerald-700 font-mono block tracking-tight">
-              {customerLoans.reduce((sum, l) => sum + (l.installments?.length || l.installmentCount || 0), 0)} EMIs
+        <div className={`${styles.kpiCard} ${styles.kpiEmerald} ${styles.detailKpiCompact}`}>
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-emerald-900 font-mono leading-tight">
+              Total EMIs
             </span>
+            <div className="hidden sm:flex w-6 h-6 rounded-lg bg-emerald-100 text-emerald-700 items-center justify-center shrink-0">
+              <Calendar className="w-3.5 h-3.5" />
+            </div>
           </div>
-          <span className="text-[11px] text-emerald-800 font-bold mt-1 block">
-            Scheduled loan installments
-          </span>
+          <div className="flex items-baseline gap-1">
+            <span className="text-sm sm:text-xl font-black text-emerald-700 font-mono leading-none tracking-tight tabular-nums">
+              {totalEmis}
+            </span>
+            <span className="text-[10px] sm:text-xs font-bold text-emerald-800">EMIs</span>
+          </div>
+          <div className={`${styles.kpiFooter} hidden sm:block text-[10px] text-emerald-800 font-semibold`}>
+            Scheduled installments
+          </div>
         </div>
       </div>
 
-      {/* ─── Profile & Loans History ─── */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left: Contact Info */}
-        <div className="lg:col-span-4 bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-4">
-          <h2 className="text-xs font-bold text-slate-900 uppercase tracking-wider font-mono pb-2 border-b border-slate-200">
-            Client Profile
-          </h2>
-
-          <div className="space-y-3 text-xs">
-            <div>
-              <span className="text-slate-400 text-[11px] block font-mono">Client Name</span>
-              <span className="text-slate-900 font-semibold block mt-0.5">{customer.name}</span>
-            </div>
-
-            <div>
-              <span className="text-slate-400 text-[11px] block font-mono">Place / City</span>
-              <div className="flex items-center gap-1.5 mt-0.5 text-slate-800">
-                <MapPin className="w-3.5 h-3.5 text-slate-400" />
-                <span>{customer.place || '—'}</span>
-              </div>
-            </div>
-
-            <div className="border-t border-slate-100 pt-3">
-              <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1 text-xs">
-                <span className="text-[11px] font-bold text-[#701A35] flex items-center gap-1">
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  <span>Verified Borrower Profile</span>
+      {/* ─── Main Workspace: Inline Compact Editor OR Left-to-Right Profile Bento + Full-Width Loans Portfolio ─── */}
+      {isEditing ? (
+        <CustomerProfileEditor
+          key={`edit-${customer.id}`}
+          customer={customer}
+          onCancel={exitEditMode}
+          onSaved={exitEditMode}
+        />
+      ) : (
+        <div className={styles.detailViewGrid}>
+          {/* Full-Width Left-to-Right Client Profile, KYC, Bank & Notes Bento */}
+          <div className={`${styles.customersSurface} rounded-2xl p-3.5 sm:p-4 space-y-3`}>
+            <div className={`flex flex-wrap items-center justify-between pb-2.5 border-b ${styles.detailDivider} gap-2`}>
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <h2 className="text-[11px] sm:text-xs font-bold text-slate-900 uppercase tracking-wider font-mono leading-snug">
+                  Client Profile &amp; Banking Details
+                </h2>
+                <span className="inline-flex items-center gap-1 text-[10px] text-emerald-600 font-bold shrink-0">
+                  <ShieldCheck className="w-3 h-3" /> Verified
                 </span>
-                <p className="text-[11px] text-slate-500">
-                  Synchronized with official client registry.
-                </p>
+              </div>
+              <CopyValueButton
+                value={allProfileCopyText}
+                label="All Profile & Banking Details"
+                compact={false}
+              />
+            </div>
+
+            <div className={styles.detailProfileBento3}>
+              {/* Column 1: Identity & Contact */}
+              <div className={styles.detailSubCard}>
+                <div className={styles.detailSubSectionTitle}>
+                  <span className="inline-flex items-center gap-1.5">
+                    <Users className="w-3.5 h-3.5 text-[#C5A059]" />
+                    <span>Identity &amp; Contact</span>
+                  </span>
+                  <CopyValueButton value={identityCopyText} label="Identity & Contact" compact={false} />
+                </div>
+
+                <div className="grid grid-cols-2 gap-x-3 gap-y-2.5 text-xs">
+                  <div className="min-w-0">
+                    <span className={styles.compactLabel}>Client Name</span>
+                    <div className="flex items-start justify-between gap-1.5">
+                      <span className="text-slate-900 font-bold text-xs sm:text-sm break-words min-w-0">
+                        {customer.name}
+                      </span>
+                      <CopyValueButton value={customer.name} label="Client Name" />
+                    </div>
+                  </div>
+
+                  <div className="min-w-0">
+                    <span className={styles.compactLabel}>Mobile Number</span>
+                    <div className="flex items-start justify-between gap-1.5">
+                      <span className="text-slate-800 font-mono font-semibold flex items-start gap-1 min-w-0">
+                        <Phone className="w-3 h-3 text-[#C5A059] shrink-0 mt-0.5" />
+                        <span className="break-all">{formattedPhone || '—'}</span>
+                      </span>
+                      <CopyValueButton value={formattedPhone} label="Mobile Number" />
+                    </div>
+                  </div>
+
+                  <div className="min-w-0">
+                    <span className={styles.compactLabel}>Place / City</span>
+                    <div className="flex items-start justify-between gap-1.5">
+                      <div className="flex items-start gap-1 text-slate-800 font-medium min-w-0">
+                        <MapPin className="w-3 h-3 text-[#C5A059] shrink-0 mt-0.5" />
+                        <span className="break-words">{customer.place || '—'}</span>
+                      </div>
+                      <CopyValueButton value={customer.place} label="Place / City" />
+                    </div>
+                  </div>
+
+                  <div className="min-w-0">
+                    <span className={styles.compactLabel}>Closing Balance</span>
+                    <div className="flex items-center justify-between gap-1.5">
+                      <MoneyDisplay
+                        amount={customer.closingBalance || 0}
+                        size="sm"
+                        amountClassName="text-[#245B9B] font-bold block"
+                      />
+                      <CopyValueButton
+                        value={String(customer.closingBalance || 0)}
+                        label="Closing Balance"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="col-span-2 min-w-0">
+                    <span className={styles.compactLabel}>Address</span>
+                    <div className="flex items-start justify-between gap-1.5 text-slate-700 leading-snug">
+                      <div className="flex items-start gap-1.5 min-w-0">
+                        <Home className="w-3 h-3 text-[#C5A059] shrink-0 mt-0.5" />
+                        <span className="whitespace-pre-line break-words">{customer.address || '—'}</span>
+                      </div>
+                      <CopyValueButton value={customer.address} label="Address" />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Column 2: Bank Account & UPI */}
+              <div className={styles.detailSubCard}>
+                <div className={styles.detailSubSectionTitle}>
+                  <span className="inline-flex items-center gap-1.5">
+                    <Landmark className="w-3.5 h-3.5 text-[#C5A059]" />
+                    <span>Bank Account &amp; UPI</span>
+                  </span>
+                  <CopyValueButton value={bankingCopyText} label="Bank Account & UPI" compact={false} />
+                </div>
+                <div className="grid grid-cols-2 gap-x-3 gap-y-2.5 text-xs">
+                  <div className="min-w-0">
+                    <span className={styles.compactLabel}>Account Holder</span>
+                    <div className="flex items-start justify-between gap-1.5">
+                      <span className="font-semibold text-slate-900 break-words min-w-0">
+                        {customer.bankAccountName || '—'}
+                      </span>
+                      <CopyValueButton value={customer.bankAccountName} label="Account Holder" />
+                    </div>
+                  </div>
+                  <div className="min-w-0">
+                    <span className={styles.compactLabel}>Bank &amp; Branch</span>
+                    <div className="flex items-start justify-between gap-1.5">
+                      <span className="font-semibold text-slate-900 break-words min-w-0">
+                        {bankBranchCombined || '—'}
+                      </span>
+                      <CopyValueButton value={bankBranchCombined} label="Bank & Branch" />
+                    </div>
+                  </div>
+                  <div className="min-w-0">
+                    <span className={styles.compactLabel}>Account Number</span>
+                    <div className="flex items-start justify-between gap-1.5">
+                      <span className="font-mono font-semibold text-slate-900 break-all min-w-0">
+                        {customer.bankAccountNumber || '—'}
+                      </span>
+                      <CopyValueButton value={customer.bankAccountNumber} label="Account Number" />
+                    </div>
+                  </div>
+                  <div className="min-w-0">
+                    <span className={styles.compactLabel}>IFSC / MICR</span>
+                    <div className="flex items-start justify-between gap-1.5">
+                      <span className="font-mono font-semibold text-slate-900 break-words min-w-0">
+                        {ifscMicrCombined || '—'}
+                      </span>
+                      <CopyValueButton value={ifscMicrCombined} label="IFSC / MICR" />
+                    </div>
+                  </div>
+                  <div className="col-span-2 min-w-0">
+                    <span className={styles.compactLabel}>UPI ID</span>
+                    <div className="flex items-start justify-between gap-1.5">
+                      <span className="font-mono font-semibold text-slate-900 break-all min-w-0">
+                        {customer.upiId || '—'}
+                      </span>
+                      <CopyValueButton value={customer.upiId} label="UPI ID" />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Column 3: KYC Identity & Notes */}
+              <div className={`${styles.detailSubCard} sm:col-span-2 lg:col-span-1 flex flex-col justify-between gap-2.5`}>
+                <div>
+                  <div className={styles.detailSubSectionTitle}>
+                    <span className="inline-flex items-center gap-1.5">
+                      <CreditCard className="w-3.5 h-3.5 text-[#C5A059]" />
+                      <span>KYC &amp; Notes</span>
+                    </span>
+                    <CopyValueButton value={kycNotesCopyText} label="KYC & Notes" compact={false} />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2.5 text-xs mb-2.5">
+                    <div className="min-w-0">
+                      <span className={styles.compactLabel}>Aadhaar No</span>
+                      <div className="flex items-start justify-between gap-1.5">
+                        <span className="font-mono font-semibold text-slate-900 break-all min-w-0">
+                          {customer.aadhaarNumber || '—'}
+                        </span>
+                        <CopyValueButton value={customer.aadhaarNumber} label="Aadhaar Number" />
+                      </div>
+                    </div>
+                    <div className="min-w-0">
+                      <span className={styles.compactLabel}>PAN Card</span>
+                      <div className="flex items-start justify-between gap-1.5">
+                        <span className="font-mono font-semibold text-slate-900 uppercase min-w-0 break-all">
+                          {customer.panNumber || '—'}
+                        </span>
+                        <CopyValueButton value={customer.panNumber} label="PAN Card" />
+                      </div>
+                    </div>
+                  </div>
+                  <div className={`min-w-0 pt-2 border-t ${styles.detailDivider}`}>
+                    <div className="flex items-center justify-between gap-1.5 mb-0.5">
+                      <span className={styles.compactLabel}>Notes &amp; Remarks</span>
+                      <CopyValueButton value={customer.notes} label="Notes" />
+                    </div>
+                    <p className="text-xs text-slate-700 whitespace-pre-line leading-snug break-words">
+                      {customer.notes || 'No notes recorded.'}
+                    </p>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
-        </div>
 
-        {/* Right: Loans Table */}
-        <div className="lg:col-span-8 bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-4">
-          <div className="flex items-center justify-between pb-2 border-b border-slate-200">
-            <div>
-              <h2 className="text-base font-bold text-slate-950 font-serif">
-                Loans Portfolio
-              </h2>
-              <p className="text-xs text-slate-600 font-medium mt-0.5">
-                All facilities associated with {customer.name}
-              </p>
+          {/* Full-Width Loans Portfolio Below */}
+          <div className={`${styles.customersSurface} rounded-2xl p-3.5 sm:p-4 space-y-3`}>
+            <div className={`flex items-center justify-between pb-2 border-b ${styles.detailDivider} gap-2`}>
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <h2 className="text-sm sm:text-base font-bold text-slate-950 font-serif">
+                  Loans Portfolio
+                </h2>
+                <span className="text-[11px] text-slate-500 font-medium hidden sm:inline">
+                  · All facilities associated with {customer.name}
+                </span>
+              </div>
+              <span className="text-[11px] font-mono font-bold text-slate-700 bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200 shrink-0">
+                {customerLoans.length} {customerLoans.length === 1 ? 'Loan' : 'Loans'}
+              </span>
             </div>
-            <span className="text-xs font-mono font-bold text-slate-700 bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200">
-              {customerLoans.length} Loans
-            </span>
-          </div>
 
-          {customerLoans.length === 0 ? (
-            <div className="py-12 text-center text-slate-400 text-xs">
-              <TrendingUp className="w-8 h-8 mx-auto mb-2 text-slate-300" />
-              <p>No loan records found for this client.</p>
-            </div>
-          ) : (
-            <div className="overflow-x-auto rounded-xl border border-slate-200">
-              <table className="w-full text-xs text-left border-collapse">
-                <thead>
-                  <tr className="bg-slate-100 text-slate-700 border-b-2 border-slate-200 text-[11px] font-mono font-bold uppercase tracking-wider">
-                    <th className="p-3">Loan ID / Code</th>
-                    <th className="p-3">Start Date</th>
-                    <th className="p-3 text-right">Amount (₹)</th>
-                    <th className="p-3 text-center">EMIs</th>
-                    <th className="p-3">Status</th>
-                    <th className="p-3 text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
+            {customerLoans.length === 0 ? (
+              <div className="py-10 text-center text-slate-400 text-xs">
+                <TrendingUp className="w-8 h-8 mx-auto mb-2 opacity-60" />
+                <p>No loan records found for this client.</p>
+              </div>
+            ) : (
+              <>
+                {/* Mobile Stacked Loan Cards */}
+                <div className="sm:hidden space-y-2.5">
                   {customerLoans.map((l) => (
-                    <tr key={l.id} className="hover:bg-[#FAF5ED]/50 transition-colors">
-                      <td className="p-3 font-mono font-bold text-[#701A35]">
-                        {l.codeNo || l.id}
-                      </td>
-                      <td className="p-3 font-mono text-slate-600">
-                        {l.startDate}
-                      </td>
-                      <td className="p-3 font-mono text-right">
-                        <MoneyDisplay
-                          amount={l.totalAmount}
-                          size="sm"
-                          amountClassName="text-slate-900 font-bold block text-right"
-                        />
-                      </td>
-                      <td className="p-3 text-center font-mono font-bold text-slate-700">
-                        {l.installmentCount}
-                      </td>
-                      <td className="p-3">
-                        <StatusPill status={getDerivedLoanStatus(l)} size="sm" />
-                      </td>
-                      <td className="p-3 text-right">
+                    <div
+                      key={`mob-${l.id}`}
+                      onClick={() => handleOpenLoan(l.id)}
+                      className={`${styles.mobileCard} p-3 pl-4 cursor-pointer`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono font-extrabold text-xs text-[#701A35]">
+                          {l.codeNo || l.id}
+                        </span>
+                        <StatusPill status={getDerivedLoanStatus(l)} size="xs" />
+                      </div>
+                      <div className="flex items-center justify-between gap-2 mt-2">
+                        <div>
+                          <MoneyDisplay
+                            amount={l.totalAmount}
+                            size="sm"
+                            amountClassName="text-slate-900 font-black block"
+                          />
+                          <span className="text-[10px] font-mono text-slate-500">
+                            {l.startDate} · {l.installmentCount} EMIs
+                          </span>
+                        </div>
                         <button
-                          onClick={() => {
-                            setSelectedLoanId(l.id);
-                            setActiveMainTab('loans');
-                            router.push(`/loans/${l.id}`);
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleOpenLoan(l.id);
                           }}
-                          className="px-2.5 py-1 text-xs font-bold text-[#701A35] hover:bg-[#701A35] hover:text-white rounded-lg border border-[#701A35]/30 transition-all flex items-center gap-1 ml-auto cursor-pointer shadow-2xs"
+                          className={`${styles.actionBtnSecondary} px-2.5 py-1.5 text-[11px] font-bold rounded-lg inline-flex items-center gap-1 cursor-pointer`}
                         >
                           <span>View</span>
                           <ArrowUpRight className="w-3 h-3" />
                         </button>
-                      </td>
-                    </tr>
+                      </div>
+                    </div>
                   ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+                </div>
+
+                {/* Desktop & Tablet Box Grid Table */}
+                <div className={`hidden sm:block ${styles.boxGridContainer}`}>
+                  <table className={styles.excelTable}>
+                    <thead>
+                      <tr className={`${styles.excelHeaderRow} text-[10px] font-mono font-bold uppercase tracking-wider`}>
+                        <th className={`${styles.excelTh} text-left`}>Loan ID / Code</th>
+                        <th className={`${styles.excelTh} text-left`}>Start Date</th>
+                        <th className={`${styles.excelTh} text-right`}>Amount (₹)</th>
+                        <th className={`${styles.excelTh} text-center`}>EMIs</th>
+                        <th className={`${styles.excelTh} text-center`}>Status</th>
+                        <th className={`${styles.excelTh} text-right`}>Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {customerLoans.map((l) => (
+                        <tr
+                          key={l.id}
+                          onClick={() => handleOpenLoan(l.id)}
+                          className={`${styles.excelRow} cursor-pointer`}
+                        >
+                          <td className={`${styles.excelTd} ${styles.excelRowFirstTd} font-mono font-bold text-[#701A35] text-xs`}>
+                            {l.codeNo || l.id}
+                          </td>
+                          <td className={`${styles.excelTd} font-mono text-slate-600 text-xs`}>
+                            {l.startDate}
+                          </td>
+                          <td className={`${styles.excelTd} font-mono text-right`}>
+                            <MoneyDisplay
+                              amount={l.totalAmount}
+                              size="sm"
+                              amountClassName="text-slate-900 font-bold block text-right"
+                            />
+                          </td>
+                          <td className={`${styles.excelTd} text-center font-mono font-bold text-slate-700 text-xs`}>
+                            {l.installmentCount}
+                          </td>
+                          <td className={`${styles.excelTd} text-center`}>
+                            <StatusPill status={getDerivedLoanStatus(l)} size="xs" />
+                          </td>
+                          <td className={`${styles.excelTd} text-right`} onClick={(e) => e.stopPropagation()}>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenLoan(l.id)}
+                              className={`${styles.actionBtnSecondary} px-2.5 py-1 text-xs font-bold rounded-lg inline-flex items-center gap-1 cursor-pointer`}
+                            >
+                              <span>View</span>
+                              <ArrowUpRight className="w-3 h-3" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 };

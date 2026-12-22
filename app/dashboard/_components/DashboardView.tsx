@@ -855,7 +855,7 @@ export const DashboardView: React.FC = () => {
       {/* ─── Graphical Band: Portfolio Health Donut + Sparkline + Company Distribution ─── */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
         {/* Card 1: Portfolio Installment Health Breakdown */}
-        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between space-y-3">
+        <div className={`${styles.dashboardPanelCard} bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between space-y-3`}>
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-3">
               <h3 className="min-w-0 text-sm leading-tight font-bold text-slate-900 font-serif flex items-center gap-2">
@@ -1056,7 +1056,7 @@ export const DashboardView: React.FC = () => {
         </div>
 
         {/* Card 2 & 3: Horizontal Company-Wise Funding Distribution */}
-        <div className="lg:col-span-2 bg-white p-4 sm:p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+        <div className={`${styles.dashboardPanelCard} lg:col-span-2 bg-white p-4 sm:p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4`}>
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div className="min-w-0">
               <h3 className="text-sm font-bold text-slate-900 font-serif flex items-center gap-2">
@@ -1155,7 +1155,7 @@ export const DashboardView: React.FC = () => {
           const isAnimating = barProgress < 1;
 
           return (
-            <div className="lg:col-span-2 bg-white p-4 sm:p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between gap-4 sm:gap-5">
+            <div className={`${styles.dashboardPanelCard} lg:col-span-2 bg-white p-4 sm:p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between gap-4 sm:gap-5`}>
               {/* Header */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                 <div className="min-w-0">
@@ -1294,7 +1294,7 @@ export const DashboardView: React.FC = () => {
         })()}
 
         {/* Dynamic Period Due Schedule Quick List */}
-        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between gap-3">
+        <div className={`${styles.dashboardPanelCard} bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between gap-3`}>
           <div className="flex flex-col min-h-0 flex-1">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0 flex-1">

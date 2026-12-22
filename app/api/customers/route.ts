@@ -40,6 +40,25 @@ export async function POST(req: NextRequest) {
     if (!Number.isFinite(closingBalance) || closingBalance < 0) {
       return NextResponse.json({ success: false, error: 'Closing Balance must be a valid non-negative amount.' }, { status: 400 });
     }
+    const customerPayload = {
+      name: String(name).trim(),
+      place: body.place ?? body.address,
+      codeNo: body.codeNo || body.code,
+      phoneCountryCode: body.phoneCountryCode,
+      phone: body.phone,
+      address: body.address,
+      aadhaarNumber: body.aadhaarNumber,
+      panNumber: body.panNumber,
+      bankAccountName: body.bankAccountName,
+      bankName: body.bankName,
+      bankBranch: body.bankBranch,
+      bankAccountNumber: body.bankAccountNumber,
+      ifscCode: body.ifscCode,
+      micrCode: body.micrCode,
+      upiId: body.upiId,
+      notes: body.notes,
+      closingBalance,
+    };
     const queued = await queueMutationForApproval({
       actor: auth.user,
       changeType: 'Customer Creation',
@@ -47,16 +66,10 @@ export async function POST(req: NextRequest) {
       entityType: 'customer',
       entityId: 'PENDING',
       beforePayload: null,
-      proposedPayload: { name, place: body.place || body.address, codeNo: body.codeNo || body.code, phone: body.phone, closingBalance },
+      proposedPayload: customerPayload,
     });
     if (queued) return queued;
-    const created = await db.createCustomer({
-      name,
-      place: body.place || body.address,
-      codeNo: body.codeNo || body.code,
-      phone: body.phone,
-      closingBalance,
-    }, auth.user);
+    const created = await db.createCustomer(customerPayload, auth.user);
     return NextResponse.json({ success: true, data: created });
   } catch (err: any) {
     return NextResponse.json({ success: false, error: err.message }, { status: 500 });
@@ -76,17 +89,26 @@ export async function PUT(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Customer not found.' }, { status: 404 });
     }
     const updates = body.updates || body;
+    if (Object.prototype.hasOwnProperty.call(updates, 'name') && !String(updates.name || '').trim()) {
+      return NextResponse.json({ success: false, error: 'Customer name cannot be empty.' }, { status: 400 });
+    }
+    if (Object.prototype.hasOwnProperty.call(updates, 'closingBalance') && updates.closingBalance !== undefined && updates.closingBalance !== '') {
+      const numericClosing = Number(updates.closingBalance);
+      if (!Number.isFinite(numericClosing) || numericClosing < 0) {
+        return NextResponse.json({ success: false, error: 'Closing Balance must be a valid non-negative amount.' }, { status: 400 });
+      }
+    }
     const queued = await queueMutationForApproval({
       actor: auth.user,
       changeType: 'Customer Update',
       title: `Update customer: ${existing.name}`,
       entityType: 'customer',
-      entityId: body.id,
+      entityId: existing.id,
       beforePayload: existing,
-      proposedPayload: { customerId: body.id, updates },
+      proposedPayload: { customerId: existing.id, updates },
     });
     if (queued) return queued;
-    const updated = await db.updateCustomer(body.id, updates, auth.user);
+    const updated = await db.updateCustomer(existing.id, updates, auth.user);
     if (!updated) {
       return NextResponse.json({ success: false, error: 'Customer not found.' }, { status: 404 });
     }

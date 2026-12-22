@@ -314,7 +314,19 @@ export interface Customer {
   name: string; // Client / Borrower name (e.g. "ABI ASSOCIATES")
   place: string; // City / Branch (e.g. "CHENNAI", "CBE")
   codeNo?: string; // Optional code number (e.g. "101", "CUST-1001")
+  phoneCountryCode?: string;
   phone?: string;
+  address?: string;
+  aadhaarNumber?: string;
+  panNumber?: string;
+  bankAccountName?: string;
+  bankName?: string;
+  bankBranch?: string;
+  bankAccountNumber?: string;
+  ifscCode?: string;
+  micrCode?: string;
+  upiId?: string;
+  notes?: string;
   closingBalance?: number;
   createdAt: string;
   totalBorrowed?: number; // Cumulative ₹ borrowed across all loans

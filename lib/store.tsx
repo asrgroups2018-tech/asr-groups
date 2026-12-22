@@ -165,7 +165,7 @@ interface AppContextType {
   triggerBackupNow: () => Promise<void>;
 
   // Customer Operations
-  createCustomer: (data: { name: string; place?: string; codeNo?: string; phone?: string; closingBalance?: number }) => Promise<Customer | null>;
+  createCustomer: (data: Partial<Customer> & { name: string }) => Promise<Customer | null>;
   createLoanBorrower: (data: { name: string; place?: string; codeNo?: string }) => Promise<Customer | null>;
   updateCustomer: (id: string, updates: Partial<Customer>) => Promise<Customer | null>;
   deleteCustomer: (id: string) => Promise<boolean>;
@@ -1002,7 +1002,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // ==========================================
   // Customer Operations
   // ==========================================
-  const createCustomer = async (data: { name: string; place?: string; codeNo?: string; phone?: string; closingBalance?: number }) => {
+  const createCustomer = async (data: Partial<Customer> & { name: string }) => {
     try {
       const res = await fetch('/api/customers', {
         method: 'POST',
@@ -1087,18 +1087,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           json.message || 'The customer change will be applied after an authorized approval.',
           'info',
         );
-        refreshAll(false);
+        await refreshAll(false);
         return null;
       }
-      if (json.success) {
-        showToast('Customer Updated', `Borrower ${updates.name || id} modified.`, 'success');
-        refreshAll(false);
-        return json.data;
+      if (!res.ok || !json.success || !json.data) {
+        showToast('Customer Update Failed', json.error || 'Unable to save customer changes.', 'error');
+        await refreshAll(false);
+        return null;
       }
-      refreshAll(false);
-      return null;
-    } catch {
-      refreshAll(false);
+      const savedCustomer = json.data as Customer;
+      setCustomers((prev) =>
+        prev.map((customer) => (customer.id === savedCustomer.id ? { ...customer, ...savedCustomer } : customer))
+      );
+      showToast('Customer Updated', `Borrower ${savedCustomer.name || updates.name || id} modified.`, 'success');
+      await refreshAll(false);
+      return savedCustomer;
+    } catch (error) {
+      showToast(
+        'Customer Update Failed',
+        error instanceof Error ? error.message : 'Unable to save customer changes.',
+        'error',
+      );
+      await refreshAll(false);
       return null;
     }
   };

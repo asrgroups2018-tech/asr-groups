@@ -20,7 +20,9 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
   const pathname = usePathname();
   const { authReady, isAuthenticated, isLoading, currentActor, systemSettings } = useApp();
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
-  const [hasBootstrapped, setHasBootstrapped] = useState(false);
+  const [hasBootstrapped, setHasBootstrapped] = useState(
+    () => authReady && isAuthenticated && !isLoading
+  );
   const brandName = 'ASR GROUP';
   const brandLogo = systemSettings?.companyProfile?.logoUrl?.trim() || '/groups-finalized.png';
 
@@ -46,7 +48,9 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
     return () => cancelAnimationFrame(rafId);
   }, [authReady, isAuthenticated, isLoading]);
 
-  if (!authReady || !isAuthenticated || !hasBootstrapped) {
+  const isWorkspaceReady = hasBootstrapped || (authReady && isAuthenticated && !isLoading);
+
+  if (!authReady || !isAuthenticated || !isWorkspaceReady) {
     return (
       <div
         role="status"

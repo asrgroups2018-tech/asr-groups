@@ -1,27 +1,48 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useApp } from '@/lib/store';
 import { Customer } from '@/lib/types';
 import {
   Users,
   Plus,
-  Eye,
+  Edit3,
   MapPin,
   Trash2,
+  Search,
+  X,
+  FileSpreadsheet,
+  Wallet,
+  FileCheck2,
+  ArrowUp,
+  ArrowDown,
 } from 'lucide-react';
-import { DataTable, ColumnDef } from '@/components/ui/DataTable';
 import { AddCustomerModal } from './AddCustomerModal';
 import { MoneyDisplay } from '@/components/ui/MoneyDisplay';
 import { ConfirmModal } from '@/components/ui/ConfirmModal';
+import { CustomSelect } from '@/components/ui/CustomSelect';
+import { exportCustomersToExcel } from '@/lib/exportUtils';
+import { formatCustomerPhone } from './customerFields';
+import styles from './CustomersListView.module.css';
+
+type CustomerSortKey = 'name' | 'place' | 'totalBorrowed' | 'closingBalance' | 'activeLoansCount';
+type CustomerFilterMode = 'ALL' | 'WITH_ACTIVE' | 'CLOSING_DUE';
+
+function getInitials(name: string): string {
+  const parts = String(name || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return 'CU';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+}
 
 export const CustomersListView: React.FC = () => {
   const router = useRouter();
   const {
     customers,
-    selectedCustomerId,
-    setSelectedCustomerId,
     deleteCustomer,
     loans,
     isLoading,
@@ -31,17 +52,29 @@ export const CustomersListView: React.FC = () => {
   const [customerToDelete, setCustomerToDelete] = useState<Customer | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
-  // Compute live loan sums per customer
+  const [selectedCustomerIds, setSelectedCustomerIds] = useState<Set<string>>(new Set());
+  const [isBulkDeleteConfirmOpen, setIsBulkDeleteConfirmOpen] = useState(false);
+  const [isBulkDeleting, setIsBulkDeleting] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
+  const selectAllCheckboxRef = useRef<HTMLInputElement>(null);
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [placeFilter, setPlaceFilter] = useState<string>('ALL');
+  const [statusFilter, setStatusFilter] = useState<CustomerFilterMode>('ALL');
+  const [sortKey, setSortKey] = useState<CustomerSortKey>('name');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+
+  // Compute live loan sums & active counts per customer dynamically
   const enrichedCustomers = useMemo(() => {
     return customers.map((c) => {
       const custLoans = loans.filter((l) => l.customerId === c.id);
-      const totalBorrowed = custLoans.reduce((sum, l) => sum + (l.totalAmount || 0), 0);
+      const totalBorrowed = custLoans.reduce((sum, l) => sum + (Number(l.totalAmount) || 0), 0);
       const activeCount = custLoans.filter((l) => l.status !== 'Closed').length;
 
       return {
         ...c,
-        totalBorrowed: totalBorrowed > 0 ? totalBorrowed : (c.totalBorrowed || 0),
-        activeLoansCount: activeCount > 0 ? activeCount : (c.activeLoansCount || custLoans.length),
+        totalBorrowed: custLoans.length > 0 ? totalBorrowed : (c.totalBorrowed || 0),
+        activeLoansCount: custLoans.length > 0 ? activeCount : (c.activeLoansCount || 0),
       };
     });
   }, [customers, loans]);
@@ -51,10 +84,159 @@ export const CustomersListView: React.FC = () => {
     [enrichedCustomers]
   );
 
-  const activeLoansTotal = useMemo(
+  const totalClosingSum = useMemo(
+    () => enrichedCustomers.reduce((acc, c) => acc + (c.closingBalance || 0), 0),
+    [enrichedCustomers]
+  );
+
+  const totalActiveContracts = useMemo(
     () => enrichedCustomers.reduce((acc, c) => acc + (c.activeLoansCount || 0), 0),
     [enrichedCustomers]
   );
+
+  const placeOptions = useMemo(() => {
+    const regions = new Set<string>();
+    enrichedCustomers.forEach((c) => {
+      regions.add((c.place || 'CHENNAI').trim().toUpperCase());
+    });
+    return [
+      { value: 'ALL', label: `All Regions (${regions.size})` },
+      ...Array.from(regions)
+        .sort((a, b) => a.localeCompare(b))
+        .map((region) => ({ value: region, label: region })),
+    ];
+  }, [enrichedCustomers]);
+
+  const filteredAndSorted = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+
+    return enrichedCustomers
+      .filter((c) => {
+        if (q) {
+          const matchesName = c.name.toLowerCase().includes(q);
+          const matchesId = c.id.toLowerCase().includes(q);
+          const matchesCode = c.codeNo ? c.codeNo.toLowerCase().includes(q) : false;
+          const matchesPlace = (c.place || 'CHENNAI').toLowerCase().includes(q);
+          const matchesPhone = formatCustomerPhone(c).toLowerCase().includes(q);
+          const matchesNotes = c.notes ? c.notes.toLowerCase().includes(q) : false;
+          const matchesPan = c.panNumber ? c.panNumber.toLowerCase().includes(q) : false;
+          if (!matchesName && !matchesId && !matchesCode && !matchesPlace && !matchesPhone && !matchesNotes && !matchesPan) return false;
+        }
+
+        if (placeFilter !== 'ALL') {
+          const region = (c.place || 'CHENNAI').trim().toUpperCase();
+          if (region !== placeFilter) return false;
+        }
+
+        if (statusFilter === 'WITH_ACTIVE' && (c.activeLoansCount || 0) <= 0) {
+          return false;
+        }
+        if (statusFilter === 'CLOSING_DUE' && (c.closingBalance || 0) <= 0) {
+          return false;
+        }
+
+        return true;
+      })
+      .sort((a, b) => {
+        let cmp = 0;
+        if (sortKey === 'name') {
+          cmp = a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+        } else if (sortKey === 'place') {
+          cmp = (a.place || 'CHENNAI').localeCompare(b.place || 'CHENNAI', undefined, { sensitivity: 'base' });
+        } else if (sortKey === 'totalBorrowed') {
+          cmp = (a.totalBorrowed || 0) - (b.totalBorrowed || 0);
+        } else if (sortKey === 'closingBalance') {
+          cmp = (a.closingBalance || 0) - (b.closingBalance || 0);
+        } else if (sortKey === 'activeLoansCount') {
+          cmp = (a.activeLoansCount || 0) - (b.activeLoansCount || 0);
+        }
+        return sortDir === 'asc' ? cmp : -cmp;
+      });
+  }, [enrichedCustomers, searchQuery, placeFilter, statusFilter, sortKey, sortDir]);
+
+  const filteredTotalBorrowed = useMemo(
+    () => filteredAndSorted.reduce((sum, c) => sum + (c.totalBorrowed || 0), 0),
+    [filteredAndSorted]
+  );
+
+  const filteredClosingBalance = useMemo(
+    () => filteredAndSorted.reduce((sum, c) => sum + (c.closingBalance || 0), 0),
+    [filteredAndSorted]
+  );
+
+  const filteredActiveLoans = useMemo(
+    () => filteredAndSorted.reduce((sum, c) => sum + (c.activeLoansCount || 0), 0),
+    [filteredAndSorted]
+  );
+
+  const visibleCustomerIds = useMemo(() => filteredAndSorted.map((c) => c.id), [filteredAndSorted]);
+  const visibleSelectedCount = useMemo(
+    () => visibleCustomerIds.filter((id) => selectedCustomerIds.has(id)).length,
+    [visibleCustomerIds, selectedCustomerIds]
+  );
+  const allVisibleSelected =
+    visibleCustomerIds.length > 0 && visibleSelectedCount === visibleCustomerIds.length;
+  const someVisibleSelected =
+    visibleSelectedCount > 0 && visibleSelectedCount < visibleCustomerIds.length;
+
+  useEffect(() => {
+    if (selectAllCheckboxRef.current) {
+      selectAllCheckboxRef.current.indeterminate = someVisibleSelected;
+    }
+  }, [someVisibleSelected]);
+
+  const activeSelectedCustomers = useMemo(
+    () => enrichedCustomers.filter((c) => selectedCustomerIds.has(c.id)),
+    [enrichedCustomers, selectedCustomerIds]
+  );
+
+  const toggleCustomerSelection = (customerId: string) => {
+    setSelectedCustomerIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(customerId)) next.delete(customerId);
+      else next.add(customerId);
+      return next;
+    });
+  };
+
+  const toggleSelectAllVisible = () => {
+    setSelectedCustomerIds((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        visibleCustomerIds.forEach((id) => next.delete(id));
+      } else {
+        visibleCustomerIds.forEach((id) => next.add(id));
+      }
+      return next;
+    });
+  };
+
+  const handleBulkDeleteConfirm = async () => {
+    if (activeSelectedCustomers.length === 0) return;
+    setIsBulkDeleting(true);
+    try {
+      for (const customer of activeSelectedCustomers) {
+        await deleteCustomer(customer.id);
+      }
+      setSelectedCustomerIds(new Set());
+      setIsBulkDeleteConfirmOpen(false);
+    } finally {
+      setIsBulkDeleting(false);
+    }
+  };
+
+  const handleSort = (key: CustomerSortKey) => {
+    if (sortKey === key) {
+      setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortKey(key);
+      setSortDir(key === 'name' || key === 'place' ? 'asc' : 'desc');
+    }
+  };
+
+  const handleOpenCustomer = (customer: Customer, editMode = false) => {
+    router.push(editMode ? `/customers/${customer.id}?edit=1` : `/customers/${customer.id}`);
+  };
 
   const handleDeleteConfirm = async () => {
     if (!customerToDelete) return;
@@ -67,302 +249,595 @@ export const CustomersListView: React.FC = () => {
     }
   };
 
-  const columns: ColumnDef<Customer>[] = [
-    {
-      key: 'name',
-      header: 'Customer Name',
-      sortable: true,
-      accessor: (c) => c.name,
-      render: (c) => (
-        <div className="min-w-0">
-          <button
-            onClick={() => {
-              setSelectedCustomerId(c.id);
-              router.push(`/customers/${c.id}`);
-            }}
-            className="font-bold text-[#701A35] hover:underline text-xs block text-left cursor-pointer transition-colors"
-          >
-            {c.name}
-          </button>
-          <span className="text-[10px] text-slate-400 font-mono block mt-0.5">
-            ID: {c.id}
-          </span>
-        </div>
-      ),
-      exportValue: (c) => c.name,
-    },
-    {
-      key: 'place',
-      header: 'Place / Region',
-      sortable: true,
-      accessor: (c) => c.place || '-',
-      render: (c) => (
-        <span className="text-xs text-slate-600 flex items-center gap-1 font-mono">
-          <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-          {c.place || 'CHENNAI'}
-        </span>
-      ),
-      exportValue: (c) => c.place || '',
-    },
-    {
-      key: 'totalBorrowed',
-      header: 'Total Borrowed (₹)',
-      sortable: true,
-      align: 'right',
-      accessor: (c) => c.totalBorrowed || 0,
-      render: (c) => (
-        <MoneyDisplay
-          amount={c.totalBorrowed || 0}
-          size="sm"
-          amountClassName="text-slate-900 font-bold block text-right"
-        />
-      ),
-      exportValue: (c) => c.totalBorrowed || 0,
-    },
-    {
-      key: 'closingBalance',
-      header: 'Closing Balance',
-      sortable: true,
-      align: 'right',
-      accessor: (c) => c.closingBalance || 0,
-      render: (c) => (
-        <MoneyDisplay
-          amount={c.closingBalance || 0}
-          size="sm"
-          amountClassName="text-[#245B9B] font-bold block text-right"
-        />
-      ),
-      exportValue: (c) => c.closingBalance || 0,
-    },
-    {
-      key: 'activeLoansCount',
-      header: 'Active Loans',
-      sortable: true,
-      align: 'center',
-      accessor: (c) => c.activeLoansCount || 0,
-      render: (c) => (
-        <span className="font-mono text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-800 font-bold">
-          {c.activeLoansCount || 0}
-        </span>
-      ),
-    },
-    {
-      key: 'actions',
-      header: 'Actions',
-      align: 'right',
-      sortable: false,
-      filterable: false,
-      render: (c) => (
-        <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
-          <button
-            onClick={() => {
-              setSelectedCustomerId(c.id);
-              router.push(`/customers/${c.id}`);
-            }}
-            className="p-1.5 rounded-lg text-slate-500 hover:text-[#701A35] hover:bg-[#FAF8F5] transition-colors cursor-pointer"
-            title="View Details"
-          >
-            <Eye className="w-3.5 h-3.5" />
-          </button>
-          <button
-            onClick={() => setCustomerToDelete(c)}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
-            title="Delete Customer"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      ),
-    },
-  ];
+  const handleExport = async () => {
+    if (isExporting || filteredAndSorted.length === 0) return;
+    setIsExporting(true);
+    try {
+      await exportCustomersToExcel(
+        filteredAndSorted.map((c) => ({
+          id: c.id,
+          codeNo: c.codeNo,
+          name: c.name,
+          place: c.place || 'CHENNAI',
+          phone: formatCustomerPhone(c),
+          address: c.address,
+          aadhaarNumber: c.aadhaarNumber,
+          panNumber: c.panNumber,
+          bankAccountName: c.bankAccountName,
+          bankName: c.bankName,
+          bankBranch: c.bankBranch,
+          bankAccountNumber: c.bankAccountNumber,
+          ifscCode: c.ifscCode,
+          micrCode: c.micrCode,
+          upiId: c.upiId,
+          notes: c.notes,
+          totalBorrowed: c.totalBorrowed || 0,
+          closingBalance: c.closingBalance || 0,
+          activeLoansCount: c.activeLoansCount || 0,
+        })),
+        'ASR_Customer_Registry'
+      );
+    } finally {
+      setIsExporting(false);
+    }
+  };
 
-  const renderCustomerMobileCard = (c: Customer) => (
-    <div className="p-4 space-y-3 bg-white hover:bg-[#FAF8F5]/60 transition-colors">
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0 flex-1">
-          <h4
-            onClick={() => {
-              setSelectedCustomerId(c.id);
-              router.push(`/customers/${c.id}`);
-            }}
-            className="text-sm font-bold text-slate-900 truncate hover:text-[#701A35] cursor-pointer"
-          >
-            {c.name}
-          </h4>
-          <div className="flex items-center gap-2 mt-1 flex-wrap">
-            <span className="font-mono text-[10px] bg-[#FAF5ED] text-[#701A35] border border-[#E2D2B0] px-2 py-0.5 rounded font-bold">
-              {c.id}
-            </span>
-            <span className="text-xs text-slate-500 font-medium flex items-center gap-1 font-mono">
-              <MapPin className="w-3 h-3 text-slate-400" />
-              {c.place || 'CHENNAI'}
-            </span>
-          </div>
-        </div>
-        <div className="text-right shrink-0">
-          <span className="font-mono text-[11px] px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 font-bold">
-            {c.activeLoansCount || 0} {c.activeLoansCount === 1 ? 'Loan' : 'Loans'}
-          </span>
-        </div>
-      </div>
+  const hasActiveFilters = Boolean(searchQuery.trim() || placeFilter !== 'ALL' || statusFilter !== 'ALL');
 
-      <div className="p-2.5 bg-[#FAF8F5] border border-[#E6E1D6] rounded-xl flex items-center justify-between">
-        <span className="text-xs text-slate-500 font-medium">Total Borrowed:</span>
-        <MoneyDisplay
-          amount={c.totalBorrowed || 0}
-          size="sm"
-          amountClassName="font-bold text-slate-900"
-        />
-      </div>
-
-      <div className="flex items-center justify-end gap-2 pt-1">
-        <button
-          onClick={() => {
-            setSelectedCustomerId(c.id);
-            router.push(`/customers/${c.id}`);
-          }}
-          className="flex-1 py-1.5 px-3 text-xs font-semibold text-[#701A35] bg-[#FAF5ED] hover:bg-[#F3ECE0] border border-[#E2D2B0] rounded-xl flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
-        >
-          <Eye className="w-3.5 h-3.5" />
-          <span>View Profile</span>
-        </button>
-        <button
-          onClick={() => setCustomerToDelete(c)}
-          className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl border border-slate-200 transition-colors cursor-pointer"
-          title="Delete Customer"
-        >
-          <Trash2 className="w-3.5 h-3.5" />
-        </button>
-      </div>
-    </div>
-  );
-
-  if (isLoading && (!customers || customers.length === 0)) {
+  if (isLoading && customers.length === 0) {
     return (
-      <div className="space-y-6 animate-pulse">
-        <div className="h-24 bg-slate-200 rounded-2xl w-full" />
+      <div className="space-y-4 sm:space-y-5">
+        <div className={`${styles.shimmerBlock} h-24 rounded-2xl w-full`} />
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div className="h-28 bg-slate-200 rounded-xl" />
-          <div className="h-28 bg-slate-200 rounded-xl" />
-          <div className="h-28 bg-slate-200 rounded-xl" />
+          <div className={`${styles.shimmerBlock} h-28 rounded-2xl`} />
+          <div className={`${styles.shimmerBlock} h-28 rounded-2xl`} />
+          <div className={`${styles.shimmerBlock} h-28 rounded-2xl`} />
         </div>
-        <div className="h-80 bg-slate-200 rounded-2xl w-full" />
+        <div className={`${styles.shimmerBlock} h-16 rounded-2xl w-full`} />
+        <div className={`${styles.shimmerBlock} h-80 rounded-2xl w-full`} />
       </div>
     );
   }
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-200">
-      {/* ─── Top Control Bar ─── */}
-      <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-[#701A35] text-[#EED8A1] shadow-sm flex items-center justify-center shrink-0">
-              <Users className="w-5 h-5" />
-            </div>
-            <div>
-              <h1 className="text-xl font-bold text-slate-950 font-serif">
+    <div className={`${styles.customersPage} space-y-4 sm:space-y-5`}>
+      {/* ─── Executive Header Bar ─── */}
+      <div className={`${styles.customersHeader} p-4 sm:px-6 sm:py-5 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3.5`}>
+        <div className={styles.headerAccent} />
+        <div className="flex items-start sm:items-center gap-3 pl-2 min-w-0">
+          <div className={`${styles.headerBadge} w-10 h-10 rounded-xl flex items-center justify-center shrink-0`}>
+            <Users className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-lg sm:text-xl font-bold text-slate-950 font-serif truncate">
                 Customers Directory
               </h1>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Borrower directory, active facilities, and loan history tracking
-              </p>
+              <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-800 border border-amber-500/30">
+                {customers.length} {customers.length === 1 ? 'Client' : 'Clients'}
+              </span>
             </div>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Borrower directory, active loan facilities, and exposure summary
+            </p>
           </div>
         </div>
 
-        <button
-          onClick={() => setIsAddModalOpen(true)}
-          className="px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 shadow-sm shrink-0 cursor-pointer whitespace-nowrap text-slate-950 bg-gradient-to-r from-amber-400 via-amber-300 to-[#C5A059] hover:from-amber-300 hover:to-amber-400 active:scale-98 transition-all"
-        >
-          <Plus className="w-4 h-4" />
-          <span>New Customer</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0 pl-2 sm:pl-0">
+          <button
+            type="button"
+            onClick={handleExport}
+            disabled={isExporting || filteredAndSorted.length === 0}
+            className={`${styles.actionBtnSecondary} px-3.5 py-2.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed`}
+            title="Export styled Excel workbook (.xlsx)"
+          >
+            <FileSpreadsheet className="w-4 h-4 text-emerald-500" />
+            <span>{isExporting ? 'Exporting...' : 'Export Excel'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsAddModalOpen(true)}
+            className={`${styles.actionBtnPrimary} px-4 py-2.5 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap flex-1 sm:flex-none`}
+          >
+            <Plus className="w-4 h-4" />
+            <span>New Customer</span>
+          </button>
+        </div>
       </div>
 
-      {/* ─── Metric Cards ─── */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div className="bg-gradient-to-br from-[#701A35]/10 via-[#FAF8F5] to-white p-3 rounded-xl border-2 border-[#701A35]/30 shadow-sm hover:border-[#701A35]/50 transition-all">
-          <span className="text-[10px] font-bold text-[#701A35] uppercase tracking-wider font-mono">
-            Total Borrowed Portfolio
-          </span>
-          <div className="mt-1">
+      {/* ─── 3 Executive Metric Cards ─── */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+        <div className={`${styles.kpiCard} ${styles.kpiMaroon}`}>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-bold text-[#701A35] uppercase tracking-wider font-mono">
+              Total Borrowed Portfolio
+            </span>
+            <div className="w-7 h-7 rounded-lg bg-[#701A35]/10 text-[#701A35] flex items-center justify-center shrink-0">
+              <Wallet className="w-3.5 h-3.5" />
+            </div>
+          </div>
+          <div>
             <MoneyDisplay
               amount={totalBorrowedSum}
               size="lg"
-              amountClassName="text-[#701A35] font-black text-xl block tracking-tight"
+              amountClassName="text-[#701A35] font-black text-xl sm:text-2xl leading-none tracking-tight"
             />
           </div>
-          <span className="text-[10px] text-slate-600 font-medium mt-0.5 block">
-            Sum across all borrower loan facilities
-          </span>
+          <div className={`${styles.kpiFooter} text-[11px] text-slate-600 font-medium flex items-center justify-between gap-2`}>
+            <span>Sum across all borrower facilities</span>
+            {totalClosingSum > 0 && (
+              <span className="font-mono text-[10px] text-slate-500">
+                Bal: ₹{totalClosingSum.toLocaleString('en-IN')}
+              </span>
+            )}
+          </div>
         </div>
 
-        <div className="bg-gradient-to-br from-emerald-100/90 via-emerald-50 to-white p-3 rounded-xl border-2 border-emerald-300 shadow-sm hover:border-emerald-400 transition-all">
-          <span className="text-[10px] font-bold text-emerald-900 uppercase tracking-wider font-mono">
-            Active Contracts
-          </span>
-          <div className="mt-1">
-            <span className="text-xl font-black font-mono text-emerald-700 block tracking-tight">
-              {loans.length} Loans
+        <div className={`${styles.kpiCard} ${styles.kpiEmerald}`}>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-bold text-emerald-900 uppercase tracking-wider font-mono">
+              Active Contracts
             </span>
+            <div className="w-7 h-7 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+              <FileCheck2 className="w-3.5 h-3.5" />
+            </div>
           </div>
-          <span className="text-[10px] text-emerald-800 font-bold mt-0.5 block">
-            Disbursed active loan contracts
-          </span>
+          <div className="flex items-baseline gap-1.5">
+            <span className="text-xl sm:text-2xl font-black font-mono text-emerald-700 leading-none tracking-tight tabular-nums">
+              {loans.length}
+            </span>
+            <span className="text-xs font-bold text-emerald-800">Loans</span>
+          </div>
+          <div className={`${styles.kpiFooter} text-[11px] text-emerald-800 font-semibold flex items-center justify-between gap-2`}>
+            <span>{totalActiveContracts} currently active</span>
+          </div>
         </div>
 
-        <div className="bg-gradient-to-br from-amber-100/90 via-amber-50 to-white p-3 rounded-xl border-2 border-amber-300 shadow-sm hover:border-amber-400 transition-all">
-          <span className="text-[10px] font-bold text-amber-900 uppercase tracking-wider font-mono">
-            Total Customers
-          </span>
-          <div className="mt-1">
-            <span className="text-xl font-black font-mono text-amber-800 block tracking-tight">
-              {customers.length} Clients
+        <div className={`${styles.kpiCard} ${styles.kpiGold}`}>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-bold text-amber-900 uppercase tracking-wider font-mono">
+              Total Customers
             </span>
+            <div className="w-7 h-7 rounded-lg bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
+              <Users className="w-3.5 h-3.5" />
+            </div>
           </div>
-          <span className="text-[10px] text-amber-800 font-bold mt-0.5 block">
-            Registered borrower profiles
-          </span>
+          <div className="flex items-baseline gap-1.5">
+            <span className="text-xl sm:text-2xl font-black font-mono text-amber-800 leading-none tracking-tight tabular-nums">
+              {customers.length}
+            </span>
+            <span className="text-xs font-bold text-amber-900">Clients</span>
+          </div>
+          <div className={`${styles.kpiFooter} text-[11px] text-amber-800 font-semibold`}>
+            <span>Registered borrower profiles</span>
+          </div>
         </div>
       </div>
 
-      {/* ─── Customers DataTable ─── */}
+      {/* ─── Filter & Search Toolbar ─── */}
+      {customers.length > 0 && (
+        <div className={`${styles.customersSurface} p-3 sm:p-4 rounded-2xl space-y-3`}>
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
+            {/* Search Input */}
+            <div className={`${styles.searchInputWrap} md:col-span-5`}>
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search customer name, ID, code, or city..."
+                className={`${styles.searchInput} w-full h-10 rounded-xl pl-9 ${
+                  searchQuery ? 'pr-9' : 'pr-3.5'
+                } text-xs sm:text-sm`}
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear search"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-slate-400 hover:text-slate-700 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            {/* Region Selector */}
+            <div className="md:col-span-3">
+              <CustomSelect
+                value={placeFilter}
+                options={placeOptions}
+                onChange={setPlaceFilter}
+                size="sm"
+                className="w-full"
+                buttonClassName="h-10 rounded-xl"
+                aria-label="Filter by region"
+              />
+            </div>
+
+            {/* Quick Status Pills */}
+            <div className="md:col-span-4 flex md:justify-end overflow-x-auto">
+              <div className={`${styles.filterGroup} w-full sm:w-auto justify-between sm:justify-start`}>
+                {([
+                  { id: 'ALL', label: 'All' },
+                  { id: 'WITH_ACTIVE', label: 'Active' },
+                  { id: 'CLOSING_DUE', label: 'Closing Due' },
+                ] as const).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setStatusFilter(tab.id)}
+                    className={`${styles.filterPill} cursor-pointer flex-1 sm:flex-initial text-center ${
+                      statusFilter === tab.id ? styles.filterPillActive : ''
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-500 pt-1 border-t border-slate-200/70">
+            <span>
+              Showing <strong className="text-slate-800">{filteredAndSorted.length}</strong> of{' '}
+              <strong className="text-slate-800">{enrichedCustomers.length}</strong> borrowers
+            </span>
+            <div className="flex items-center gap-3">
+              <span className="lg:hidden text-[10px] text-slate-400">← Swipe table →</span>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setPlaceFilter('ALL');
+                    setStatusFilter('ALL');
+                  }}
+                  className="text-[#701A35] font-bold hover:underline cursor-pointer"
+                >
+                  Reset filters
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ─── Empty States & Directory Registry ─── */}
       {customers.length === 0 ? (
-        <div className="bg-white rounded-2xl p-12 border border-slate-200 shadow-sm text-center space-y-3">
+        <div className={`${styles.customersSurface} rounded-2xl p-10 sm:p-14 text-center space-y-3`}>
           <div className="w-12 h-12 rounded-2xl bg-[#701A35]/10 text-[#701A35] flex items-center justify-center mx-auto">
             <Users className="w-6 h-6" />
           </div>
           <div>
-            <h3 className="text-base font-bold text-slate-900">No Customers Registered</h3>
+            <h3 className="text-base font-bold text-slate-900 font-serif">No Customers Registered</h3>
             <p className="text-xs text-slate-500 max-w-md mx-auto mt-1">
-              Customers are the borrowers who receive loans.
+              Customers are the borrowers who receive loans. Register your first client profile to begin.
             </p>
           </div>
           <button
+            type="button"
             onClick={() => setIsAddModalOpen(true)}
-            className="px-4 py-2 text-xs font-bold text-white bg-[#701A35] hover:bg-[#5C142B] rounded-xl shadow-xs cursor-pointer inline-flex items-center gap-1.5"
+            className={`${styles.actionBtnPrimary} px-4 py-2.5 text-xs font-extrabold rounded-xl cursor-pointer inline-flex items-center gap-1.5`}
           >
-            <Plus className="w-4 h-4 text-amber-200" />
+            <Plus className="w-4 h-4" />
             <span>Add First Customer</span>
           </button>
         </div>
+      ) : filteredAndSorted.length === 0 ? (
+        <div className={`${styles.customersSurface} rounded-2xl p-10 text-center space-y-3`}>
+          <Search className="w-8 h-8 text-slate-400 mx-auto" />
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">No Matching Borrowers</h3>
+            <p className="text-xs text-slate-500 mt-1">
+              Try clearing your search or region filter to view all registered clients.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setSearchQuery('');
+              setPlaceFilter('ALL');
+              setStatusFilter('ALL');
+            }}
+            className={`${styles.actionBtnSecondary} px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer`}
+          >
+            Show All Customers
+          </button>
+        </div>
       ) : (
-        <DataTable
-          data={customers}
-          columns={columns}
-          keyExtractor={(c) => c.id}
-          title="Customer Borrowers Registry"
-          searchPlaceholder="Search client name or place..."
-          exportFileName="ASR_Customer_Registry"
-          mobileCardRender={renderCustomerMobileCard}
-        />
+        <>
+          {/* Bulk Selection Delete Action Bar */}
+          {activeSelectedCustomers.length > 0 && (
+            <div className={`${styles.bulkSelectionBar} animate-in fade-in duration-150`}>
+              <div className="flex items-center gap-2 min-w-0">
+                <span className={`${styles.selectedCountPill} font-mono text-[11px] font-bold px-2 py-0.5 rounded-md whitespace-nowrap shrink-0`}>
+                  {activeSelectedCustomers.length} selected
+                </span>
+                <span className="hidden sm:inline text-xs text-slate-600 font-medium truncate">
+                  {activeSelectedCustomers.length === 1
+                    ? activeSelectedCustomers[0].name
+                    : `${activeSelectedCustomers.length} customer profiles ready`}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setSelectedCustomerIds(new Set())}
+                  className={`${styles.actionBtnSecondary} px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer whitespace-nowrap`}
+                >
+                  Clear
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsBulkDeleteConfirmOpen(true)}
+                  disabled={isBulkDeleting}
+                  className={`${styles.bulkDeleteBtn} px-3 sm:px-3.5 py-1.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap`}
+                >
+                  <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                  <span className="sm:hidden">Delete ({activeSelectedCustomers.length})</span>
+                  <span className="hidden sm:inline">Delete Selected ({activeSelectedCustomers.length})</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Unified Excel Box-Grid Table (Desktop & Side-Scrollable Mobile View) */}
+          <div className={styles.boxGridContainer}>
+            <table className={styles.excelTable}>
+              <colgroup>
+                <col style={{ width: '3.5%' }} />
+                <col style={{ width: '24.5%' }} />
+                <col style={{ width: '13%' }} />
+                <col style={{ width: '13%' }} />
+                <col style={{ width: '12%' }} />
+                <col style={{ width: '7%' }} />
+                <col style={{ width: '18%' }} />
+                <col style={{ width: '9%' }} />
+              </colgroup>
+              <thead>
+                <tr className={`${styles.excelHeaderRow} text-[10px] font-mono uppercase tracking-wider select-none`}>
+                  <th
+                    onClick={toggleSelectAllVisible}
+                    className={`${styles.excelTh} ${styles.excelThSortable} ${styles.excelCheckboxTh} cursor-pointer`}
+                    title={allVisibleSelected ? 'Deselect all visible customers' : 'Select all visible customers'}
+                  >
+                    <input
+                      ref={selectAllCheckboxRef}
+                      type="checkbox"
+                      checked={allVisibleSelected}
+                      onChange={toggleSelectAllVisible}
+                      onClick={(e) => e.stopPropagation()}
+                      aria-label={allVisibleSelected ? 'Deselect all visible customers' : 'Select all visible customers'}
+                      className={styles.excelCheckbox}
+                    />
+                  </th>
+                  <th
+                    onClick={() => handleSort('name')}
+                    className={`${styles.excelTh} ${styles.excelThSortable} ${
+                      sortKey === 'name' ? styles.excelThActive : ''
+                    } text-left cursor-pointer`}
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <span>Customer Name</span>
+                      {sortKey === 'name' && (sortDir === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />)}
+                    </span>
+                  </th>
+                  <th
+                    onClick={() => handleSort('place')}
+                    className={`${styles.excelTh} ${styles.excelThSortable} ${
+                      sortKey === 'place' ? styles.excelThActive : ''
+                    } text-left cursor-pointer`}
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <span>Place / Region</span>
+                      {sortKey === 'place' && (sortDir === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />)}
+                    </span>
+                  </th>
+                  <th
+                    onClick={() => handleSort('totalBorrowed')}
+                    className={`${styles.excelTh} ${styles.excelThSortable} ${
+                      sortKey === 'totalBorrowed' ? styles.excelThActive : ''
+                    } text-right cursor-pointer`}
+                  >
+                    <span className="inline-flex items-center justify-end gap-1.5">
+                      <span>Total Borrowed (₹)</span>
+                      {sortKey === 'totalBorrowed' && (sortDir === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />)}
+                    </span>
+                  </th>
+                  <th
+                    onClick={() => handleSort('closingBalance')}
+                    className={`${styles.excelTh} ${styles.excelThSortable} ${
+                      sortKey === 'closingBalance' ? styles.excelThActive : ''
+                    } text-right cursor-pointer`}
+                  >
+                    <span className="inline-flex items-center justify-end gap-1.5">
+                      <span>Closing Balance</span>
+                      {sortKey === 'closingBalance' && (sortDir === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />)}
+                    </span>
+                  </th>
+                  <th
+                    onClick={() => handleSort('activeLoansCount')}
+                    className={`${styles.excelTh} ${styles.excelThSortable} ${
+                      sortKey === 'activeLoansCount' ? styles.excelThActive : ''
+                    } text-center cursor-pointer`}
+                  >
+                    <span className="inline-flex items-center justify-center gap-1">
+                      <span>Loans</span>
+                      {sortKey === 'activeLoansCount' && (sortDir === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />)}
+                    </span>
+                  </th>
+                  <th className={`${styles.excelTh} text-left`}>
+                    Notes
+                  </th>
+                  <th className={`${styles.excelTh} text-center`}>
+                    Actions
+                  </th>
+                </tr>
+              </thead>
+
+              <tbody>
+                {filteredAndSorted.map((c) => {
+                  const isSelected = selectedCustomerIds.has(c.id);
+                  return (
+                    <tr
+                      key={c.id}
+                      onClick={() => handleOpenCustomer(c)}
+                      className={`${styles.excelRow} ${isSelected ? styles.excelRowSelected : ''} cursor-pointer group`}
+                    >
+                      <td
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleCustomerSelection(c.id);
+                        }}
+                        className={`${styles.excelTd} ${styles.excelRowFirstTd} ${styles.excelCheckboxTd} cursor-pointer`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => toggleCustomerSelection(c.id)}
+                          onClick={(e) => e.stopPropagation()}
+                          aria-label={`Select ${c.name}`}
+                          className={styles.excelCheckbox}
+                        />
+                      </td>
+
+                        <td className={styles.excelTd}>
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className={`${styles.avatarBadge} shrink-0`}>
+                            {getInitials(c.name)}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <span className="font-bold text-[#701A35] group-hover:underline text-xs block truncate">
+                              {c.name}
+                            </span>
+                            {c.codeNo && (
+                              <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/12 text-amber-800 border border-amber-500/25 font-bold leading-none">
+                                  {c.codeNo}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </td>
+
+                    <td className={styles.excelTd}>
+                      <span className="text-xs text-slate-600 inline-flex items-center gap-1.5 font-mono">
+                        <MapPin className="w-3.5 h-3.5 text-[#C5A059] shrink-0" />
+                        <span className="truncate">{c.place || 'CHENNAI'}</span>
+                      </span>
+                    </td>
+
+                    <td className={`${styles.excelTd} text-right font-mono`}>
+                      <MoneyDisplay
+                        amount={c.totalBorrowed || 0}
+                        size="sm"
+                        amountClassName="text-slate-900 font-bold block text-right"
+                      />
+                    </td>
+
+                    <td className={`${styles.excelTd} text-right font-mono`}>
+                      <MoneyDisplay
+                        amount={c.closingBalance || 0}
+                        size="sm"
+                        amountClassName="text-[#245B9B] font-bold block text-right"
+                      />
+                    </td>
+
+                    <td className={`${styles.excelTd} text-center`}>
+                      <span className="font-mono text-xs px-2.5 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-slate-800 font-bold inline-block tabular-nums">
+                        {c.activeLoansCount || 0}
+                      </span>
+                    </td>
+
+                    <td className={styles.excelTd}>
+                      {c.notes ? (
+                        <span
+                          title={c.notes}
+                          className="text-xs text-slate-500 block truncate"
+                        >
+                          {c.notes}
+                        </span>
+                      ) : (
+                        <span className="text-xs text-slate-400 font-mono">—</span>
+                      )}
+                    </td>
+
+                    <td className={`${styles.excelTd} text-center`} onClick={(e) => e.stopPropagation()}>
+                      <div className="flex items-center justify-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenCustomer(c, true)}
+                          className={`${styles.rowActionBtn} ${styles.rowActionView} cursor-pointer`}
+                          title="Edit Customer Details"
+                          aria-label={`Edit ${c.name}`}
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCustomerToDelete(c)}
+                          className={`${styles.rowActionBtn} ${styles.rowActionDelete} cursor-pointer`}
+                          title="Delete Customer"
+                          aria-label={`Delete ${c.name}`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                  );
+                })}
+              </tbody>
+
+              <tfoot>
+                <tr className="font-mono text-xs font-bold">
+                  <td colSpan={3} className={`${styles.excelFootTd} text-left text-[#701A35] uppercase tracking-wider`}>
+                    TOTAL · {filteredAndSorted.length} {filteredAndSorted.length === 1 ? 'Client' : 'Clients'}
+                  </td>
+                  <td className={`${styles.excelFootTd} text-right text-slate-900 tabular-nums`}>
+                    ₹{filteredTotalBorrowed.toLocaleString('en-IN')}
+                  </td>
+                  <td className={`${styles.excelFootTd} text-right text-[#245B9B] tabular-nums`}>
+                    ₹{filteredClosingBalance.toLocaleString('en-IN')}
+                  </td>
+                  <td className={`${styles.excelFootTd} text-center text-slate-800 tabular-nums`}>
+                    {filteredActiveLoans}
+                  </td>
+                  <td className={styles.excelFootTd} />
+                  <td className={styles.excelFootTd} />
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </>
       )}
 
       {/* Add Customer Modal */}
       <AddCustomerModal
+        key={isAddModalOpen ? 'create' : 'closed'}
         isOpen={isAddModalOpen}
         onClose={() => setIsAddModalOpen(false)}
+      />
+
+      {/* Bulk Delete Confirmation Modal */}
+      <ConfirmModal
+        isOpen={isBulkDeleteConfirmOpen}
+        onClose={() => !isBulkDeleting && setIsBulkDeleteConfirmOpen(false)}
+        onConfirm={handleBulkDeleteConfirm}
+        title={`Delete ${activeSelectedCustomers.length} Selected ${activeSelectedCustomers.length === 1 ? 'Customer' : 'Customers'}`}
+        itemName={
+          activeSelectedCustomers.length <= 3
+            ? activeSelectedCustomers.map((c) => c.name).join(', ')
+            : `${activeSelectedCustomers.slice(0, 2).map((c) => c.name).join(', ')} + ${activeSelectedCustomers.length - 2} more`
+        }
+        message="Are you sure you want to permanently delete all selected customer profiles from the database?"
+        confirmText={`Delete ${activeSelectedCustomers.length} ${activeSelectedCustomers.length === 1 ? 'Customer' : 'Customers'}`}
+        variant="danger"
+        isLoading={isBulkDeleting}
       />
 
       {/* Delete Confirmation Modal */}
