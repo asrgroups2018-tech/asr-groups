@@ -93,6 +93,7 @@ export type ChangeType =
   | 'Cheque Deposit'
   | 'Cheque Deletion'
   | 'Company Creation'
+  | 'Company Update'
   | 'Company Deletion'
   | 'Customer Creation'
   | 'Customer Deletion'
@@ -360,6 +361,18 @@ export interface ChequeActor {
 }
 
 // 2. Company = Funding Entity (ASR own or Outside-party)
+export interface CompanyBankAccount {
+  id: string;
+  label?: string; // e.g. "Primary Collection A/c", "Branch 2 Current A/c"
+  bankAccountName?: string;
+  bankName?: string;
+  bankBranch?: string;
+  bankAccountNumber?: string;
+  ifscCode?: string;
+  micrCode?: string;
+  upiId?: string;
+}
+
 export interface Company {
   id: string; // e.g. "COMP-PASS", "COMP-CS"
   name: string; // Full Company Name
@@ -368,6 +381,22 @@ export interface Company {
   isActive?: boolean; // true = active for new loans, false = legacy/hidden
   openingBalance?: number; // Optional opening ledger balance entered at company setup
   openingBalanceType?: 'DEBIT' | 'CREDIT';
+  gstNumber?: string;
+  ownerName?: string;
+  phoneCountryCode?: string;
+  phone?: string;
+  address?: string;
+  aadhaarNumber?: string;
+  panNumber?: string;
+  bankAccountName?: string;
+  bankName?: string;
+  bankBranch?: string;
+  bankAccountNumber?: string;
+  ifscCode?: string;
+  micrCode?: string;
+  upiId?: string;
+  extraBankAccounts?: CompanyBankAccount[];
+  notes?: string;
   totalFunded?: number; // Total ₹ capital provided across all loans
   totalCollected?: number; // Total ₹ collected back
   outstandingAmount?: number; // Total principal/interest still due to this company

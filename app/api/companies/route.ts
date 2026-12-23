@@ -42,13 +42,30 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
-    const openingBalanceType = body.openingBalanceType === 'CREDIT' ? 'CREDIT' : 'DEBIT';
+    const openingBalanceType: 'DEBIT' | 'CREDIT' =
+      body.openingBalanceType === 'CREDIT' ? 'CREDIT' : 'DEBIT';
     const proposedPayload = {
       name,
       shortCode,
       isOutsideParty: !!body.isOutsideParty,
       openingBalance,
       openingBalanceType,
+      gstNumber: body.gstNumber,
+      ownerName: body.ownerName,
+      phoneCountryCode: body.phoneCountryCode,
+      phone: body.phone,
+      address: body.address,
+      aadhaarNumber: body.aadhaarNumber,
+      panNumber: body.panNumber,
+      bankAccountName: body.bankAccountName,
+      bankName: body.bankName,
+      bankBranch: body.bankBranch,
+      bankAccountNumber: body.bankAccountNumber,
+      ifscCode: body.ifscCode,
+      micrCode: body.micrCode,
+      upiId: body.upiId,
+      extraBankAccounts: body.extraBankAccounts,
+      notes: body.notes,
     };
     const queued = await queueMutationForApproval({
       actor: auth.user,
@@ -60,13 +77,7 @@ export async function POST(req: NextRequest) {
       proposedPayload,
     });
     if (queued) return queued;
-    const created = await db.createCompany({
-      name,
-      shortCode,
-      isOutsideParty: !!body.isOutsideParty,
-      openingBalance,
-      openingBalanceType,
-    }, auth.user);
+    const created = await db.createCompany(proposedPayload, auth.user);
     return NextResponse.json({ success: true, data: created });
   } catch (err: unknown) {
     return NextResponse.json({ success: false, error: err instanceof Error ? err.message : 'Unable to create company.' }, { status: 500 });
@@ -103,11 +114,143 @@ export async function DELETE(req: NextRequest) {
   }
 }
 
+export async function PUT(req: NextRequest) {
+  const auth = await authorizeRouteRequest(req);
+  if (!auth.ok) return auth.response;
+  try {
+    const body = await req.json();
+    const id = String(body.id || '').trim();
+    if (!id) {
+      return NextResponse.json({ success: false, error: 'Company ID is required.' }, { status: 400 });
+    }
+    const existing = await db.getCompanyById(id);
+    if (!existing) {
+      return NextResponse.json({ success: false, error: 'Company not found.' }, { status: 404 });
+    }
+
+    const updates = body.updates || body;
+    if (Object.prototype.hasOwnProperty.call(updates, 'name') && !String(updates.name || '').trim()) {
+      return NextResponse.json({ success: false, error: 'Company Name cannot be empty.' }, { status: 400 });
+    }
+    if (Object.prototype.hasOwnProperty.call(updates, 'shortCode')) {
+      const nextCode = String(updates.shortCode || '').trim().toUpperCase();
+      if (!nextCode) {
+        return NextResponse.json({ success: false, error: 'Short Code cannot be empty.' }, { status: 400 });
+      }
+      const allCompanies = await db.getCompanies();
+      const collision = allCompanies.find(
+        (c) => c.id !== existing.id && c.shortCode.toUpperCase() === nextCode
+      );
+      if (collision) {
+        return NextResponse.json(
+          { success: false, error: `Short Code "${nextCode}" is already assigned to ${collision.name}.` },
+          { status: 400 }
+        );
+      }
+    }
+    if (
+      Object.prototype.hasOwnProperty.call(updates, 'openingBalance') &&
+      updates.openingBalance !== undefined &&
+      updates.openingBalance !== ''
+    ) {
+      const numericOpening = Number(updates.openingBalance);
+      if (!Number.isFinite(numericOpening) || numericOpening < 0) {
+        return NextResponse.json(
+          { success: false, error: 'Opening Balance must be a valid non-negative amount.' },
+          { status: 400 }
+        );
+      }
+    }
+
+    const queued = await queueMutationForApproval({
+      actor: auth.user,
+      changeType: 'Company Update',
+      title: `Update company: ${existing.name}`,
+      entityType: 'company',
+      entityId: existing.id,
+      beforePayload: existing,
+      proposedPayload: { companyId: existing.id, updates },
+    });
+    if (queued) return queued;
+
+    const updated = await db.updateCompany(existing.id, updates, auth.user);
+    if (!updated) {
+      return NextResponse.json({ success: false, error: 'Company not found.' }, { status: 404 });
+    }
+    return NextResponse.json({ success: true, data: updated });
+  } catch (err: unknown) {
+    return NextResponse.json(
+      { success: false, error: err instanceof Error ? err.message : 'Unable to update company details.' },
+      { status: 500 }
+    );
+  }
+}
+
 export async function PATCH(req: NextRequest) {
   const auth = await authorizeRouteRequest(req);
   if (!auth.ok) return auth.response;
   try {
     const body = await req.json();
+    if (body && typeof body.updates === 'object' && body.updates !== null) {
+      const id = String(body.id || '').trim();
+      if (!id) {
+        return NextResponse.json({ success: false, error: 'Company ID is required.' }, { status: 400 });
+      }
+      const existing = await db.getCompanyById(id);
+      if (!existing) {
+        return NextResponse.json({ success: false, error: 'Company not found.' }, { status: 404 });
+      }
+      const updates = body.updates;
+      if (Object.prototype.hasOwnProperty.call(updates, 'name') && !String(updates.name || '').trim()) {
+        return NextResponse.json({ success: false, error: 'Company Name cannot be empty.' }, { status: 400 });
+      }
+      if (Object.prototype.hasOwnProperty.call(updates, 'shortCode')) {
+        const nextCode = String(updates.shortCode || '').trim().toUpperCase();
+        if (!nextCode) {
+          return NextResponse.json({ success: false, error: 'Short Code cannot be empty.' }, { status: 400 });
+        }
+        const allCompanies = await db.getCompanies();
+        const collision = allCompanies.find(
+          (c) => c.id !== existing.id && c.shortCode.toUpperCase() === nextCode
+        );
+        if (collision) {
+          return NextResponse.json(
+            { success: false, error: `Short Code "${nextCode}" is already assigned to ${collision.name}.` },
+            { status: 400 }
+          );
+        }
+      }
+      if (
+        Object.prototype.hasOwnProperty.call(updates, 'openingBalance') &&
+        updates.openingBalance !== undefined &&
+        updates.openingBalance !== ''
+      ) {
+        const numericOpening = Number(updates.openingBalance);
+        if (!Number.isFinite(numericOpening) || numericOpening < 0) {
+          return NextResponse.json(
+            { success: false, error: 'Opening Balance must be a valid non-negative amount.' },
+            { status: 400 }
+          );
+        }
+      }
+      const queued = await queueMutationForApproval({
+        actor: auth.user,
+        changeType: 'Company Update',
+        title: `Update company: ${existing.name}`,
+        entityType: 'company',
+        entityId: existing.id,
+        beforePayload: existing,
+        proposedPayload: { companyId: existing.id, updates },
+      });
+      if (queued) return queued;
+
+      const updated = await db.updateCompany(existing.id, updates, auth.user);
+      if (!updated) {
+        return NextResponse.json({ success: false, error: 'Company not found.' }, { status: 404 });
+      }
+      return NextResponse.json({ success: true, data: updated });
+    }
+
     const id = String(body.id || '').trim();
     const openingBalance = body.openingBalance === '' || body.openingBalance === null || body.openingBalance === undefined
       ? 0

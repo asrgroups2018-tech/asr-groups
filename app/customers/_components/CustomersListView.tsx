@@ -13,16 +13,24 @@ import {
   Search,
   X,
   FileSpreadsheet,
+  FileText,
   Wallet,
   FileCheck2,
   ArrowUp,
   ArrowDown,
+  Loader2,
+  Upload,
 } from 'lucide-react';
 import { AddCustomerModal } from './AddCustomerModal';
+import { ImportCustomersModal } from './ImportCustomersModal';
 import { MoneyDisplay } from '@/components/ui/MoneyDisplay';
 import { ConfirmModal } from '@/components/ui/ConfirmModal';
 import { CustomSelect } from '@/components/ui/CustomSelect';
-import { exportCustomersToExcel } from '@/lib/exportUtils';
+import {
+  buildCustomerExportFilename,
+  exportCustomersToExcel,
+  exportCustomersToPDF,
+} from '@/lib/exportUtils';
 import { formatCustomerPhone } from './customerFields';
 import styles from './CustomersListView.module.css';
 
@@ -46,16 +54,18 @@ export const CustomersListView: React.FC = () => {
     deleteCustomer,
     loans,
     isLoading,
+    showToast,
   } = useApp();
 
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [customerToDelete, setCustomerToDelete] = useState<Customer | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
   const [selectedCustomerIds, setSelectedCustomerIds] = useState<Set<string>>(new Set());
   const [isBulkDeleteConfirmOpen, setIsBulkDeleteConfirmOpen] = useState(false);
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
-  const [isExporting, setIsExporting] = useState(false);
+  const [exportFormatActive, setExportFormatActive] = useState<'excel' | 'pdf' | null>(null);
   const selectAllCheckboxRef = useRef<HTMLInputElement>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -249,36 +259,57 @@ export const CustomersListView: React.FC = () => {
     }
   };
 
-  const handleExport = async () => {
-    if (isExporting || filteredAndSorted.length === 0) return;
-    setIsExporting(true);
+  const exportTargets =
+    activeSelectedCustomers.length > 0 ? activeSelectedCustomers : filteredAndSorted;
+
+  const buildExportRows = (list: typeof exportTargets) =>
+    list.map((c) => ({
+      id: c.id,
+      codeNo: c.codeNo,
+      name: c.name,
+      place: c.place || 'CHENNAI',
+      phone: formatCustomerPhone(c),
+      address: c.address,
+      aadhaarNumber: c.aadhaarNumber,
+      panNumber: c.panNumber,
+      bankAccountName: c.bankAccountName,
+      bankName: c.bankName,
+      bankBranch: c.bankBranch,
+      bankAccountNumber: c.bankAccountNumber,
+      ifscCode: c.ifscCode,
+      micrCode: c.micrCode,
+      upiId: c.upiId,
+      notes: c.notes,
+      totalBorrowed: c.totalBorrowed || 0,
+      closingBalance: c.closingBalance || 0,
+      activeLoansCount: c.activeLoansCount || 0,
+    }));
+
+  const handleExport = async (format: 'excel' | 'pdf') => {
+    if (exportFormatActive || exportTargets.length === 0) return;
+    const isSelectionExport = activeSelectedCustomers.length > 0;
+    const rows = buildExportRows(exportTargets);
+    const filenamePrefix = buildCustomerExportFilename(rows, isSelectionExport);
+    const subtitleTag = isSelectionExport
+      ? 'Selected Customers'
+      : hasActiveFilters
+        ? 'Filtered Customers'
+        : 'All Customers';
+
+    setExportFormatActive(format);
     try {
-      await exportCustomersToExcel(
-        filteredAndSorted.map((c) => ({
-          id: c.id,
-          codeNo: c.codeNo,
-          name: c.name,
-          place: c.place || 'CHENNAI',
-          phone: formatCustomerPhone(c),
-          address: c.address,
-          aadhaarNumber: c.aadhaarNumber,
-          panNumber: c.panNumber,
-          bankAccountName: c.bankAccountName,
-          bankName: c.bankName,
-          bankBranch: c.bankBranch,
-          bankAccountNumber: c.bankAccountNumber,
-          ifscCode: c.ifscCode,
-          micrCode: c.micrCode,
-          upiId: c.upiId,
-          notes: c.notes,
-          totalBorrowed: c.totalBorrowed || 0,
-          closingBalance: c.closingBalance || 0,
-          activeLoansCount: c.activeLoansCount || 0,
-        })),
-        'ASR_Customer_Registry'
+      if (format === 'excel') {
+        await exportCustomersToExcel(rows, filenamePrefix, subtitleTag);
+      } else {
+        await exportCustomersToPDF(rows, filenamePrefix, subtitleTag);
+      }
+      showToast(
+        format === 'excel' ? 'Excel Downloaded' : 'PDF Downloaded',
+        `Saved ${filenamePrefix}.${format === 'excel' ? 'xlsx' : 'pdf'} (${rows.length} ${rows.length === 1 ? 'client' : 'clients'}).`,
+        'success'
       );
     } finally {
-      setIsExporting(false);
+      setExportFormatActive(null);
     }
   };
 
@@ -304,7 +335,7 @@ export const CustomersListView: React.FC = () => {
       {/* ─── Executive Header Bar ─── */}
       <div className={`${styles.customersHeader} p-4 sm:px-6 sm:py-5 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3.5`}>
         <div className={styles.headerAccent} />
-        <div className="flex items-start sm:items-center gap-3 pl-2 min-w-0">
+        <div className="relative z-10 flex items-start sm:items-center gap-3 pl-2 min-w-0">
           <div className={`${styles.headerBadge} w-10 h-10 rounded-xl flex items-center justify-center shrink-0`}>
             <Users className="w-5 h-5" />
           </div>
@@ -323,22 +354,71 @@ export const CustomersListView: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0 pl-2 sm:pl-0">
+        <div className="relative z-10 flex flex-wrap items-center gap-2 shrink-0 pl-2 sm:pl-0">
           <button
             type="button"
-            onClick={handleExport}
-            disabled={isExporting || filteredAndSorted.length === 0}
-            className={`${styles.actionBtnSecondary} px-3.5 py-2.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed`}
-            title="Export styled Excel workbook (.xlsx)"
+            onClick={() => setIsImportModalOpen(true)}
+            className={`${styles.importExcelBtn} px-3.5 py-2 sm:py-2.5 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer`}
+            title="Download template or import customers from Excel (.xlsx / .xls)"
           >
-            <FileSpreadsheet className="w-4 h-4 text-emerald-500" />
-            <span>{isExporting ? 'Exporting...' : 'Export Excel'}</span>
+            <Upload className="w-4 h-4 text-indigo-400 shrink-0" />
+            <span>Import Excel</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleExport('excel')}
+            disabled={exportFormatActive !== null || exportTargets.length === 0}
+            className={`${styles.exportExcelBtn} px-3.5 py-2 sm:py-2.5 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed`}
+            title={
+              activeSelectedCustomers.length > 0
+                ? `Export ${activeSelectedCustomers.length} selected to Excel (.xlsx)`
+                : 'Export customers to Excel (.xlsx)'
+            }
+          >
+            {exportFormatActive === 'excel' ? (
+              <Loader2 className="w-4 h-4 text-emerald-500 animate-spin shrink-0" />
+            ) : (
+              <FileSpreadsheet className="w-4 h-4 text-emerald-500 shrink-0" />
+            )}
+            <span>
+              {exportFormatActive === 'excel'
+                ? 'Exporting...'
+                : activeSelectedCustomers.length > 0
+                  ? `Excel (${activeSelectedCustomers.length})`
+                  : 'Export Excel'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleExport('pdf')}
+            disabled={exportFormatActive !== null || exportTargets.length === 0}
+            className={`${styles.exportPdfBtn} px-3.5 py-2 sm:py-2.5 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed`}
+            title={
+              activeSelectedCustomers.length > 0
+                ? `Export ${activeSelectedCustomers.length} selected to PDF (.pdf)`
+                : 'Export customers to PDF (.pdf)'
+            }
+          >
+            {exportFormatActive === 'pdf' ? (
+              <Loader2 className="w-4 h-4 text-[#C5A059] animate-spin shrink-0" />
+            ) : (
+              <FileText className="w-4 h-4 text-[#C5A059] shrink-0" />
+            )}
+            <span>
+              {exportFormatActive === 'pdf'
+                ? 'Exporting...'
+                : activeSelectedCustomers.length > 0
+                  ? `PDF (${activeSelectedCustomers.length})`
+                  : 'Export PDF'}
+            </span>
           </button>
 
           <button
             type="button"
             onClick={() => setIsAddModalOpen(true)}
-            className={`${styles.actionBtnPrimary} px-4 py-2.5 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap flex-1 sm:flex-none`}
+            className={`${styles.actionBtnPrimary} px-4 py-2 sm:py-2.5 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap flex-1 sm:flex-none`}
           >
             <Plus className="w-4 h-4" />
             <span>New Customer</span>
@@ -589,12 +669,12 @@ export const CustomersListView: React.FC = () => {
             <table className={styles.excelTable}>
               <colgroup>
                 <col style={{ width: '3.5%' }} />
-                <col style={{ width: '24.5%' }} />
-                <col style={{ width: '13%' }} />
-                <col style={{ width: '13%' }} />
+                <col style={{ width: '27%' }} />
                 <col style={{ width: '12%' }} />
-                <col style={{ width: '7%' }} />
-                <col style={{ width: '18%' }} />
+                <col style={{ width: '12.5%' }} />
+                <col style={{ width: '12%' }} />
+                <col style={{ width: '6.5%' }} />
+                <col style={{ width: '17.5%' }} />
                 <col style={{ width: '9%' }} />
               </colgroup>
               <thead>
@@ -710,7 +790,7 @@ export const CustomersListView: React.FC = () => {
                             {getInitials(c.name)}
                           </span>
                           <div className="min-w-0 flex-1">
-                            <span className="font-bold text-[#701A35] group-hover:underline text-xs block truncate">
+                            <span className="font-bold text-[#701A35] group-hover:underline text-xs block whitespace-normal break-words leading-snug">
                               {c.name}
                             </span>
                             {c.codeNo && (
@@ -725,9 +805,9 @@ export const CustomersListView: React.FC = () => {
                       </td>
 
                     <td className={styles.excelTd}>
-                      <span className="text-xs text-slate-600 inline-flex items-center gap-1.5 font-mono">
-                        <MapPin className="w-3.5 h-3.5 text-[#C5A059] shrink-0" />
-                        <span className="truncate">{c.place || 'CHENNAI'}</span>
+                      <span className="text-xs text-slate-600 inline-flex items-start gap-1.5 font-mono leading-snug">
+                        <MapPin className="w-3.5 h-3.5 text-[#C5A059] shrink-0 mt-0.5" />
+                        <span className="whitespace-normal break-words">{c.place || 'CHENNAI'}</span>
                       </span>
                     </td>
 
@@ -757,7 +837,7 @@ export const CustomersListView: React.FC = () => {
                       {c.notes ? (
                         <span
                           title={c.notes}
-                          className="text-xs text-slate-500 block truncate"
+                          className="text-xs text-slate-500 block whitespace-normal break-words leading-snug"
                         >
                           {c.notes}
                         </span>
@@ -821,6 +901,12 @@ export const CustomersListView: React.FC = () => {
         key={isAddModalOpen ? 'create' : 'closed'}
         isOpen={isAddModalOpen}
         onClose={() => setIsAddModalOpen(false)}
+      />
+
+      {/* Excel Customer Import Modal */}
+      <ImportCustomersModal
+        isOpen={isImportModalOpen}
+        onClose={() => setIsImportModalOpen(false)}
       />
 
       {/* Bulk Delete Confirmation Modal */}

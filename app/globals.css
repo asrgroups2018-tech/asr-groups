@@ -135,14 +135,28 @@ html[data-theme='dark'] .app-select-option[aria-selected='true'] { background: #
   .dashboard-timeframes button { padding-inline: 2px; font-size: 9px; }
 }
 
+.app-footer {
+  background: linear-gradient(180deg, #fdfbf7 0%, #f7f1e6 100%);
+  box-shadow: 0 -2px 12px rgba(15, 23, 42, 0.04);
+}
+
 html[data-theme='dark'] .app-footer {
-  background: #150810;
-  border-color: #2C1420;
-  color: #94A3B8;
+  background: linear-gradient(180deg, #170912 0%, #11050c 100%);
+  border-color: rgba(238, 216, 161, 0.14);
+  color: #94a3b8;
+  box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.35);
 }
 
 html[data-theme='dark'] .app-footer-brand {
-  color: #EED8A1;
+  color: #eed8a1;
+}
+
+html[data-theme='dark'] .app-footer-link {
+  color: #cbd5e1;
+}
+
+html[data-theme='dark'] .app-footer-link:hover {
+  color: #eed8a1;
 }
 
 /* Consistent select controls across the application. Components that render

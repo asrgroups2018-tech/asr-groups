@@ -34,6 +34,7 @@ export const db = {
   getCompanyById: companyOps.getCompanyById,
   getPartnerPortalData: partnerPortalOps.getPartnerPortalData,
   createCompany: companyOps.createCompany,
+  updateCompany: companyOps.updateCompany,
   updateCompanyOpeningBalance: companyOps.updateCompanyOpeningBalance,
   deleteCompany: companyOps.deleteCompany,
 

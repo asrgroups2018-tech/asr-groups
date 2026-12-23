@@ -1,24 +1,101 @@
 import { getTursoClient } from './turso';
 import { initializeSchema } from './schema';
-import { AuditActor, Company } from '@/lib/types';
+import { AuditActor, Company, CompanyBankAccount } from '@/lib/types';
 import { logAudit } from './administration';
 import { isPaidStatus } from '@/lib/utils/statusMapping';
 
-let schemaInitialized = false;
+declare global {
+  var __companies_cols_verified_v2: boolean | undefined;
+}
 
-async function ensureDbInitialized() {
-  if (schemaInitialized) return;
+const COMPANY_OPTIONAL_COLUMNS: Array<{ name: string; definition: string }> = [
+  { name: 'is_active', definition: 'INTEGER NOT NULL DEFAULT 1' },
+  { name: 'opening_balance', definition: 'REAL NOT NULL DEFAULT 0' },
+  { name: 'opening_balance_type', definition: "TEXT NOT NULL DEFAULT 'DEBIT'" },
+  { name: 'gst_number', definition: 'TEXT' },
+  { name: 'owner_name', definition: 'TEXT' },
+  { name: 'phone_country_code', definition: 'TEXT' },
+  { name: 'phone', definition: 'TEXT' },
+  { name: 'address', definition: 'TEXT' },
+  { name: 'aadhaar_number', definition: 'TEXT' },
+  { name: 'pan_number', definition: 'TEXT' },
+  { name: 'bank_account_name', definition: 'TEXT' },
+  { name: 'bank_name', definition: 'TEXT' },
+  { name: 'bank_branch', definition: 'TEXT' },
+  { name: 'bank_account_number', definition: 'TEXT' },
+  { name: 'ifsc_code', definition: 'TEXT' },
+  { name: 'micr_code', definition: 'TEXT' },
+  { name: 'upi_id', definition: 'TEXT' },
+  { name: 'extra_banks_json', definition: 'TEXT' },
+  { name: 'notes', definition: 'TEXT' },
+];
+
+async function ensureDbInitialized(forceColumnCheck = false) {
+  if (!forceColumnCheck && globalThis.__companies_cols_verified_v2) return;
   const client = getTursoClient();
   try {
     await initializeSchema(client);
-    try {
-      await client.execute('ALTER TABLE companies ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1');
-    } catch {
-      // Column may already exist
+    const tableInfo = await client.execute('PRAGMA table_info(companies)');
+    const existingCols = new Set(tableInfo.rows.map((row) => String(row.name)));
+    for (const col of COMPANY_OPTIONAL_COLUMNS) {
+      if (!existingCols.has(col.name)) {
+        try {
+          await client.execute(`ALTER TABLE companies ADD COLUMN ${col.name} ${col.definition}`);
+        } catch {
+          // Column may already exist from a concurrent request
+        }
+      }
     }
-    schemaInitialized = true;
+    globalThis.__companies_cols_verified_v2 = true;
   } catch (err) {
     console.error('Turso Schema initialization warning:', err);
+  }
+}
+
+function cleanOptionalText(val: unknown): string | undefined {
+  if (val === null || val === undefined) return undefined;
+  const trimmed = String(val).trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function sanitizeExtraBankAccounts(raw: unknown): CompanyBankAccount[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((item, idx): CompanyBankAccount | null => {
+      if (!item || typeof item !== 'object') return null;
+      const obj = item as Record<string, unknown>;
+      const cleaned: CompanyBankAccount = {
+        id: cleanOptionalText(obj.id) || `bank-${idx + 1}`,
+        label: cleanOptionalText(obj.label),
+        bankAccountName: cleanOptionalText(obj.bankAccountName),
+        bankName: cleanOptionalText(obj.bankName),
+        bankBranch: cleanOptionalText(obj.bankBranch),
+        bankAccountNumber: cleanOptionalText(obj.bankAccountNumber),
+        ifscCode: cleanOptionalText(obj.ifscCode)?.toUpperCase(),
+        micrCode: cleanOptionalText(obj.micrCode),
+        upiId: cleanOptionalText(obj.upiId),
+      };
+      const hasAnyDetail = Boolean(
+        cleaned.label ||
+          cleaned.bankAccountName ||
+          cleaned.bankName ||
+          cleaned.bankBranch ||
+          cleaned.bankAccountNumber ||
+          cleaned.ifscCode ||
+          cleaned.micrCode ||
+          cleaned.upiId
+      );
+      return hasAnyDetail ? cleaned : null;
+    })
+    .filter((b): b is CompanyBankAccount => b !== null);
+}
+
+function parseExtraBankAccountsJson(raw: unknown): CompanyBankAccount[] {
+  if (!raw || typeof raw !== 'string') return [];
+  try {
+    return sanitizeExtraBankAccounts(JSON.parse(raw));
+  } catch {
+    return [];
   }
 }
 
@@ -109,6 +186,22 @@ export async function getCompanies(): Promise<Company[]> {
         isActive: r.is_active !== undefined ? Boolean(r.is_active) : true,
         openingBalance: Math.max(0, Number(r.opening_balance || 0)),
         openingBalanceType: (String(r.opening_balance_type || 'DEBIT').toUpperCase() === 'CREDIT' ? 'CREDIT' : 'DEBIT') as 'DEBIT' | 'CREDIT',
+        gstNumber: cleanOptionalText(r.gst_number),
+        ownerName: cleanOptionalText(r.owner_name),
+        phoneCountryCode: cleanOptionalText(r.phone_country_code),
+        phone: cleanOptionalText(r.phone),
+        address: cleanOptionalText(r.address),
+        aadhaarNumber: cleanOptionalText(r.aadhaar_number),
+        panNumber: cleanOptionalText(r.pan_number),
+        bankAccountName: cleanOptionalText(r.bank_account_name),
+        bankName: cleanOptionalText(r.bank_name),
+        bankBranch: cleanOptionalText(r.bank_branch),
+        bankAccountNumber: cleanOptionalText(r.bank_account_number),
+        ifscCode: cleanOptionalText(r.ifsc_code),
+        micrCode: cleanOptionalText(r.micr_code),
+        upiId: cleanOptionalText(r.upi_id),
+        extraBankAccounts: parseExtraBankAccountsJson(r.extra_banks_json),
+        notes: cleanOptionalText(r.notes),
         totalFunded,
         totalCollected,
         outstandingAmount: outstanding,
@@ -211,15 +304,33 @@ export async function createCompany(data: {
   isOutsideParty?: boolean;
   openingBalance?: number;
   openingBalanceType?: 'DEBIT' | 'CREDIT';
+  gstNumber?: string;
+  ownerName?: string;
+  phoneCountryCode?: string;
+  phone?: string;
+  address?: string;
+  aadhaarNumber?: string;
+  panNumber?: string;
+  bankAccountName?: string;
+  bankName?: string;
+  bankBranch?: string;
+  bankAccountNumber?: string;
+  ifscCode?: string;
+  micrCode?: string;
+  upiId?: string;
+  extraBankAccounts?: CompanyBankAccount[];
+  notes?: string;
 }, actor?: AuditActor): Promise<Company> {
   await ensureDbInitialized();
   const client = getTursoClient();
 
   const code = data.shortCode.trim().toUpperCase();
-  const id = `COMP-${code.replace(/[^A-Z0-9]/g, '')}`;
+  const baseSlug = code.replace(/[^A-Z0-9]/g, '') || `${Date.now()}`;
+  const id = `COMP-${baseSlug}`;
   const now = new Date().toISOString().slice(0, 10);
   const openingBalance = Math.max(0, Number(data.openingBalance || 0));
   const openingBalanceType = data.openingBalanceType === 'CREDIT' ? 'CREDIT' : 'DEBIT';
+  const extraBanks = sanitizeExtraBankAccounts(data.extraBankAccounts);
 
   const newCompany: Company = {
     id,
@@ -228,6 +339,22 @@ export async function createCompany(data: {
     isOutsideParty: !!data.isOutsideParty,
     openingBalance,
     openingBalanceType,
+    gstNumber: cleanOptionalText(data.gstNumber)?.toUpperCase(),
+    ownerName: cleanOptionalText(data.ownerName),
+    phoneCountryCode: cleanOptionalText(data.phoneCountryCode),
+    phone: cleanOptionalText(data.phone),
+    address: cleanOptionalText(data.address),
+    aadhaarNumber: cleanOptionalText(data.aadhaarNumber),
+    panNumber: cleanOptionalText(data.panNumber)?.toUpperCase(),
+    bankAccountName: cleanOptionalText(data.bankAccountName),
+    bankName: cleanOptionalText(data.bankName),
+    bankBranch: cleanOptionalText(data.bankBranch),
+    bankAccountNumber: cleanOptionalText(data.bankAccountNumber),
+    ifscCode: cleanOptionalText(data.ifscCode)?.toUpperCase(),
+    micrCode: cleanOptionalText(data.micrCode),
+    upiId: cleanOptionalText(data.upiId),
+    extraBankAccounts: extraBanks,
+    notes: cleanOptionalText(data.notes),
     totalFunded: 0,
     totalCollected: 0,
     outstandingAmount: 0,
@@ -235,9 +362,37 @@ export async function createCompany(data: {
   };
 
   await client.execute({
-    sql: `INSERT OR REPLACE INTO companies (id, name, short_code, is_outside_party, is_active, opening_balance, opening_balance_type, created_at)
-          VALUES (?, ?, ?, ?, 1, ?, ?, ?)`,
-    args: [newCompany.id, newCompany.name, newCompany.shortCode, newCompany.isOutsideParty ? 1 : 0, openingBalance, openingBalanceType, now],
+    sql: `INSERT OR REPLACE INTO companies (
+      id, name, short_code, is_outside_party, is_active, opening_balance, opening_balance_type,
+      gst_number, owner_name, phone_country_code, phone, address, aadhaar_number, pan_number,
+      bank_account_name, bank_name, bank_branch, bank_account_number, ifsc_code, micr_code, upi_id,
+      extra_banks_json, notes, created_at
+    ) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    args: [
+      newCompany.id,
+      newCompany.name,
+      newCompany.shortCode,
+      newCompany.isOutsideParty ? 1 : 0,
+      openingBalance,
+      openingBalanceType,
+      newCompany.gstNumber || null,
+      newCompany.ownerName || null,
+      newCompany.phoneCountryCode || null,
+      newCompany.phone || null,
+      newCompany.address || null,
+      newCompany.aadhaarNumber || null,
+      newCompany.panNumber || null,
+      newCompany.bankAccountName || null,
+      newCompany.bankName || null,
+      newCompany.bankBranch || null,
+      newCompany.bankAccountNumber || null,
+      newCompany.ifscCode || null,
+      newCompany.micrCode || null,
+      newCompany.upiId || null,
+      extraBanks.length > 0 ? JSON.stringify(extraBanks) : null,
+      newCompany.notes || null,
+      now,
+    ],
   });
 
   await logAudit({
@@ -273,6 +428,144 @@ export async function deleteCompany(id: string, actor?: AuditActor): Promise<boo
     isSensitive: false,
   });
   return true;
+}
+
+export async function updateCompany(
+  id: string,
+  updates: Partial<Company>,
+  actor?: AuditActor,
+): Promise<Company | null> {
+  await ensureDbInitialized();
+  const current = await getCompanyById(id);
+  if (!current) return null;
+
+  const hasField = (key: keyof Company) => Object.prototype.hasOwnProperty.call(updates, key);
+
+  const nextName = hasField('name')
+    ? String(updates.name || '').trim() || current.name
+    : current.name;
+  const nextShortCode = hasField('shortCode')
+    ? String(updates.shortCode || '').trim().toUpperCase() || current.shortCode
+    : current.shortCode;
+  const nextIsOutside = hasField('isOutsideParty')
+    ? Boolean(updates.isOutsideParty)
+    : current.isOutsideParty;
+  const nextOpeningBalance = hasField('openingBalance')
+    ? Math.max(0, Number(updates.openingBalance || 0))
+    : Math.max(0, Number(current.openingBalance || 0));
+  const nextOpeningBalanceType: 'DEBIT' | 'CREDIT' = hasField('openingBalanceType')
+    ? updates.openingBalanceType === 'CREDIT'
+      ? 'CREDIT'
+      : 'DEBIT'
+    : current.openingBalanceType === 'CREDIT'
+      ? 'CREDIT'
+      : 'DEBIT';
+
+  const nextExtraBanks = hasField('extraBankAccounts')
+    ? sanitizeExtraBankAccounts(updates.extraBankAccounts)
+    : current.extraBankAccounts || [];
+
+  const merged: Company = {
+    ...current,
+    name: nextName,
+    shortCode: nextShortCode,
+    isOutsideParty: nextIsOutside,
+    openingBalance: nextOpeningBalance,
+    openingBalanceType: nextOpeningBalanceType,
+    gstNumber: hasField('gstNumber') ? cleanOptionalText(updates.gstNumber)?.toUpperCase() : current.gstNumber,
+    ownerName: hasField('ownerName') ? cleanOptionalText(updates.ownerName) : current.ownerName,
+    phoneCountryCode: hasField('phoneCountryCode') ? cleanOptionalText(updates.phoneCountryCode) : current.phoneCountryCode,
+    phone: hasField('phone') ? cleanOptionalText(updates.phone) : current.phone,
+    address: hasField('address') ? cleanOptionalText(updates.address) : current.address,
+    aadhaarNumber: hasField('aadhaarNumber') ? cleanOptionalText(updates.aadhaarNumber) : current.aadhaarNumber,
+    panNumber: hasField('panNumber') ? cleanOptionalText(updates.panNumber)?.toUpperCase() : current.panNumber,
+    bankAccountName: hasField('bankAccountName') ? cleanOptionalText(updates.bankAccountName) : current.bankAccountName,
+    bankName: hasField('bankName') ? cleanOptionalText(updates.bankName) : current.bankName,
+    bankBranch: hasField('bankBranch') ? cleanOptionalText(updates.bankBranch) : current.bankBranch,
+    bankAccountNumber: hasField('bankAccountNumber') ? cleanOptionalText(updates.bankAccountNumber) : current.bankAccountNumber,
+    ifscCode: hasField('ifscCode') ? cleanOptionalText(updates.ifscCode)?.toUpperCase() : current.ifscCode,
+    micrCode: hasField('micrCode') ? cleanOptionalText(updates.micrCode) : current.micrCode,
+    upiId: hasField('upiId') ? cleanOptionalText(updates.upiId) : current.upiId,
+    extraBankAccounts: nextExtraBanks,
+    notes: hasField('notes') ? cleanOptionalText(updates.notes) : current.notes,
+  };
+
+  const client = getTursoClient();
+  const statement = {
+    sql: `UPDATE companies SET
+      name = ?,
+      short_code = ?,
+      is_outside_party = ?,
+      opening_balance = ?,
+      opening_balance_type = ?,
+      gst_number = ?,
+      owner_name = ?,
+      phone_country_code = ?,
+      phone = ?,
+      address = ?,
+      aadhaar_number = ?,
+      pan_number = ?,
+      bank_account_name = ?,
+      bank_name = ?,
+      bank_branch = ?,
+      bank_account_number = ?,
+      ifsc_code = ?,
+      micr_code = ?,
+      upi_id = ?,
+      extra_banks_json = ?,
+      notes = ?
+      WHERE id = ?`,
+    args: [
+      merged.name,
+      merged.shortCode,
+      merged.isOutsideParty ? 1 : 0,
+      merged.openingBalance || 0,
+      merged.openingBalanceType || 'DEBIT',
+      merged.gstNumber || null,
+      merged.ownerName || null,
+      merged.phoneCountryCode || null,
+      merged.phone || null,
+      merged.address || null,
+      merged.aadhaarNumber || null,
+      merged.panNumber || null,
+      merged.bankAccountName || null,
+      merged.bankName || null,
+      merged.bankBranch || null,
+      merged.bankAccountNumber || null,
+      merged.ifscCode || null,
+      merged.micrCode || null,
+      merged.upiId || null,
+      nextExtraBanks.length > 0 ? JSON.stringify(nextExtraBanks) : null,
+      merged.notes || null,
+      current.id,
+    ],
+  };
+
+  try {
+    await client.execute(statement);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (/no such column/i.test(message)) {
+      await ensureDbInitialized(true);
+      await client.execute(statement);
+    } else {
+      throw err;
+    }
+  }
+
+  const saved = await getCompanyById(current.id);
+  await logAudit({
+    actorId: actor?.id || 'SYSTEM',
+    actorName: actor?.name || 'System',
+    actorRoleId: actor?.primaryRoleId ?? 0,
+    action: 'Updated Company',
+    target: `Company: ${merged.name} (${current.id})`,
+    beforeVal: JSON.stringify(current),
+    afterVal: JSON.stringify(saved || merged),
+    isSensitive: true,
+  });
+
+  return saved || merged;
 }
 
 export async function updateCompanyOpeningBalance(

@@ -83,13 +83,36 @@ export function flattenLoansForExport(loans: Loan[]): FlattenedLoanExportRow[] {
 
 import ExcelJS from 'exceljs';
 
-function getExportTimestamp(): string {
+function getExportDateStamp(): string {
   const now = new Date();
   const pad = (n: number) => String(n).padStart(2, '0');
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
-export async function exportLoansToExcel(loans: Loan[], dateRangeLabel?: string) {
+export function buildLoanExportFilename(
+  loans: Loan[],
+  isSelectionExport: boolean
+): string {
+  const dateStamp = getExportDateStamp();
+  if (isSelectionExport) {
+    if (loans.length === 1) {
+      const codeOrName = String(loans[0].codeNo || loans[0].customerName || loans[0].id || 'Loan')
+        .trim()
+        .replace(/[^a-zA-Z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 24);
+      return `ASR-Loan-${codeOrName || 'Record'}-${dateStamp}`;
+    }
+    return `ASR-Loans-Selected-${dateStamp}`;
+  }
+  return `ASR-Loans-${dateStamp}`;
+}
+
+export async function exportLoansToExcel(
+  loans: Loan[],
+  dateRangeLabel?: string,
+  customFilenamePrefix?: string
+) {
   const rows = flattenLoansForExport(loans);
 
   const workbook = new ExcelJS.Workbook();
@@ -327,28 +350,31 @@ export async function exportLoansToExcel(loans: Loan[], dateRangeLabel?: string)
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  const sanitizedRange = (dateRangeLabel || 'All_Dates').replace(/[^a-zA-Z0-9_-]/g, '_');
-  a.download = `ASR_Loans_Ledger_${sanitizedRange}_${getExportTimestamp()}.xlsx`;
+  const fallbackName = `ASR-Loans-${getExportDateStamp()}`;
+  const baseName = customFilenamePrefix || fallbackName;
+  const hasDateSuffix = /\d{4}-\d{2}-\d{2}$/.test(baseName);
+  a.download = `${hasDateSuffix ? baseName : `${baseName}-${getExportDateStamp()}`}.xlsx`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
 }
 
-export function exportLoansToPDF(loans: Loan[], dateRangeLabel?: string) {
+export function exportLoansToPDF(
+  loans: Loan[],
+  dateRangeLabel?: string,
+  customFilenamePrefix?: string,
+  subtitleTag?: string
+) {
   const rows = flattenLoansForExport(loans);
   const totalAmount = rows.reduce((s, r) => s + r.amountDue, 0);
-  const outstandingAmount = loans.reduce((sum, loan) => sum + Number(loan.totalOutstanding || 0), 0);
-  const collectedAmount = loans.reduce((sum, l) => {
-    return sum + (l.installments || []).reduce((instSum, inst) => {
-      if (inst.status === 'PASS' || inst.status === 'CLS' || inst.status === 'Paid') {
-        return instSum + (inst.amountDue || 0);
-      }
-      return instSum;
-    }, 0);
+  const outstandingAmount = loans.reduce((sum, loan) => {
+    const opening = Number(loan.openingBalance || 0) * (loan.openingBalanceType === 'CREDIT' ? -1 : 1);
+    const scheduled = loan.isOpeningBalanceOnly ? 0 : Number(loan.totalAmount || 0);
+    return sum + Math.max(0, opening + scheduled - Number(loan.totalCollected || 0));
   }, 0);
+  const collectedAmount = loans.reduce((sum, l) => sum + Number(l.totalCollected || 0), 0);
 
-  // Initialize Landscape A4 PDF document
   const doc = new jsPDF({
     orientation: 'landscape',
     unit: 'pt',
@@ -357,54 +383,84 @@ export function exportLoansToPDF(loans: Loan[], dateRangeLabel?: string) {
 
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
+  const marginX = 26;
+  const pdfMoney = (v: number) => `INR ${Math.round(Number(v) || 0).toLocaleString('en-IN')}`;
+  const generatedStr = new Date().toLocaleString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  });
 
-  // Header Background Bar
-  doc.setFillColor(112, 26, 53); // #701A35 ASR Brand Maroon
-  doc.rect(0, 0, pageWidth, 55, 'F');
+  // Top Executive Burgundy & Gold Header Banner
+  doc.setFillColor(92, 20, 43);
+  doc.rect(0, 0, pageWidth, 64, 'F');
+  doc.setFillColor(197, 160, 89);
+  doc.rect(0, 64, pageWidth, 2.5, 'F');
 
-  // Brand Logo / Gold Accent
-  doc.setFillColor(197, 160, 89); // #C5A059 Gold Accent
-  doc.rect(0, 52, pageWidth, 3, 'F');
+  doc.setFillColor(197, 160, 89);
+  doc.roundedRect(marginX, 16, 4, 34, 2, 2, 'F');
 
-  // Title
+  doc.setFont('times', 'bold');
+  doc.setFontSize(18);
+  doc.setTextColor(238, 216, 161);
+  doc.text('ASR GROUP', marginX + 12, 31);
+
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(16);
+  doc.setFontSize(9.5);
   doc.setTextColor(255, 255, 255);
-  doc.text('ASR GROUP · Executive Loans & EMI Ledger', 30, 28);
+  doc.text('LOANS & PAYMENT SCHEDULES LEDGER', marginX + 12, 47);
 
-  // Subtitle / Filters
-  doc.setFont('helvetica', 'normal');
+  const scopeLabel = subtitleTag
+    ? `${subtitleTag} (${loans.length} ${loans.length === 1 ? 'Loan' : 'Loans'} · ${rows.length} Entries)`
+    : `${loans.length} ${loans.length === 1 ? 'Loan' : 'Loans'} · ${rows.length} Entries`;
+  doc.setFont('helvetica', 'bold');
   doc.setFontSize(9);
   doc.setTextColor(238, 216, 161);
-  const subtitle = `Filter Range: ${dateRangeLabel || 'All Dates'}  |  Total Facilities: ${loans.length}  |  Total Entries: ${rows.length}  |  Generated: ${new Date().toLocaleString('en-IN')}`;
-  doc.text(subtitle, 30, 44);
+  doc.text(scopeLabel, pageWidth - marginX, 29, { align: 'right' });
 
-  // Summary KPI Cards on top
-  doc.setDrawColor(230, 225, 214);
-  doc.setFillColor(248, 246, 241);
-  doc.roundedRect(30, 65, 230, 40, 6, 6, 'FD');
-  doc.roundedRect(275, 65, 230, 40, 6, 6, 'FD');
-  doc.roundedRect(520, 65, 230, 40, 6, 6, 'FD');
-
+  doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(120, 110, 100);
-  doc.text('TOTAL PORTFOLIO VOLUME', 40, 78);
-  doc.text('TOTAL RECOVERED / SETTLED', 285, 78);
-  doc.text('OUTSTANDING BALANCE', 530, 78);
+  doc.setTextColor(226, 232, 240);
+  doc.text(`${dateRangeLabel || 'All Dates'}  |  Generated ${generatedStr}`, pageWidth - marginX, 44, { align: 'right' });
 
-  doc.setFontSize(12);
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(17, 24, 39);
-  doc.text(`INR ${totalAmount.toLocaleString('en-IN')}`, 40, 96);
-  doc.setTextColor(4, 120, 87);
-  doc.text(`INR ${collectedAmount.toLocaleString('en-IN')}`, 285, 96);
-  doc.setTextColor(180, 83, 9);
-  doc.text(`INR ${outstandingAmount.toLocaleString('en-IN')}`, 530, 96);
+  // 4 Executive KPI Cards
+  const summaryY = 76;
+  const summaryH = 38;
+  const gap = 10;
+  const cardW = (pageWidth - marginX * 2 - gap * 3) / 4;
 
-  // Table Columns
+  const kpis = [
+    { label: 'LOAN FACILITIES', value: `${loans.length} (${rows.length} EMIs)`, accent: [112, 26, 53] as [number, number, number] },
+    { label: 'TOTAL PORTFOLIO VOLUME', value: pdfMoney(totalAmount), accent: [180, 125, 30] as [number, number, number] },
+    { label: 'RECOVERED / SETTLED', value: pdfMoney(collectedAmount), accent: [4, 120, 87] as [number, number, number] },
+    { label: 'OUTSTANDING BALANCE', value: pdfMoney(outstandingAmount), accent: [190, 18, 60] as [number, number, number] },
+  ];
+
+  kpis.forEach((kpi, idx) => {
+    const cardX = marginX + idx * (cardW + gap);
+    doc.setFillColor(251, 248, 241);
+    doc.setDrawColor(219, 204, 173);
+    doc.setLineWidth(0.6);
+    doc.roundedRect(cardX, summaryY, cardW, summaryH, 4, 4, 'FD');
+
+    doc.setFillColor(kpi.accent[0], kpi.accent[1], kpi.accent[2]);
+    doc.roundedRect(cardX, summaryY, cardW, 2.5, 1.5, 1.5, 'F');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text(kpi.label, cardX + 10, summaryY + 14);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10.5);
+    doc.setTextColor(kpi.accent[0], kpi.accent[1], kpi.accent[2]);
+    doc.text(kpi.value, cardX + 10, summaryY + 29);
+  });
+
   const tableHeaders = [
-    'Loan ID',
     '#',
     'Client / Borrower',
     'Code',
@@ -414,96 +470,119 @@ export function exportLoansToPDF(loans: Loan[], dateRangeLabel?: string) {
     'Status',
     'Recd Date',
     'Cheque / Ref',
-    'All Funding Entities Involved',
+    'Funding Splits',
   ];
 
   const tableBody = rows.map((r) => {
     const activeSplits = Object.entries(r.companyValues).filter(([, amount]) => amount > 0);
     const splitText = activeSplits.length > 0
       ? activeSplits.map(([name, amt]) => `${name} (${amt.toLocaleString('en-IN')})`).join(' · ')
-      : (r.depName ? `${r.depName} (${r.amountDue.toLocaleString('en-IN')})` : '-');
+      : (r.depName ? `${r.depName} (${r.amountDue.toLocaleString('en-IN')})` : '—');
 
     return [
-      r.loanId,
       String(r.seqNo),
       r.clientName,
-      r.codeNo || '-',
-      r.place || '',
-      r.dueDate || '-',
+      r.codeNo || '—',
+      r.place || '—',
+      r.dueDate || '—',
       r.amountDue.toLocaleString('en-IN'),
       r.status || 'PENDING',
-      r.recdDate || '-',
-      r.chqNo || '-',
+      r.recdDate || '—',
+      r.chqNo || '—',
       splitText,
     ];
   });
 
   autoTable(doc, {
-    startY: 115,
+    startY: summaryY + summaryH + 12,
+    margin: { top: 40, right: marginX, bottom: 34, left: marginX },
     head: [tableHeaders],
     body: tableBody,
-    foot: [
-      [
-        'TOTAL',
-        '',
-        `Total ${loans.length} Loans (${rows.length} entries)`,
-        '',
-        '',
-        '',
-        `INR ${totalAmount.toLocaleString('en-IN')}`,
-        '',
-        '',
-        '',
-        `${new Set(rows.flatMap((row) => Object.keys(row.companyValues))).size} Linked Companies`,
-      ],
-    ],
-    theme: 'striped',
+    foot: [[
+      '',
+      `TOTAL (${loans.length} ${loans.length === 1 ? 'Loan' : 'Loans'} · ${rows.length} entries)`,
+      '',
+      '',
+      '',
+      pdfMoney(totalAmount),
+      '',
+      '',
+      '',
+      `${new Set(rows.flatMap((row) => Object.keys(row.companyValues))).size} Linked Companies`,
+    ]],
+    showFoot: 'lastPage',
+    theme: 'grid',
+    styles: {
+      font: 'helvetica',
+      fontSize: 8,
+      cellPadding: { top: 5, right: 5, bottom: 5, left: 5 },
+      lineColor: [226, 217, 200],
+      lineWidth: 0.45,
+      textColor: [30, 41, 59],
+      valign: 'middle',
+      overflow: 'linebreak',
+    },
     headStyles: {
-      fillColor: [112, 26, 53],
-      textColor: [255, 255, 255],
+      fillColor: [92, 20, 43],
+      textColor: [238, 216, 161],
       fontStyle: 'bold',
       fontSize: 8,
       halign: 'left',
+      cellPadding: { top: 6, right: 5, bottom: 6, left: 5 },
     },
     footStyles: {
-      fillColor: [243, 239, 230],
-      textColor: [112, 26, 53],
+      fillColor: [245, 233, 204],
+      textColor: [92, 20, 43],
       fontStyle: 'bold',
-      fontSize: 8,
-    },
-    bodyStyles: {
-      fontSize: 7.5,
-      textColor: [30, 41, 59],
-      cellPadding: 4,
+      fontSize: 8.5,
+      cellPadding: { top: 6, right: 5, bottom: 6, left: 5 },
     },
     alternateRowStyles: {
-      fillColor: [250, 248, 245],
+      fillColor: [251, 248, 242],
     },
     columnStyles: {
-      0: { fontStyle: 'bold', cellWidth: 62 },  // Loan ID
-      1: { halign: 'center', cellWidth: 18 },   // #
-      2: { fontStyle: 'bold', cellWidth: 120 }, // Client Name
-      3: { cellWidth: 38 },                     // Code
-      4: { cellWidth: 48 },                     // Place
-      5: { cellWidth: 48 },                     // Due Date
-      6: { halign: 'right', fontStyle: 'bold', cellWidth: 60 }, // Amount
-      7: { halign: 'center', cellWidth: 42 },   // Status
-      8: { cellWidth: 48 },                     // Recd Date
-      9: { cellWidth: 48 },                     // Cheque
-      10: { cellWidth: 245 },                   // All Funding Entities Involved
+      0: { halign: 'center', cellWidth: 22 },
+      1: { fontStyle: 'bold', cellWidth: 132, textColor: [92, 20, 43] },
+      2: { cellWidth: 46, halign: 'center' },
+      3: { cellWidth: 56 },
+      4: { cellWidth: 56 },
+      5: { halign: 'right', fontStyle: 'bold', cellWidth: 68 },
+      6: { halign: 'center', cellWidth: 50 },
+      7: { cellWidth: 56 },
+      8: { cellWidth: 54 },
+      9: { cellWidth: 'auto' },
     },
-    margin: { top: 115, right: 25, bottom: 40, left: 25 },
+    didParseCell: (hookData) => {
+      if (hookData.section === 'head') {
+        if ([0, 2, 6].includes(hookData.column.index)) hookData.cell.styles.halign = 'center';
+        if (hookData.column.index === 5) hookData.cell.styles.halign = 'right';
+      }
+      if (hookData.section === 'foot' && hookData.column.index === 5) {
+        hookData.cell.styles.halign = 'right';
+      }
+    },
     didDrawPage: (data) => {
-      // Footer page numbering
+      const totalPages = doc.getNumberOfPages();
+      doc.setDrawColor(214, 195, 150);
+      doc.setLineWidth(0.5);
+      doc.line(marginX, pageHeight - 24, pageWidth - marginX, pageHeight - 24);
+
+      doc.setFont('times', 'bold');
       doc.setFontSize(8);
+      doc.setTextColor(92, 20, 43);
+      doc.text('ASR GROUP', marginX, pageHeight - 12);
+
       doc.setFont('helvetica', 'normal');
-      doc.setTextColor(150, 150, 150);
-      const str = `Page ${data.pageNumber} of ${doc.getNumberOfPages()}  |  ASR GROUP  |  Confidential`;
-      doc.text(str, pageWidth / 2, pageHeight - 15, { align: 'center' });
+      doc.setFontSize(7.5);
+      doc.setTextColor(100, 116, 139);
+      doc.text('Confidential Loans Ledger', marginX + 52, pageHeight - 12);
+      doc.text(`Generated ${generatedStr}`, pageWidth / 2, pageHeight - 12, { align: 'center' });
+      doc.text(`Page ${data.pageNumber} of ${totalPages}`, pageWidth - marginX, pageHeight - 12, { align: 'right' });
     },
   });
 
-  const sanitizedRange = (dateRangeLabel || 'All_Dates').replace(/[^a-zA-Z0-9_-]/g, '_');
-  const filename = `ASR_Loans_Report_${sanitizedRange}_${getExportTimestamp()}.pdf`;
-  doc.save(filename);
+  const fallbackName = `ASR-Loans-${getExportDateStamp()}`;
+  const baseName = customFilenamePrefix || fallbackName;
+  const hasDateSuffix = /\d{4}-\d{2}-\d{2}$/.test(baseName);
+  doc.save(`${hasDateSuffix ? baseName : `${baseName}-${getExportDateStamp()}`}.pdf`);
 }

@@ -22,6 +22,10 @@ import {
   TrendingUp,
   CheckCircle2,
   Clock,
+  FileSpreadsheet,
+  FileText,
+  Upload,
+  Loader2,
 } from 'lucide-react';
 import { StatusPill } from '@/components/ui/StatusPill';
 import { CompanySplitBadge } from '@/components/ui/CompanySplitBadge';
@@ -31,9 +35,16 @@ import { getTodayIsoDate } from '@/components/ui/DatePicker';
 import { MoneyDisplay } from '@/components/ui/MoneyDisplay';
 import { ConfirmModal } from '@/components/ui/ConfirmModal';
 import { InlineOpeningBalanceEditor } from '@/components/ui/InlineOpeningBalanceEditor';
+import {
+  buildLoanExportFilename,
+  exportLoansToExcel,
+  exportLoansToPDF,
+} from '@/lib/utils/exportLoansLedger';
+import { getAuthorizedLoansForExport, requestLoanExportAccess } from '@/lib/exportAuthorization';
 
 const NewLoanModal = dynamic(() => import('@/app/loans/_components/new-loan/NewLoanModal').then((module) => module.NewLoanModal));
 const EditLoanExcelModal = dynamic(() => import('./EditLoanExcelModal').then((module) => module.EditLoanExcelModal));
+const ImportLoansModal = dynamic(() => import('./ImportLoansModal').then((module) => module.ImportLoansModal));
 
 function parseToDate(dStr: string | null | undefined): Date | null {
   if (!dStr) return null;
@@ -130,11 +141,15 @@ export const LoansListView: React.FC = () => {
     deleteLoan,
     updateLoanInstallment,
     updateLoanOpeningBalance,
+    hasModulePermission,
+    showToast,
     isLoading,
   } = useApp();
 
   // Modals & Multi-select delete state
   const [isWizardOpen, setIsWizardOpen] = useState(false);
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
+  const [exportFormatActive, setExportFormatActive] = useState<'excel' | 'pdf' | null>(null);
   const [selectedEditLoan, setSelectedEditLoan] = useState<Loan | null>(null);
   const [loanToDelete, setLoanToDelete] = useState<Loan | null>(null);
   const [selectedLoanIds, setSelectedLoanIds] = useState<Set<string>>(new Set());
@@ -400,6 +415,67 @@ export const LoansListView: React.FC = () => {
     }
   };
 
+  const exportTargets =
+    activeSelectedLoans.length > 0 ? activeSelectedLoans : filteredAndSortedLoans;
+
+  const activeDateRangeLabel = dateRange.startDate
+    ? `${dateRange.startDate} to ${dateRange.endDate || dateRange.startDate}`
+    : 'All Dates';
+
+  const handleExportLoans = async (format: 'excel' | 'pdf') => {
+    if (exportFormatActive || exportTargets.length === 0) return;
+
+    if (!hasModulePermission('loans', 'export')) {
+      const result = await requestLoanExportAccess();
+      showToast(
+        result.success ? 'Access Request Submitted' : 'Access Request Failed',
+        result.success
+          ? 'Loan export access was sent to the Super Admin for approval.'
+          : result.error,
+        result.success ? 'info' : 'error'
+      );
+      return;
+    }
+
+    setExportFormatActive(format);
+    try {
+      const authorizedLoans = await getAuthorizedLoansForExport();
+      if (!authorizedLoans) {
+        showToast('Export Failed', 'Unable to fetch authorized loan ledger data.', 'error');
+        return;
+      }
+
+      const targetIdSet = new Set(exportTargets.map((l) => l.id));
+      const exportList = authorizedLoans.filter((loan) => targetIdSet.has(loan.id));
+      if (exportList.length === 0) {
+        showToast('Nothing to Export', 'No matching loans found for export.', 'warning');
+        return;
+      }
+
+      const isSelectionExport = activeSelectedLoans.length > 0;
+      const filenamePrefix = buildLoanExportFilename(exportList, isSelectionExport);
+      const subtitleTag = isSelectionExport
+        ? 'Selected Loans'
+        : statusFilter !== 'ALL' || selectedClients.size > 0 || searchQuery.trim()
+          ? 'Filtered Loans'
+          : 'All Loans';
+
+      if (format === 'excel') {
+        await exportLoansToExcel(exportList, activeDateRangeLabel, filenamePrefix);
+      } else {
+        exportLoansToPDF(exportList, activeDateRangeLabel, filenamePrefix, subtitleTag);
+      }
+
+      showToast(
+        format === 'excel' ? 'Excel Downloaded' : 'PDF Downloaded',
+        `Saved ${filenamePrefix}.${format === 'excel' ? 'xlsx' : 'pdf'} (${exportList.length} ${exportList.length === 1 ? 'loan' : 'loans'}).`,
+        'success'
+      );
+    } finally {
+      setExportFormatActive(null);
+    }
+  };
+
   // Aggregate Metrics based on filtered view
   const totalPortfolioAmount = useMemo(
     () => filteredAndSortedLoans.reduce((sum, l) => sum + (l.totalAmount || 0), 0),
@@ -444,11 +520,11 @@ export const LoansListView: React.FC = () => {
   return (
     <div className="space-y-3 sm:space-y-5 animate-in fade-in duration-200">
       {/* Top Header Card with Single-Line Actions */}
-      <div className={`${styles.loansHeader} p-4 sm:px-5 sm:py-4 rounded-2xl flex flex-col lg:flex-row lg:items-center justify-between gap-4`}>
+      <div className={`${styles.loansHeader} ${styles.loansHeroCard} p-4 sm:px-5 sm:py-4 rounded-2xl flex flex-col lg:flex-row lg:items-center justify-between gap-4`}>
         <div className={styles.loansHeaderAccent} aria-hidden="true" />
-        <div className="min-w-0 flex-1 pl-1.5">
+        <div className="relative z-10 min-w-0 flex-1 pl-1.5">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#701A35] text-[#EED8A1] shadow-sm flex items-center justify-center shrink-0">
+            <div className={`w-10 h-10 rounded-xl ${styles.loansHeroIcon} flex items-center justify-center shrink-0`}>
               <CreditCard className="w-5 h-5" />
             </div>
             <div className="min-w-0">
@@ -462,12 +538,72 @@ export const LoansListView: React.FC = () => {
           </div>
         </div>
 
-        {/* Header Action — Only New Loan */}
-        <div className="shrink-0 w-full sm:w-auto">
+        {/* Header Actions: Import Excel, Export Excel, Export PDF & New Loan */}
+        <div className="relative z-10 shrink-0 w-full lg:w-auto flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setIsImportModalOpen(true)}
+            className={`${styles.importExcelBtn} px-3.5 py-2 text-xs font-extrabold rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer`}
+            title="Download template or import New Loans from Excel (.xlsx / .xls)"
+          >
+            <Upload className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+            <span>Import Excel</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleExportLoans('excel')}
+            disabled={exportFormatActive !== null || exportTargets.length === 0}
+            className={`${styles.exportExcelBtn} px-3.5 py-2 text-xs font-extrabold rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed`}
+            title={
+              activeSelectedLoans.length > 0
+                ? `Export ${activeSelectedLoans.length} selected loans to Excel (.xlsx)`
+                : 'Export filtered loans to Excel (.xlsx)'
+            }
+          >
+            {exportFormatActive === 'excel' ? (
+              <Loader2 className="w-3.5 h-3.5 text-emerald-500 animate-spin shrink-0" />
+            ) : (
+              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+            )}
+            <span>
+              {exportFormatActive === 'excel'
+                ? 'Exporting...'
+                : activeSelectedLoans.length > 0
+                  ? `Excel (${activeSelectedLoans.length})`
+                  : 'Export Excel'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleExportLoans('pdf')}
+            disabled={exportFormatActive !== null || exportTargets.length === 0}
+            className={`${styles.exportPdfBtn} px-3.5 py-2 text-xs font-extrabold rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed`}
+            title={
+              activeSelectedLoans.length > 0
+                ? `Export ${activeSelectedLoans.length} selected loans to PDF (.pdf)`
+                : 'Export filtered loans to PDF (.pdf)'
+            }
+          >
+            {exportFormatActive === 'pdf' ? (
+              <Loader2 className="w-3.5 h-3.5 text-[#C5A059] animate-spin shrink-0" />
+            ) : (
+              <FileText className="w-3.5 h-3.5 text-[#C5A059] shrink-0" />
+            )}
+            <span>
+              {exportFormatActive === 'pdf'
+                ? 'Exporting...'
+                : activeSelectedLoans.length > 0
+                  ? `PDF (${activeSelectedLoans.length})`
+                  : 'Export PDF'}
+            </span>
+          </button>
+
           <button
             type="button"
             onClick={() => setIsWizardOpen(true)}
-            className={`${styles.actionBtnPrimary} w-full sm:w-auto px-4 py-2 text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer`}
+            className={`${styles.actionBtnPrimary} flex-1 sm:flex-none px-4 py-2 text-xs font-extrabold rounded-xl flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer`}
           >
             <Plus className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />
             <span>New Loan</span>
@@ -1454,6 +1590,12 @@ export const LoansListView: React.FC = () => {
       <NewLoanModal
         isOpen={isWizardOpen}
         onClose={() => setIsWizardOpen(false)}
+      />
+
+      {/* New-Loan-Aligned Excel Import & Template Modal */}
+      <ImportLoansModal
+        isOpen={isImportModalOpen}
+        onClose={() => setIsImportModalOpen(false)}
       />
 
       {/* Excel-Style Loan Spreadsheet Editor Modal */}

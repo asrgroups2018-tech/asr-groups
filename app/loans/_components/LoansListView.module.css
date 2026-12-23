@@ -21,6 +21,91 @@
   box-shadow: 0 1px 3px rgb(15 23 42 / 6%);
 }
 
+.loansHeroCard {
+  background: linear-gradient(
+    135deg,
+    rgba(112, 26, 53, 0.065) 0%,
+    var(--surface) 48%,
+    rgba(197, 160, 89, 0.075) 100%
+  );
+  border: 1px solid color-mix(in srgb, var(--gold-primary) 26%, var(--border));
+  box-shadow:
+    0 2px 10px rgba(15, 23, 42, 0.06),
+    0 0 18px rgba(197, 160, 89, 0.06);
+  transition:
+    transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 220ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 180ms ease-out;
+}
+
+.loansHeroCard::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, #701a35 0%, #eed8a1 50%, #701a35 100%);
+  opacity: 0.78;
+  transition: opacity 200ms ease-out, filter 200ms ease-out;
+}
+
+.loansHeroCard::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background:
+    radial-gradient(circle at 12% 30%, rgba(112, 26, 53, 0.14), transparent 52%),
+    radial-gradient(circle at 86% 24%, rgba(197, 160, 89, 0.18), transparent 56%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (hover: hover) {
+  .loansHeroCard:hover {
+    transform: translateY(-2px);
+    border-color: rgba(197, 160, 89, 0.62);
+    box-shadow:
+      0 12px 28px rgba(112, 26, 53, 0.14),
+      0 0 24px rgba(197, 160, 89, 0.2);
+  }
+
+  .loansHeroCard:hover::before {
+    opacity: 1;
+    filter: brightness(1.15);
+  }
+
+  .loansHeroCard:hover::after {
+    opacity: 1;
+  }
+}
+
+:global(html[data-theme='dark']) .loansHeroCard {
+  background: linear-gradient(
+    135deg,
+    rgba(112, 26, 53, 0.24) 0%,
+    #141824 52%,
+    rgba(197, 160, 89, 0.12) 100%
+  );
+  border-color: rgba(238, 216, 161, 0.24);
+  box-shadow:
+    0 6px 22px rgba(0, 0, 0, 0.36),
+    0 0 22px rgba(197, 160, 89, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+@media (hover: hover) {
+  :global(html[data-theme='dark']) .loansHeroCard:hover {
+    border-color: rgba(238, 216, 161, 0.65);
+    box-shadow:
+      0 14px 34px rgba(0, 0, 0, 0.48),
+      0 0 28px rgba(197, 160, 89, 0.24),
+      0 0 16px rgba(112, 26, 53, 0.25);
+  }
+}
+
 .loansHeaderAccent {
   position: absolute;
   left: 0;
@@ -28,7 +113,29 @@
   bottom: 0.75rem;
   width: 3px;
   border-radius: 0 9999px 9999px 0;
-  background: var(--gold-primary);
+  background: linear-gradient(180deg, #f3d78a 0%, var(--gold-primary) 50%, #701a35 100%);
+  box-shadow: 0 0 12px rgba(197, 160, 89, 0.55);
+}
+
+.loansHeroIcon {
+  background: linear-gradient(135deg, #7e2040 0%, #521127 100%);
+  color: #eed8a1;
+  border: 1px solid rgba(238, 216, 161, 0.38);
+  box-shadow:
+    0 4px 14px rgba(112, 26, 53, 0.28),
+    0 0 14px rgba(197, 160, 89, 0.2);
+  transition:
+    transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 180ms ease-out,
+    border-color 180ms ease-out;
+}
+
+.loansHeroCard:hover .loansHeroIcon {
+  transform: scale(1.06);
+  border-color: rgba(238, 216, 161, 0.72);
+  box-shadow:
+    0 6px 18px rgba(112, 26, 53, 0.35),
+    0 0 20px rgba(238, 216, 161, 0.34);
 }
 
 .actionBtnSecondary {
@@ -88,6 +195,108 @@
 
 .actionBtnPrimary:active {
   transform: scale(0.98);
+}
+
+.importExcelBtn,
+.exportExcelBtn,
+.exportPdfBtn {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  color: var(--foreground);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+  transition:
+    transform 130ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 170ms ease-out,
+    border-color 150ms ease-out,
+    background 150ms ease-out;
+}
+
+.importExcelBtn {
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.09) 0%, var(--surface) 72%);
+  border-color: rgba(99, 102, 241, 0.34);
+}
+
+.importExcelBtn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  border-color: rgba(99, 102, 241, 0.7);
+  box-shadow:
+    0 6px 18px rgba(79, 70, 229, 0.16),
+    0 0 14px rgba(129, 140, 248, 0.22);
+}
+
+.exportExcelBtn {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.09) 0%, var(--surface) 72%);
+  border-color: rgba(16, 185, 129, 0.32);
+}
+
+.exportExcelBtn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  border-color: rgba(16, 185, 129, 0.68);
+  box-shadow:
+    0 6px 18px rgba(16, 185, 129, 0.18),
+    0 0 14px rgba(52, 211, 153, 0.22);
+}
+
+.exportPdfBtn {
+  background: linear-gradient(135deg, rgba(190, 18, 60, 0.08) 0%, var(--surface) 62%, rgba(197, 160, 89, 0.12) 100%);
+  border-color: rgba(197, 160, 89, 0.42);
+}
+
+.exportPdfBtn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  border-color: rgba(197, 160, 89, 0.8);
+  box-shadow:
+    0 6px 18px rgba(112, 26, 53, 0.16),
+    0 0 14px rgba(197, 160, 89, 0.24);
+}
+
+.importExcelBtn:active:not(:disabled),
+.exportExcelBtn:active:not(:disabled),
+.exportPdfBtn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+:global(html[data-theme='dark']) .importExcelBtn {
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.16) 0%, #15141e 76%);
+  border-color: rgba(129, 140, 248, 0.34);
+  color: #f8fafc;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+}
+
+:global(html[data-theme='dark']) .importExcelBtn:hover:not(:disabled) {
+  border-color: rgba(165, 180, 252, 0.72);
+  box-shadow:
+    0 6px 20px rgba(79, 70, 229, 0.25),
+    0 0 16px rgba(129, 140, 248, 0.26);
+}
+
+:global(html[data-theme='dark']) .exportExcelBtn {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.16) 0%, #15171d 76%);
+  border-color: rgba(52, 211, 153, 0.34);
+  color: #f8fafc;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+}
+
+:global(html[data-theme='dark']) .exportExcelBtn:hover:not(:disabled) {
+  border-color: rgba(110, 231, 183, 0.72);
+  box-shadow:
+    0 6px 20px rgba(16, 185, 129, 0.26),
+    0 0 16px rgba(52, 211, 153, 0.26);
+}
+
+:global(html[data-theme='dark']) .exportPdfBtn {
+  background: linear-gradient(135deg, rgba(190, 18, 60, 0.22) 0%, #19111b 60%, rgba(197, 160, 89, 0.16) 100%);
+  border-color: rgba(238, 216, 161, 0.34);
+  color: #f8fafc;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+}
+
+:global(html[data-theme='dark']) .exportPdfBtn:hover:not(:disabled) {
+  border-color: rgba(238, 216, 161, 0.72);
+  box-shadow:
+    0 6px 20px rgba(190, 18, 60, 0.24),
+    0 0 16px rgba(238, 216, 161, 0.24);
 }
 
 /* ── Client Multi-Select Popover ── */

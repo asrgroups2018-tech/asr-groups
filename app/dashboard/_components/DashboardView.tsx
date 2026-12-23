@@ -597,9 +597,9 @@ export const DashboardView: React.FC = () => {
       {/* ─── Top Brand Header & Filter Bar ─── */}
       <div className={`${styles.dashboardHeader} p-3.5 sm:px-5 sm:py-4 rounded-2xl flex flex-col xl:flex-row xl:items-center justify-between gap-3.5`}>
         <div className={styles.dashboardHeaderAccent} aria-hidden="true" />
-        <div className="min-w-0 flex-1 pl-1.5">
+        <div className="relative z-10 min-w-0 flex-1 pl-1.5">
           <div className="flex items-start sm:items-center gap-3">
-            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#701A35] text-[#EED8A1] shadow-sm flex items-center justify-center shrink-0 mt-0.5 sm:mt-0">
+            <div className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl ${styles.dashboardHeroIcon} flex items-center justify-center shrink-0 mt-0.5 sm:mt-0`}>
               <TrendingUp className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
             <div className="min-w-0 flex-1">
@@ -622,22 +622,24 @@ export const DashboardView: React.FC = () => {
         </div>
 
         {/* Time Period Filter (Applies ONLY to Period-scoped cards & lists below) */}
-        <div className="w-full min-w-0 shrink-0 xl:w-fit">
+        <div className="relative z-10 w-full min-w-0 shrink-0 xl:w-fit">
           <div className={`${styles.timeframeGrid} w-full rounded-xl border border-slate-200/80 bg-slate-100/80 p-1`}>
-            {[
-              { id: 'all', label: 'All Time', tier: 'primary' },
-              { id: 'today', label: 'Today', tier: 'primary' },
-              { id: 'week', label: 'This Week', tier: 'primary' },
-              { id: 'month', label: 'This Month', tier: 'secondary' },
-              { id: 'quarter', label: 'This Quarter', tier: 'secondary' },
-            ].map((f) => {
+            {(
+              [
+                { id: 'all', label: 'All Time', tier: 'primary' },
+                { id: 'today', label: 'Today', tier: 'primary' },
+                { id: 'week', label: 'This Week', tier: 'primary' },
+                { id: 'month', label: 'This Month', tier: 'secondary' },
+                { id: 'quarter', label: 'This Quarter', tier: 'secondary' },
+              ] as const
+            ).map((f) => {
               const isActive = timeFilter === f.id;
               return (
                 <button
                   key={f.id}
                   type="button"
                   aria-pressed={isActive}
-                  onClick={() => setTimeFilter(f.id as any)}
+                  onClick={() => setTimeFilter(f.id)}
                   className={`${
                     f.tier === 'primary' ? styles.timeframePrimary : styles.timeframeSecondary
                   } min-h-9 min-w-0 whitespace-nowrap rounded-lg px-2 py-2 text-[11px] font-bold btn-press transition-colors cursor-pointer sm:min-h-0 sm:px-3 sm:py-2 sm:text-xs ${

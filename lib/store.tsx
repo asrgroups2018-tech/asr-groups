@@ -182,13 +182,14 @@ interface AppContextType {
   deleteCheque: (id: string) => Promise<boolean>;
 
   // Company Operations
-  createCompany: (data: {
+  createCompany: (data: Partial<Company> & {
     name: string;
     shortCode: string;
     isOutsideParty?: boolean;
     openingBalance?: number;
     openingBalanceType?: 'DEBIT' | 'CREDIT';
   }) => Promise<Company | null>;
+  updateCompany: (id: string, updates: Partial<Company>) => Promise<Company | null>;
   updateCompanyOpeningBalance: (id: string, openingBalance: number, openingBalanceType: 'DEBIT' | 'CREDIT') => Promise<Company | null>;
   deleteCompany: (id: string) => Promise<boolean>;
 
@@ -596,7 +597,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [authenticatedUser, hasModulePermission, pathname]);
 
   useEffect(() => {
-    if (!authReady || !authenticatedUser || pathname === '/login') {
+    if (!authReady) {
+      return;
+    }
+    if (!authenticatedUser || pathname === '/login') {
       setIsLoading(false);
       return;
     }
@@ -1245,7 +1249,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // ==========================================
   // Company Operations
   // ==========================================
-  const createCompany = async (data: {
+  const createCompany = async (data: Partial<Company> & {
     name: string;
     shortCode: string;
     isOutsideParty?: boolean;
@@ -1258,25 +1262,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data),
       });
-      const json = await res.json();
-      if (json.success) {
-        if (json.queued) {
-          showToast(
-            json.accessRequestSubmitted ? 'Access Request Submitted' : 'Approval Request Submitted',
-            json.message || 'The company will be created after an authorized approval.',
-            'info',
-          );
-          refreshAll(false);
-          return null;
+      const rawText = await res.text();
+      let json: {
+        success?: boolean;
+        queued?: boolean;
+        accessRequestSubmitted?: boolean;
+        message?: string;
+        error?: string;
+        data?: Company;
+      } | null = null;
+      if (rawText.trim()) {
+        try {
+          json = JSON.parse(rawText);
+        } catch {
+          json = null;
         }
-        showToast('Company Added', `Funding entity ${data.shortCode} added.`, 'success');
-        if (json.data) {
-          setCompanies((prev) => [...prev, json.data]);
-        }
-        refreshAll(false);
-        return json.data;
       }
-      return null;
+      if (!res.ok || !json?.success) {
+        showToast('Company Creation Failed', json?.error || `Unable to add company (HTTP ${res.status}).`, 'error');
+        return null;
+      }
+      if (json.queued) {
+        showToast(
+          json.accessRequestSubmitted ? 'Access Request Submitted' : 'Approval Request Submitted',
+          json.message || 'The company will be created after an authorized approval.',
+          'info',
+        );
+        refreshAll(false);
+        return null;
+      }
+      showToast('Company Added', `Funding entity ${data.shortCode} added.`, 'success');
+      if (json.data) {
+        setCompanies((prev) => [...prev, json.data!]);
+      }
+      refreshAll(false);
+      return json.data || null;
     } catch {
       return null;
     }
@@ -1305,6 +1325,64 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch {
       refreshAll(false);
       return false;
+    }
+  };
+
+  const updateCompany = async (
+    id: string,
+    updates: Partial<Company>,
+  ): Promise<Company | null> => {
+    try {
+      let res = await fetch('/api/companies', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, updates }),
+      });
+      let rawText = await res.text();
+      if (res.status === 405 || !rawText.trim()) {
+        res = await fetch('/api/companies', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id, updates }),
+        });
+        rawText = await res.text();
+      }
+      let json: {
+        success?: boolean;
+        queued?: boolean;
+        message?: string;
+        error?: string;
+        data?: Company;
+      } | null = null;
+      if (rawText.trim()) {
+        try {
+          json = JSON.parse(rawText);
+        } catch {
+          json = null;
+        }
+      }
+      if (!res.ok || !json?.success) {
+        const fallbackError = `Unable to update company details (HTTP ${res.status}).`;
+        showToast('Update Failed', json?.error || fallbackError, 'error');
+        return null;
+      }
+      if (json.queued) {
+        showToast('Approval Required', json.message || 'The company update is waiting for approval.', 'info');
+        await refreshAll(false);
+        return null;
+      }
+      if (json.data) {
+        setCompanies((prev) => prev.map((company) => (company.id === id ? json.data! : company)));
+      }
+      showToast('Company Updated', 'Company details and banking records saved.', 'success');
+      return json.data || null;
+    } catch (error) {
+      showToast(
+        'Update Failed',
+        error instanceof Error ? error.message : 'Unable to update company details.',
+        'error'
+      );
+      return null;
     }
   };
 
@@ -1764,6 +1842,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       deleteCheque,
 
       createCompany,
+      updateCompany,
       updateCompanyOpeningBalance,
       deleteCompany,
 

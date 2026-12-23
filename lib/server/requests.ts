@@ -4,7 +4,7 @@ import { ApprovalRequest, ApprovalRequestStatus, ChangeType, EntityType, RoleId 
 import { logAudit, updateUser } from './administration';
 import { splitLoan, mergeLoans, updateFullLoan, updateLoanInstallment, createLoan, deleteLoan, commitReviewedImport } from './loans';
 import { createCustomer, updateCustomer, deleteCustomer } from './customers';
-import { createCompany, deleteCompany } from './companies';
+import { createCompany, updateCompany, deleteCompany } from './companies';
 import { createCheque, markChequeDeposited, deleteCheque } from './cheques';
 
 let schemaInitialized = false;
@@ -297,6 +297,11 @@ export async function approveApprovalRequest(
       case 'Company Creation': {
         if (!payload.name || !payload.shortCode) throw new Error('Company creation payload is incomplete.');
         await createCompany(payload, requesterActor);
+        break;
+      }
+      case 'Company Update': {
+        if (!payload.companyId || !payload.updates) throw new Error('Company update payload is incomplete.');
+        if (!(await updateCompany(payload.companyId, payload.updates, requesterActor))) throw new Error('Company could not be updated.');
         break;
       }
       case 'Company Deletion': {

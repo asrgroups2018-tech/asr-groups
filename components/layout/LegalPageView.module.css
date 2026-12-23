@@ -1,0 +1,149 @@
+.legalHighlightText {
+  background: linear-gradient(95deg, #701a35 0%, #9b2247 65%, #b5842e 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+:global(html[data-theme='dark']) .legalHighlightText {
+  background: linear-gradient(95deg, #f9e8ba 0%, #eed8a1 52%, #c5a059 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.legalHeroShell {
+  background: linear-gradient(
+    135deg,
+    rgba(112, 26, 53, 0.05) 0%,
+    var(--surface) 52%,
+    rgba(197, 160, 89, 0.07) 100%
+  );
+  border-bottom: 1px solid var(--border);
+}
+
+:global(html[data-theme='dark']) .legalHeroShell {
+  background: linear-gradient(
+    135deg,
+    rgba(112, 26, 53, 0.22) 0%,
+    #141923 52%,
+    rgba(197, 160, 89, 0.1) 100%
+  );
+  border-bottom-color: rgba(238, 216, 161, 0.18);
+}
+
+.legalHeroFrame {
+  position: relative;
+  width: 100%;
+  max-width: 460px;
+  height: 185px;
+  margin-left: auto;
+  margin-right: auto;
+  border-radius: 1.15rem;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--gold-primary) 42%, var(--border));
+  background-color: var(--surface-muted);
+  background-size: cover;
+  background-position: center center;
+  background-repeat: no-repeat;
+  box-shadow:
+    0 12px 30px rgba(15, 23, 42, 0.12),
+    0 0 22px rgba(197, 160, 89, 0.12);
+}
+
+.legalHeroImg {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center center;
+}
+
+.legalHeroOverlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: linear-gradient(
+    45deg,
+    rgba(26, 10, 19, 0.22) 0%,
+    transparent 58%,
+    rgba(197, 160, 89, 0.1) 100%
+  );
+}
+
+@media (min-width: 640px) {
+  .legalHeroFrame {
+    border-radius: 1.35rem;
+    height: 225px;
+  }
+}
+
+@media (min-width: 1024px) {
+  .legalHeroFrame {
+    margin-right: 0;
+    border-radius: 1.5rem;
+    height: 245px;
+  }
+}
+
+:global(html[data-theme='dark']) .legalHeroFrame {
+  border-color: rgba(238, 216, 161, 0.32);
+  box-shadow:
+    0 18px 44px rgba(0, 0, 0, 0.45),
+    0 0 28px rgba(197, 160, 89, 0.16);
+}
+
+.legalBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.32rem 0.75rem;
+  border-radius: 9999px;
+  border: 1px solid rgba(112, 26, 53, 0.25);
+  background: rgba(112, 26, 53, 0.08);
+  color: #701a35;
+}
+
+:global(html[data-theme='dark']) .legalBadge {
+  border-color: rgba(238, 216, 161, 0.34);
+  background: rgba(197, 160, 89, 0.14);
+  color: #eed8a1;
+}
+
+.legalSectionCard {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  transition: border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
+}
+
+.legalSectionCard:hover {
+  border-color: color-mix(in srgb, var(--gold-primary) 55%, var(--border));
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08), 0 0 18px rgba(197, 160, 89, 0.1);
+}
+
+:global(html[data-theme='dark']) .legalSectionCard {
+  background: rgba(23, 29, 38, 0.92);
+  border-color: rgba(238, 216, 161, 0.16);
+}
+
+:global(html[data-theme='dark']) .legalSectionCard:hover {
+  border-color: rgba(238, 216, 161, 0.45);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.36), 0 0 20px rgba(197, 160, 89, 0.14);
+}
+
+.legalTocBtnActive {
+  border: 1px solid rgba(112, 26, 53, 0.35);
+  background: rgba(112, 26, 53, 0.08);
+  color: #701a35;
+  font-weight: 700;
+}
+
+:global(html[data-theme='dark']) .legalTocBtnActive {
+  border-color: rgba(238, 216, 161, 0.45);
+  background: rgba(197, 160, 89, 0.14);
+  color: #eed8a1;
+}
