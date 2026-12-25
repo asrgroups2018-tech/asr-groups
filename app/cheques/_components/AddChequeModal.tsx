@@ -8,6 +8,7 @@ import { Landmark, X, User, IndianRupee, CalendarDays, Search, Check } from 'luc
 import { DatePicker, toIsoDate } from '@/components/ui/DatePicker';
 import { numberToWordsINR } from '@/lib/utils/formatCurrency';
 import { FloatingPopover } from '@/components/ui/FloatingPopover';
+import styles from './ChequesListView.module.css';
 
 interface AddChequeModalProps {
   isOpen: boolean;
@@ -116,7 +117,7 @@ export const AddChequeModal: React.FC<AddChequeModalProps> = ({
 
   return (
     <ModalFrame onClose={onClose} dismissible={!(isSubmitting)} className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="bg-white rounded-2xl border border-[#E6E1D6] shadow-2xl max-w-lg w-full overflow-hidden flex flex-col motion-modal">
+      <div className="bg-white rounded-2xl border border-[#E6E1D6] shadow-2xl max-h-[calc(100dvh-2rem)] max-w-lg w-full overflow-hidden flex flex-col motion-modal">
         {/* Header */}
         <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-[#FAF8F5]">
           <div className="flex items-center gap-3">
@@ -141,7 +142,7 @@ export const AddChequeModal: React.FC<AddChequeModalProps> = ({
         </div>
 
         {/* Form */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-4 text-xs">
+        <form onSubmit={handleSubmit} className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-4 text-xs">
           {/* Cheque Number */}
           <div>
             <label className="block font-bold text-slate-700 mb-1">
@@ -301,7 +302,7 @@ export const AddChequeModal: React.FC<AddChequeModalProps> = ({
             <button
               type="submit"
               disabled={isSubmitting}
-              className="px-5 py-2.5 rounded-xl bg-[#701A35] text-white hover:bg-[#852040] font-bold cursor-pointer transition-all shadow-sm flex items-center gap-2 disabled:opacity-50"
+              className={`${styles.actionBtnPrimary} px-5 py-2.5 rounded-xl font-bold cursor-pointer flex items-center gap-2 disabled:opacity-50`}
             >
               <Landmark className="w-4 h-4" />
               <span>{isSubmitting ? 'Logging Cheque...' : 'Log Cheque Deposit'}</span>

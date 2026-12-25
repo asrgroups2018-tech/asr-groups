@@ -14,7 +14,7 @@ export default function ReportsPage() {
 
   return (
     <AppShell>
-      <main className="mx-auto w-full max-w-[1600px] p-4 sm:p-6 lg:p-8">
+      <main data-page="reports" className="mx-auto w-full max-w-[1600px] p-4 sm:p-6 lg:p-8">
         <ReportsView />
       </main>
     </AppShell>

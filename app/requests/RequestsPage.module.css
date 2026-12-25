@@ -1,0 +1,154 @@
+.requestsPage {
+  min-width: 0;
+  animation: requestsFadeIn 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes requestsFadeIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.requestsHeader {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(135deg, rgba(112, 26, 53, 0.065), var(--surface) 48%, rgba(197, 160, 89, 0.075));
+  border: 1px solid color-mix(in srgb, var(--gold-primary) 26%, var(--border));
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06), 0 0 18px rgba(197, 160, 89, 0.06);
+}
+
+.requestsHeader::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 2px;
+  background: linear-gradient(90deg, #701a35, #eed8a1 50%, #701a35);
+}
+
+@media (hover: hover) {
+  .requestsHeader {
+    transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 200ms ease, border-color 180ms ease;
+  }
+  .requestsHeader:hover {
+    transform: translateY(-2px);
+    border-color: rgba(197, 160, 89, 0.62);
+    box-shadow: 0 12px 28px rgba(112, 26, 53, 0.14), 0 0 22px rgba(197, 160, 89, 0.18);
+  }
+}
+
+.headerAccent {
+  position: absolute;
+  left: 0;
+  top: 0.75rem;
+  bottom: 0.75rem;
+  width: 3px;
+  border-radius: 0 9999px 9999px 0;
+  background: linear-gradient(180deg, #f3d78a, var(--gold-primary) 50%, #701a35);
+}
+
+.headerBadge {
+  color: #eed8a1;
+  background: linear-gradient(135deg, #7e2040, #521127);
+  border: 1px solid rgba(238, 216, 161, 0.38);
+  box-shadow: 0 4px 14px rgba(112, 26, 53, 0.28), 0 0 14px rgba(197, 160, 89, 0.2);
+}
+
+.metricCard {
+  --metric-glow: rgba(197, 160, 89, 0.2);
+  position: relative;
+  overflow: hidden;
+  min-width: 0;
+  min-height: 132px;
+  padding: 1rem 1.125rem;
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.045);
+  transition: transform 160ms ease, box-shadow 160ms ease;
+}
+
+.metricCard::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  transition: filter 180ms ease, height 180ms ease;
+}
+
+.metricCard::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(circle at 84% 16%, var(--metric-glow), transparent 62%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (hover: hover) {
+  .metricCard:hover { transform: translateY(-3px); }
+  .metricCard:hover::before { filter: brightness(1.22); height: 3.5px; }
+  .metricCard:hover::after { opacity: 1; }
+}
+
+.metricMaroon { --metric-glow: rgba(197, 160, 89, 0.24); background: linear-gradient(135deg, rgba(112, 26, 53, 0.07), var(--surface) 76%); border-color: rgba(112, 26, 53, 0.23); box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05); }
+.metricMaroon::before { background: linear-gradient(90deg, #701a35, #c5a059); }
+.metricMaroon:hover { border-color: rgba(197, 160, 89, 0.65); box-shadow: 0 10px 26px rgba(112, 26, 53, 0.2), 0 0 18px rgba(197, 160, 89, 0.24), inset 0 1px 0 rgba(238, 216, 161, 0.35); }
+.metricGreen { --metric-glow: rgba(52, 211, 153, 0.24); background: linear-gradient(135deg, rgba(16, 185, 129, 0.08), var(--surface) 76%); border-color: rgba(16, 185, 129, 0.25); box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05); }
+.metricGreen::before { background: linear-gradient(90deg, #059669, #34d399); }
+.metricGreen:hover { border-color: rgba(16, 185, 129, 0.65); box-shadow: 0 10px 26px rgba(5, 150, 105, 0.2), 0 0 18px rgba(52, 211, 153, 0.26), inset 0 1px 0 rgba(167, 243, 208, 0.45); }
+.metricRose { --metric-glow: rgba(251, 113, 133, 0.25); background: linear-gradient(135deg, rgba(225, 29, 72, 0.07), var(--surface) 76%); border-color: rgba(225, 29, 72, 0.24); box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05); }
+.metricRose::before { background: linear-gradient(90deg, #be123c, #fb7185); }
+.metricRose:hover { border-color: rgba(244, 63, 94, 0.68); box-shadow: 0 10px 26px rgba(190, 18, 60, 0.2), 0 0 18px rgba(251, 113, 133, 0.26), inset 0 1px 0 rgba(255, 228, 230, 0.45); }
+
+.requestsFilterSurface,
+.requestsPage :global(.card-float) {
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 200ms ease, border-color 180ms ease;
+}
+
+@media (hover: hover) {
+  .requestsFilterSurface:hover,
+  .requestsPage :global(.card-float:hover) {
+    transform: translateY(-2px);
+    border-color: rgba(197, 160, 89, 0.62);
+    box-shadow: 0 12px 28px rgba(112, 26, 53, 0.12), 0 0 20px rgba(197, 160, 89, 0.18);
+  }
+}
+
+.requestsPage :global(.card-float) {
+  background: var(--surface);
+  border-color: var(--border);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06);
+}
+
+.requestsPage :global(.card-float > div:first-child) {
+  background: var(--surface);
+  border-color: var(--border);
+}
+
+.requestsPage :global(.card-float thead tr) { background: var(--surface-subtle); border-color: var(--border); }
+.requestsPage :global(.card-float tbody tr) { border-color: var(--border); }
+
+:global(html[data-theme='dark']) .requestsHeader {
+  background: linear-gradient(135deg, rgba(112, 26, 53, 0.24), #141824 52%, rgba(197, 160, 89, 0.12));
+  border-color: rgba(238, 216, 161, 0.24);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+@media (hover: hover) {
+  :global(html[data-theme='dark']) .requestsHeader:hover {
+    border-color: rgba(238, 216, 161, 0.65);
+    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.48), 0 0 28px rgba(197, 160, 89, 0.24);
+  }
+}
+
+:global(html[data-theme='dark']) .metricMaroon { background: linear-gradient(135deg, rgba(112, 26, 53, 0.25), var(--surface) 78%); }
+:global(html[data-theme='dark']) .metricGreen { background: linear-gradient(135deg, rgba(5, 150, 105, 0.18), var(--surface) 78%); }
+:global(html[data-theme='dark']) .metricRose { background: linear-gradient(135deg, rgba(190, 18, 60, 0.18), var(--surface) 78%); }
+
+@media (max-width: 639px) {
+  .metricCard { min-height: 118px; padding: 0.875rem 1rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .requestsPage, .requestsHeader, .metricCard, .requestsFilterSurface, .requestsPage :global(.card-float) { animation: none; transition: none; }
+}

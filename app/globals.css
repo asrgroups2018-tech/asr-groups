@@ -589,6 +589,18 @@ tbody tr {
 }
 
 /* Shared lift treatment for dashboard cards and navigation surfaces. */
+/* Add a quiet maroon/gold double shade to neutral page section cards across
+   screen sizes. Existing explicitly colored surfaces keep their own fills. */
+main:not([data-page="schedule"]):not([data-page="reports"]) [class*="rounded-2xl"][class*="bg-white"],
+main:not([data-page="schedule"]):not([data-page="reports"]) [class*="rounded-3xl"][class*="bg-white"] {
+  background-image: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--maroon-primary) 4%, transparent) 0%,
+    transparent 48%,
+    color-mix(in srgb, var(--gold-primary) 7%, transparent) 100%
+  );
+}
+
 .card-float {
   transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1),
     box-shadow 160ms cubic-bezier(0.16, 1, 0.3, 1),
@@ -605,20 +617,20 @@ tbody tr {
   }
 
   /* Keep the established lift treatment for page-level cards. */
-  main [class*="rounded-2xl"][class*="bg-white"],
-  main [class*="rounded-3xl"][class*="bg-white"],
-  main [class*="rounded-xl"][class*="bg-gradient-to"],
-  main [class*="rounded-2xl"][class*="bg-gradient-to"] {
+  main:not([data-page="schedule"]):not([data-page="reports"]) [class*="rounded-2xl"][class*="bg-white"],
+  main:not([data-page="schedule"]):not([data-page="reports"]) [class*="rounded-3xl"][class*="bg-white"],
+  main:not([data-page="schedule"]):not([data-page="reports"]) [class*="rounded-xl"][class*="bg-gradient-to"],
+  main:not([data-page="schedule"]):not([data-page="reports"]) [class*="rounded-2xl"][class*="bg-gradient-to"] {
     transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1),
       box-shadow 160ms cubic-bezier(0.16, 1, 0.3, 1),
       border-color 160ms ease-out;
     will-change: transform;
   }
 
-  main [class*="rounded-2xl"][class*="bg-white"]:hover,
-  main [class*="rounded-3xl"][class*="bg-white"]:hover,
-  main [class*="rounded-xl"][class*="bg-gradient-to"]:hover,
-  main [class*="rounded-2xl"][class*="bg-gradient-to"]:hover {
+  main:not([data-page="schedule"]):not([data-page="reports"]) [class*="rounded-2xl"][class*="bg-white"]:hover,
+  main:not([data-page="schedule"]):not([data-page="reports"]) [class*="rounded-3xl"][class*="bg-white"]:hover,
+  main:not([data-page="schedule"]):not([data-page="reports"]) [class*="rounded-xl"][class*="bg-gradient-to"]:hover,
+  main:not([data-page="schedule"]):not([data-page="reports"]) [class*="rounded-2xl"][class*="bg-gradient-to"]:hover {
     transform: translateY(-3px);
     box-shadow: 0 14px 28px rgba(36, 19, 27, 0.12), 0 4px 12px rgba(36, 19, 27, 0.08);
     position: relative;

@@ -13,7 +13,6 @@ import {
   X,
   Loader2,
 } from 'lucide-react';
-import { RoleBadge } from '@/components/ui/RoleBadge';
 import { ThemeToggle } from '@/components/ui/ThemeToggle';
 
 interface TopNavProps {
@@ -217,12 +216,6 @@ export const TopNav: React.FC<TopNavProps> = ({ onOpenMobileMenu }) => {
               <div className="p-2.5 border-b border-slate-100 mb-2">
                 <p className="text-xs font-bold text-slate-900">{currentActor.name}</p>
                 <p className="text-[11px] text-slate-500">{currentActor.email}</p>
-                <div className="mt-2 flex items-center gap-1.5 flex-wrap">
-                  <RoleBadge roleId={simulatedRoleId} roleName={activeRoleName} size="xs" />
-                  <span className="text-[10px] text-slate-400 font-mono">
-                    ID: {currentActor.id}
-                  </span>
-                </div>
               </div>
 
               <div className="pt-1 space-y-1">

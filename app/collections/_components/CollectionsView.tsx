@@ -17,8 +17,9 @@ import { DateRangePicker } from '@/components/ui/DateRangePicker';
 import { getTodayIsoDate } from '@/components/ui/DatePicker';
 import type { Company, Installment, Loan } from '@/lib/types';
 import { isBounceStatus, isPaidStatus } from '@/lib/utils/statusMapping';
+import styles from './CollectionsView.module.css';
 
-const tabLoading = () => <div className="rounded-2xl border border-slate-200/60 bg-white p-6 text-sm text-slate-500">Loading view…</div>;
+const tabLoading = () => <div className={`${styles.tabLoading} rounded-2xl p-6 text-sm text-slate-500`}>Loading view…</div>;
 const CollectionSheet = dynamic(() => import('./CollectionSheet').then((module) => module.CollectionSheet), { loading: tabLoading });
 const IncomeRegister = dynamic(() => import('./IncomeRegister').then((module) => module.IncomeRegister), { loading: tabLoading });
 const ExpenseRegister = dynamic(() => import('./ExpenseRegister').then((module) => module.ExpenseRegister), { loading: tabLoading });
@@ -198,46 +199,46 @@ export const CollectionsView: React.FC = () => {
     }
   };
 
-  const activeTabMeta = TABS.find((t) => t.id === activeTab)!;
-
   return (
-    <div className="space-y-4 pb-10">
+    <div className={`${styles.collectionsPage} space-y-4 sm:space-y-5 pb-10`}>
       {/* ── Compact Page Header ── */}
-      <div className="rounded-2xl border border-[#E7DFD2] bg-white shadow-[0_4px_16px_rgba(58,34,22,0.05)]">
+      <div className={`${styles.collectionsHeader} relative rounded-2xl`}>
+        <div className={styles.headerAccent} />
         {/* Title row */}
-        <div className="flex items-center justify-between border-b border-[#EEE8DE] px-5 py-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#701A35]">
-              <Banknote className="h-5 w-5 text-white" />
+        <div className="relative z-10 flex flex-col gap-4 border-b border-slate-200/70 p-4 sm:px-6 sm:py-5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex min-w-0 items-start gap-3 pl-1 sm:items-center">
+            <div className={`${styles.headerBadge} flex h-10 w-10 shrink-0 items-center justify-center rounded-xl`}>
+              <Banknote className="h-5 w-5" />
             </div>
-            <div>
-              <h1 className="text-base font-bold tracking-tight text-[#24131B]">Collections Ledger</h1>
-              <p className="text-[11px] text-slate-500">{periodLabel}</p>
+            <div className="min-w-0">
+              <h1 className="font-serif text-lg font-bold tracking-tight text-slate-950 sm:text-xl">Collections Ledger</h1>
+              <p className="mt-0.5 text-xs font-medium text-slate-600 sm:text-sm">Collection activity, income, expenses, and company balances</p>
+              <span className={`${styles.periodBadge} mt-2 inline-flex max-w-full rounded-md px-2 py-1 text-[10px] font-bold sm:text-[11px]`}>{periodLabel}</span>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-end gap-2">
+          <div className="flex w-full min-w-0 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center lg:w-auto lg:justify-end">
             {/* Period type toggle */}
-            <div className="flex rounded-xl border border-slate-200 bg-[#FCFBF9] p-0.5 text-[11px] font-bold">
+            <div className={`${styles.periodGroup} grid w-full grid-cols-5 p-1 text-[10px] font-bold sm:w-auto sm:text-[11px]`}>
               {(['all', 'daily', 'weekly', 'monthly', 'custom'] as Period[]).map((p) => (
                 <button key={p} type="button" onClick={() => setPeriod(p)}
-                  className={`rounded-lg px-3 py-1.5 capitalize transition ${period === p ? 'bg-[#701A35] text-white' : 'text-slate-500 hover:text-[#701A35]'}`}>
+                  className={`${styles.periodButton} min-w-0 rounded-lg px-1.5 py-2 capitalize transition sm:px-3 ${period === p ? styles.periodButtonActive : ''}`}>
                   {p === 'all' ? 'All' : p}
                 </button>
               ))}
             </div>
             {/* Navigation arrows — hidden for 'all' and 'custom' */}
             {showNavArrows && (
-              <div className="flex items-center gap-1">
-                <button type="button" onClick={() => navigate(-1)} className="rounded-lg border border-slate-200 bg-white p-1.5 hover:border-[#C5A059] transition">
+              <div className="flex items-center gap-1.5">
+                <button type="button" aria-label="Previous period" onClick={() => navigate(-1)} className={`${styles.navButton} inline-flex h-10 w-10 items-center justify-center rounded-xl`}>
                   <ChevronLeft className="h-4 w-4 text-slate-600" />
                 </button>
-                <button type="button" onClick={() => navigate(1)} className="rounded-lg border border-slate-200 bg-white p-1.5 hover:border-[#C5A059] transition">
+                <button type="button" aria-label="Next period" onClick={() => navigate(1)} className={`${styles.navButton} inline-flex h-10 w-10 items-center justify-center rounded-xl`}>
                   <ChevronRight className="h-4 w-4 text-slate-600" />
                 </button>
                 {!isToday && !isCurrentMonth && (
                   <button type="button" onClick={() => setAnchor(today)}
-                    className="rounded-lg border border-[#C5A059] bg-[#FBF8F3] px-2.5 py-1.5 text-[11px] font-bold text-[#701A35] hover:bg-[#F5EEE3] transition">
+                    className={`${styles.todayButton} h-10 rounded-xl px-3 text-[11px] font-bold transition`}>
                     Today
                   </button>
                 )}
@@ -257,7 +258,7 @@ export const CollectionsView: React.FC = () => {
         </div>
 
         {/* KPI strip - compact single row */}
-        <div className="grid grid-cols-3 divide-x divide-[#EEE8DE] sm:grid-cols-6">
+        <div className="grid grid-cols-2 gap-2 p-3 sm:grid-cols-3 sm:gap-3 sm:p-4 xl:grid-cols-6">
           {[
             { label: 'Due Today',      value: formatINR(stats.dueToday),           sub: 'installments',  tone: 'amber' },
             { label: 'Collected Today',value: formatINR(stats.collectedToday),     sub: 'received',      tone: 'green' },
@@ -268,25 +269,25 @@ export const CollectionsView: React.FC = () => {
           ].map(({ label, value, sub, tone }) => {
             const vColors: Record<string, string> = { amber: 'text-amber-700', green: 'text-emerald-700', red: 'text-red-600', blue: 'text-blue-700' };
             return (
-              <div key={label} className="px-4 py-3">
-                <span className="block text-[9px] font-bold uppercase tracking-[0.1em] text-slate-400">{label}</span>
-                <strong className={`mt-0.5 block text-sm font-bold tabular-nums ${vColors[tone]}`}>{value}</strong>
-                <span className="text-[9px] text-slate-400">{sub}</span>
+              <div key={label} className={`${styles.metricCard} ${styles[`metric${tone[0].toUpperCase()}${tone.slice(1)}`]}`}>
+                <span className="block text-[9px] font-bold uppercase tracking-[0.1em] text-slate-500">{label}</span>
+                <strong className={`mt-1 block break-words text-xs font-bold tabular-nums sm:text-sm ${vColors[tone]}`}>{value}</strong>
+                <span className="text-[9px] text-slate-500">{sub}</span>
               </div>
             );
           })}
         </div>
 
         {/* Tab nav */}
-        <div className="flex border-t border-[#EEE8DE]">
+        <div className={`${styles.viewTabs} grid grid-cols-4`}>
           {TABS.map((tab) => (
             <button key={tab.id} type="button" onClick={() => setActiveTab(tab.id)}
-              className={`flex flex-1 items-center justify-center gap-2 border-b-2 px-3 py-3 text-xs font-bold transition ${
+              className={`${styles.viewTab} flex min-w-0 items-center justify-center gap-1.5 px-1.5 py-3 text-[10px] font-bold transition sm:gap-2 sm:px-3 sm:text-xs ${
                 activeTab === tab.id
-                  ? `border-[#701A35] text-[#701A35] bg-[#FBF4E9]`
-                  : 'border-transparent text-slate-500 hover:text-[#701A35] hover:bg-[#FDFCFA]'
+                  ? styles.viewTabActive
+                  : ''
               }`}>
-              <span className={`${activeTab === tab.id ? 'text-[#701A35]' : 'text-slate-400'}`}>{tab.icon}</span>
+              <span className={activeTab === tab.id ? 'text-current' : 'text-slate-400'}>{tab.icon}</span>
               <span className="hidden sm:inline">{tab.label}</span>
               <span className="sm:hidden">{tab.shortLabel}</span>
             </button>

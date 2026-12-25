@@ -14,7 +14,7 @@ export default function SchedulePage() {
 
   return (
     <AppShell>
-      <main className="p-4 sm:p-8 max-w-7xl w-full mx-auto space-y-6">
+      <main data-page="schedule" className="p-4 sm:p-8 max-w-7xl w-full mx-auto space-y-6">
         <ScheduleView />
       </main>
     </AppShell>
