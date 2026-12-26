@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { CheckCircle2, Clock, Check, ArrowRightLeft, Banknote, AlertTriangle, XCircle } from 'lucide-react';
+import { CheckCircle2, Clock, Check, ArrowRightLeft, Banknote, XCircle } from 'lucide-react';
 import { AppStatus } from '@/lib/types';
 
 export type AnyStatus = AppStatus | 'Active' | 'Closed' | 'Overdue' | string;
@@ -92,7 +92,16 @@ export const StatusPill: React.FC<StatusPillProps> = ({
       };
     }
 
-    // 5. Cleared (or PASS / PAID)
+    // 5. Partial (Partially Collected)
+    if (normalized === 'PARTIAL') {
+      return {
+        label: 'Partial',
+        bg: 'bg-sky-100 text-sky-950 border border-sky-300 font-bold shadow-2xs',
+        icon: <ArrowRightLeft className="w-3.5 h-3.5 text-sky-700 shrink-0" />,
+      };
+    }
+
+    // 6. Cleared (or PASS / PAID)
     if (['CLEARED', 'PASS', 'PAID', 'CLS', 'CS'].includes(normalized)) {
       return {
         label: 'Cleared',

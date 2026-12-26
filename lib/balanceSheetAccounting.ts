@@ -1,5 +1,5 @@
 import { Company, Loan, ManualReceipt } from '@/lib/types';
-import { isPaidStatus } from '@/lib/utils/statusMapping';
+import { getInstallmentPaidAmount } from '@/lib/utils/statusMapping';
 import { AccountingLine, ReportPeriod, dateKey, getLoanInterest, getLoanPrincipal, getLoanRepayable } from '@/lib/reportAccounting';
 import type { BalanceSheetEntry } from '@/lib/balanceSheet';
 import type { JournalLedgerType, JournalVoucher } from '@/lib/journalBook';
@@ -159,7 +159,7 @@ function installmentDate(installment: Loan['installments'][number]): string {
 function paidAmountThrough(loan: Loan, asOfDate: string): number {
   return (loan.installments || []).reduce((sum, installment) => {
     const date = installmentDate(installment);
-    return sum + (isPaidStatus(installment.status) && isOnOrBefore(date, asOfDate) ? money(installment.amountDue) : 0);
+    return sum + (isOnOrBefore(date, asOfDate) ? getInstallmentPaidAmount(installment) : 0);
   }, 0);
 }
 

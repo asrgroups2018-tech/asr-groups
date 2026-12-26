@@ -53,7 +53,7 @@ export const CompanySplitBadge = React.memo<CompanySplitBadgeProps>(({
   const openTooltip = () => {
     if (typeof window === 'undefined' || !triggerRef.current) return;
     const rect = triggerRef.current.getBoundingClientRect();
-    const tooltipW = 264;
+    const tooltipW = Math.min(296, window.innerWidth - 20);
     const margin = 10;
     const center = rect.left + rect.width / 2;
     const clampedLeft = Math.min(
@@ -108,13 +108,14 @@ export const CompanySplitBadge = React.memo<CompanySplitBadgeProps>(({
               left: `${coords.left}px`,
               top: `${coords.top}px`,
               transform: coords.place === 'top' ? 'translateY(-100%)' : 'none',
-              width: '264px',
+              width: '296px',
+              maxWidth: 'calc(100vw - 20px)',
               zIndex: 9999,
             }}
             className="pointer-events-none animate-in fade-in zoom-in-95 duration-150"
           >
             <div
-              className={`relative rounded-xl p-3.5 border backdrop-blur-md ${
+              className={`relative rounded-xl p-3 border backdrop-blur-md ${
                 isDark
                   ? 'bg-[#180B14]/98 text-white border-[#C5A059]/55 shadow-2xl shadow-black/80'
                   : 'bg-white/98 text-slate-900 border-[#C5A059]/65 shadow-[0_16px_36px_rgba(15,23,42,0.18)]'
@@ -122,13 +123,13 @@ export const CompanySplitBadge = React.memo<CompanySplitBadgeProps>(({
             >
               {/* Header */}
               <div
-                className={`flex items-center justify-between gap-2 pb-2 border-b ${
+                className={`flex items-start justify-between gap-2 pb-1.5 border-b ${
                   isDark ? 'border-white/10' : 'border-slate-200'
                 }`}
               >
-                <div className="flex items-center gap-1.5 min-w-0">
+                <div className="flex items-start gap-1.5 min-w-0">
                   <span
-                    className={`w-5 h-5 rounded-md border flex items-center justify-center font-mono font-bold text-[10px] shrink-0 ${
+                    className={`w-5 h-5 rounded-md border flex items-center justify-center font-mono font-bold text-[10px] shrink-0 mt-0.5 ${
                       isDark
                         ? 'bg-[#C5A059]/20 text-[#EED8A1] border-[#C5A059]/35'
                         : 'bg-[#FAF4E8] text-[#701A35] border-[#C5A059]/45'
@@ -137,7 +138,7 @@ export const CompanySplitBadge = React.memo<CompanySplitBadgeProps>(({
                     {split.companyCode.slice(0, 2)}
                   </span>
                   <span
-                    className={`text-xs font-bold font-serif truncate ${
+                    className={`text-[11.5px] font-bold font-serif leading-tight break-words ${
                       isDark ? 'text-slate-100' : 'text-slate-900'
                     }`}
                   >
@@ -146,7 +147,7 @@ export const CompanySplitBadge = React.memo<CompanySplitBadgeProps>(({
                 </div>
 
                 <span
-                  className={`text-[9px] font-semibold px-2 py-0.5 rounded-full border shrink-0 ${
+                  className={`text-[8.5px] font-semibold px-1.5 py-0.5 rounded-full border shrink-0 whitespace-nowrap ${
                     isOutside
                       ? isDark
                         ? 'bg-amber-950/80 text-amber-300 border-amber-500/40'
@@ -161,7 +162,7 @@ export const CompanySplitBadge = React.memo<CompanySplitBadgeProps>(({
               </div>
 
               {/* Financial Breakdown */}
-              <div className="pt-2.5 space-y-2">
+              <div className="pt-2 space-y-1.5">
                 <div className="flex items-center justify-between text-xs">
                   <span
                     className={`text-[11px] flex items-center gap-1 ${

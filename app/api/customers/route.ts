@@ -4,21 +4,36 @@ import { authorizeRouteRequest } from '@/lib/server/authorization';
 import { queueMutationForApproval } from '@/lib/server/approvalWorkflow';
 import { getAssignedPartnerLoans } from '@/lib/server/partnerScope';
 
+import { CUSTOMER_ROLE_ID } from '@/lib/types';
+
 export async function GET(req: NextRequest) {
   const auth = await authorizeRouteRequest(req);
   if (!auth.ok) return auth.response;
   try {
     const { searchParams } = new URL(req.url);
     const q = searchParams.get('q') || undefined;
+    const withLoans = searchParams.get('withLoans') === '1';
+
     if (auth.user.partnerCompanyId) {
       const scoped = await getAssignedPartnerLoans(auth.user, q);
       if (!scoped) return NextResponse.json({ success: false, error: 'The assigned partner company is unavailable.' }, { status: 404 });
       const customerIds = new Set(scoped.loans.map((loan) => loan.customerId));
       const customers = await db.getCustomers(q);
-      return NextResponse.json({ success: true, data: customers.filter((customer) => customerIds.has(customer.id)) });
+      const filteredCustomers = customers.filter((customer) => customerIds.has(customer.id));
+      return NextResponse.json({
+        success: true,
+        data: filteredCustomers,
+        ...(withLoans ? { loans: scoped.loans } : {}),
+      });
     }
+
+    const isCustomer = auth.user?.isCustomer || auth.user?.primaryRoleId === CUSTOMER_ROLE_ID;
     const customers = await db.getCustomers(q);
-    return NextResponse.json({ success: true, data: customers });
+    if (!withLoans) {
+      return NextResponse.json({ success: true, data: customers });
+    }
+    const loans = await db.getLoans(q, isCustomer ? auth.user?.customerId : undefined);
+    return NextResponse.json({ success: true, data: customers, loans });
   } catch (err: any) {
     return NextResponse.json({ success: false, error: err.message }, { status: 500 });
   }

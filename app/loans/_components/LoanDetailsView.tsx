@@ -190,7 +190,7 @@ export const LoanDetailsView: React.FC = () => {
 
         <div className="bg-gradient-to-br from-indigo-100/80 via-indigo-50/40 to-white p-3 rounded-xl border-2 border-indigo-200/90 shadow-sm hover:border-indigo-300 transition-all">
           <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-950 font-mono block">
-            Paid / Disbursed
+            Principal Given
           </span>
           <div className="mt-1">
             {loan.disbursedAmount != null && loan.disbursedAmount > 0 ? (

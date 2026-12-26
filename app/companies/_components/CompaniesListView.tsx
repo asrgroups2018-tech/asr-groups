@@ -33,9 +33,18 @@ import { ConfirmModal } from '@/components/ui/ConfirmModal';
 import { InlineOpeningBalanceEditor } from '@/components/ui/InlineOpeningBalanceEditor';
 import {
   buildCompanyExportFilename,
+  CompanyBankExport,
+  CompanyExportRow,
+  CompanyFundedLoanExport,
   exportCompaniesToExcel,
   exportCompaniesToPDF,
 } from '@/lib/exportUtils';
+import { getInstallmentCompanyShare } from '@/lib/utils/exportScheduleReport';
+import {
+  getCompanyShareForPaidAmount,
+  getInstallmentPaidAmount,
+  isPaidStatus,
+} from '@/lib/utils/statusMapping';
 import styles from './CompaniesListView.module.css';
 
 type CompanySortKey =
@@ -162,6 +171,16 @@ export const CompaniesListView: React.FC = () => {
   const asrCompanies = useMemo(() => enrichedCompanies.filter((c) => !c.isOutsideParty), [enrichedCompanies]);
   const outsideCompanies = useMemo(() => enrichedCompanies.filter((c) => c.isOutsideParty), [enrichedCompanies]);
 
+  const asrTotalFunded = useMemo(
+    () => asrCompanies.reduce((sum, c) => sum + (c.totalFunded || 0), 0),
+    [asrCompanies]
+  );
+
+  const outsideTotalFunded = useMemo(
+    () => outsideCompanies.reduce((sum, c) => sum + (c.totalFunded || 0), 0),
+    [outsideCompanies]
+  );
+
   const filteredTotalFunded = useMemo(
     () => filteredAndSorted.reduce((sum, c) => sum + (c.totalFunded || 0), 0),
     [filteredAndSorted]
@@ -268,16 +287,132 @@ export const CompaniesListView: React.FC = () => {
   const handleExport = async (format: 'excel' | 'pdf') => {
     if (exportFormatActive || exportTargets.length === 0) return;
     const isSelectionExport = activeSelectedCompanies.length > 0;
-    const exportRows = exportTargets.map((c) => ({
-      id: c.id,
-      shortCode: c.shortCode,
-      name: c.name,
-      isOutsideParty: Boolean(c.isOutsideParty),
-      openingBalance: Number(c.openingBalance) || 0,
-      openingBalanceType: c.openingBalanceType === 'CREDIT' ? ('CREDIT' as const) : ('DEBIT' as const),
-      totalFunded: Number(c.totalFunded) || 0,
-      activeLoansCount: Number(c.activeLoansCount) || 0,
-    }));
+    const exportRows: CompanyExportRow[] = exportTargets.map((c) => {
+      const codeUpper = c.shortCode?.toUpperCase() || '';
+      const nameUpper = c.name?.toUpperCase() || '';
+
+      const matchingLoans = loans.filter((l) =>
+        (l.splits || []).some(
+          (sp) =>
+            sp.companyId === c.id ||
+            (sp.companyCode && sp.companyCode.toUpperCase() === codeUpper) ||
+            (sp.companyName && sp.companyName.toUpperCase() === nameUpper)
+        )
+      );
+
+      let sumCollected = 0;
+      let sumBalance = 0;
+      const fundedLoans: CompanyFundedLoanExport[] = matchingLoans.map((l) => {
+        const sp = (l.splits || []).find(
+          (s) =>
+            s.companyId === c.id ||
+            (s.companyCode && s.companyCode.toUpperCase() === codeUpper) ||
+            (s.companyName && s.companyName.toUpperCase() === nameUpper)
+        );
+        const loanTotalAmount = Number(l.totalAmount) || 0;
+        const companyFundedAmount = Number(sp?.splitAmount) || 0;
+        const splitPercent =
+          sp && sp.splitPercent > 0
+            ? Number(sp.splitPercent.toFixed(2))
+            : loanTotalAmount > 0
+            ? Number(((companyFundedAmount / loanTotalAmount) * 100).toFixed(2))
+            : 0;
+
+        let compCollected = 0;
+        const insts = l.installments || [];
+        if (insts.length > 0) {
+          insts.forEach((inst) => {
+            const share = getInstallmentCompanyShare(l, inst, c.shortCode);
+            const instPaid = getInstallmentPaidAmount(inst);
+            compCollected += getCompanyShareForPaidAmount(
+              share.amount,
+              Number(inst.amountDue || 0),
+              instPaid
+            );
+          });
+        } else if (isPaidStatus(l.status)) {
+          compCollected = companyFundedAmount;
+        }
+        compCollected = Math.min(companyFundedAmount, Math.max(0, compCollected));
+        const compBalance = Math.max(0, companyFundedAmount - compCollected);
+        sumCollected += compCollected;
+        sumBalance += compBalance;
+
+        return {
+          loanId: l.id,
+          codeNo: l.codeNo || l.id,
+          customerName: l.customerName,
+          place: l.place || '—',
+          startDate: l.startDate || '—',
+          status: l.status || 'Active',
+          loanTotalAmount,
+          splitPercent,
+          companyFundedAmount,
+          companyCollectedAmount: compCollected,
+          companyBalanceAmount: compBalance,
+        };
+      });
+
+      const banks: CompanyBankExport[] = [];
+      const hasPrimaryBank = Boolean(
+        c.bankAccountName ||
+          c.bankName ||
+          c.bankBranch ||
+          c.bankAccountNumber ||
+          c.ifscCode ||
+          c.micrCode ||
+          c.upiId
+      );
+      if (hasPrimaryBank) {
+        banks.push({
+          label: 'Primary Bank A/c',
+          bankAccountName: c.bankAccountName || '—',
+          bankName: c.bankName || '',
+          bankBranch: c.bankBranch || '',
+          bankAccountNumber: c.bankAccountNumber || '—',
+          ifscCode: c.ifscCode || '—',
+          micrCode: c.micrCode || '—',
+          upiId: c.upiId || '—',
+        });
+      }
+      (c.extraBankAccounts || []).forEach((eb, ebIdx) => {
+        banks.push({
+          label: eb.label || `Additional Bank #${ebIdx + 1}`,
+          bankAccountName: eb.bankAccountName || '—',
+          bankName: eb.bankName || '',
+          bankBranch: eb.bankBranch || '',
+          bankAccountNumber: eb.bankAccountNumber || '—',
+          ifscCode: eb.ifscCode || '—',
+          micrCode: eb.micrCode || '—',
+          upiId: eb.upiId || '—',
+        });
+      });
+
+      const phoneStr = [c.phoneCountryCode, c.phone].filter(Boolean).join(' ').trim();
+      const totalFunded = Number(c.totalFunded) || 0;
+
+      return {
+        id: c.id,
+        shortCode: c.shortCode,
+        name: c.name,
+        isOutsideParty: Boolean(c.isOutsideParty),
+        openingBalance: Number(c.openingBalance) || 0,
+        openingBalanceType: c.openingBalanceType === 'CREDIT' ? ('CREDIT' as const) : ('DEBIT' as const),
+        totalFunded,
+        totalCollected: sumCollected,
+        totalBalanceDue: matchingLoans.length > 0 ? sumBalance : totalFunded,
+        activeLoansCount: Number(c.activeLoansCount) || 0,
+        ownerName: c.ownerName,
+        phone: phoneStr,
+        address: c.address,
+        gstNumber: c.gstNumber,
+        panNumber: c.panNumber,
+        aadhaarNumber: c.aadhaarNumber,
+        notes: c.notes,
+        banks,
+        fundedLoans,
+      };
+    });
 
     const filenamePrefix = buildCompanyExportFilename(exportRows, isSelectionExport);
     const subtitleTag = isSelectionExport
@@ -419,7 +554,7 @@ export const CompaniesListView: React.FC = () => {
         <div className={`${styles.kpiCard} ${styles.kpiMaroon}`}>
           <div className="flex items-center justify-between gap-2">
             <span className="text-[10px] font-bold text-[#701A35] uppercase tracking-wider font-mono">
-              Total Capital Funded
+              Total Funded Loans
             </span>
             <div className="w-7 h-7 rounded-lg bg-[#701A35]/10 text-[#701A35] flex items-center justify-center shrink-0">
               <Wallet className="w-3.5 h-3.5" />
@@ -432,56 +567,52 @@ export const CompaniesListView: React.FC = () => {
               amountClassName="text-[#701A35] font-black text-xl sm:text-2xl leading-none tracking-tight"
             />
           </div>
-          <div className={`${styles.kpiFooter} text-[11px] text-slate-600 font-medium`}>
-            Sum across all partner company split allocations
+          <div className={`${styles.kpiFooter} text-[11px] text-slate-600 font-medium break-words`}>
+            {enrichedCompanies.length} {enrichedCompanies.length === 1 ? 'Company' : 'Companies'} · {asrCompanies.length} ASR + {outsideCompanies.length} Outside
           </div>
         </div>
 
         <div className={`${styles.kpiCard} ${styles.kpiEmerald}`}>
           <div className="flex items-center justify-between gap-2">
             <span className="text-[10px] font-bold text-emerald-900 uppercase tracking-wider font-mono">
-              ASR GROUP Internal
+              ASR GROUP Funded
             </span>
             <div className="w-7 h-7 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
               <ShieldCheck className="w-3.5 h-3.5" />
             </div>
           </div>
-          <div className="flex items-baseline gap-1.5">
-            <span className="text-xl sm:text-2xl font-black font-mono text-emerald-700 leading-none tracking-tight tabular-nums">
-              {asrCompanies.length}
-            </span>
-            <span className="text-xs font-bold text-emerald-800">
-              {asrCompanies.length === 1 ? 'Company' : 'Companies'}
-            </span>
+          <div>
+            <MoneyDisplay
+              amount={asrTotalFunded}
+              size="lg"
+              amountClassName="text-emerald-700 font-black text-xl sm:text-2xl leading-none tracking-tight"
+            />
           </div>
           <div className={`${styles.kpiFooter} text-[10px] font-mono text-emerald-800 font-bold break-words leading-snug`}>
-            {asrCompanies.length > 0
-              ? asrCompanies.map((c) => c.shortCode).join(' · ')
-              : 'No internal entities'}
+            {asrCompanies.length} {asrCompanies.length === 1 ? 'Company' : 'Companies'}
+            {asrCompanies.length > 0 ? ` · ${asrCompanies.map((c) => c.shortCode).join(' · ')}` : ''}
           </div>
         </div>
 
         <div className={`${styles.kpiCard} ${styles.kpiPurple}`}>
           <div className="flex items-center justify-between gap-2">
             <span className="text-[10px] font-bold text-purple-900 uppercase tracking-wider font-mono">
-              Outside Parties
+              Outside Parties Funded
             </span>
             <div className="w-7 h-7 rounded-lg bg-purple-100 text-purple-700 flex items-center justify-center shrink-0">
               <Landmark className="w-3.5 h-3.5" />
             </div>
           </div>
-          <div className="flex items-baseline gap-1.5">
-            <span className="text-xl sm:text-2xl font-black font-mono text-purple-700 leading-none tracking-tight tabular-nums">
-              {outsideCompanies.length}
-            </span>
-            <span className="text-xs font-bold text-purple-800">
-              {outsideCompanies.length === 1 ? 'Entity' : 'Entities'}
-            </span>
+          <div>
+            <MoneyDisplay
+              amount={outsideTotalFunded}
+              size="lg"
+              amountClassName="text-purple-700 font-black text-xl sm:text-2xl leading-none tracking-tight"
+            />
           </div>
           <div className={`${styles.kpiFooter} text-[10px] font-mono text-purple-800 font-bold break-words leading-snug`}>
-            {outsideCompanies.length > 0
-              ? outsideCompanies.map((c) => c.shortCode).join(' · ')
-              : 'No outside parties'}
+            {outsideCompanies.length} {outsideCompanies.length === 1 ? 'Entity' : 'Entities'}
+            {outsideCompanies.length > 0 ? ` · ${outsideCompanies.map((c) => c.shortCode).join(' · ')}` : ''}
           </div>
         </div>
       </div>

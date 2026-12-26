@@ -134,6 +134,38 @@ export function printTablePDF(title: string, headers: string[], rows: (string | 
   printWindow.document.close();
 }
 
+export interface CustomerInstallmentExport {
+  loanCode: string;
+  seqNo: number | string;
+  dueDate: string;
+  amountDue: number;
+  paidAmount: number;
+  balanceDue: number;
+  status: string;
+  recdDate: string;
+  followUpDate: string;
+  paymentMode: string;
+  chqNo: string;
+  isPaid: boolean;
+  isPartial: boolean;
+  isOverdue: boolean;
+}
+
+export interface CustomerLoanExport {
+  loanId: string;
+  codeNo: string;
+  place: string;
+  startDate: string;
+  frequency: string;
+  status: string;
+  companiesLabel: string;
+  totalAmount: number;
+  paidAmount: number;
+  balanceDue: number;
+  nextDueDate: string;
+  installments: CustomerInstallmentExport[];
+}
+
 export interface CustomerExcelExportRow {
   id: string;
   codeNo?: string | null;
@@ -152,8 +184,12 @@ export interface CustomerExcelExportRow {
   upiId?: string | null;
   notes?: string | null;
   totalBorrowed: number;
+  totalPaid?: number;
+  totalBalanceDue?: number;
   closingBalance: number;
   activeLoansCount: number;
+  totalLoansCount?: number;
+  loans?: CustomerLoanExport[];
 }
 
 function getExportDateStamp(): string {
@@ -181,7 +217,7 @@ export function buildCustomerExportFilename(
   return `ASR-Customers-${dateStamp}`;
 }
 
-/** Exports customers to a styled ASR GROUP Excel workbook (.xlsx). */
+/** Exports customers with KYC, Banking, Loans & Full EMI Due-Date Schedule to multi-sheet Excel (.xlsx). */
 export async function exportCustomersToExcel(
   rows: CustomerExcelExportRow[],
   filenamePrefix = 'ASR-Customers',
@@ -194,13 +230,22 @@ export async function exportCustomersToExcel(
   workbook.created = new Date();
   workbook.modified = new Date();
 
+  const totalBorrowed = rows.reduce((sum, r) => sum + (Number(r.totalBorrowed) || 0), 0);
+  const totalPaidAll = rows.reduce((sum, r) => sum + (Number(r.totalPaid) || 0), 0);
+  const totalBalAll = rows.reduce((sum, r) => sum + (Number(r.totalBalanceDue ?? Math.max(0, (Number(r.totalBorrowed) || 0) - (Number(r.totalPaid) || 0))) || 0), 0);
+  const totalClosing = rows.reduce((sum, r) => sum + (Number(r.closingBalance) || 0), 0);
+  const totalLoans = rows.reduce(
+    (sum, r) => sum + Number(r.totalLoansCount ?? (r.loans && r.loans.length > 0 ? r.loans.length : r.activeLoansCount) ?? 0),
+    0
+  );
+
+  // ── Sheet 1: Customer Registry (Profile, KYC, Banking, Borrowed, Paid & Balance Due) ──
   const ws = workbook.addWorksheet('Customer Registry', {
     views: [{ state: 'frozen', ySplit: 3, activeCell: 'A4' }],
     pageSetup: { orientation: 'landscape', fitToPage: true },
   });
 
   const headers = [
-    'Customer ID',
     'Code No',
     'Customer Name',
     'Place / Region',
@@ -216,58 +261,38 @@ export async function exportCustomersToExcel(
     'MICR Code',
     'UPI ID',
     'Total Borrowed (INR)',
-    'Closing Balance (INR)',
-    'Active Loans',
+    'Total Paid (INR)',
+    'Balance Due (INR)',
+    'Closing Ledger (INR)',
+    'Total Loans',
     'Notes',
   ];
 
   const colCount = headers.length;
-  const totalBorrowed = rows.reduce((sum, r) => sum + (Number(r.totalBorrowed) || 0), 0);
-  const totalClosing = rows.reduce((sum, r) => sum + (Number(r.closingBalance) || 0), 0);
-  const totalLoans = rows.reduce((sum, r) => sum + (Number(r.activeLoansCount) || 0), 0);
 
-  // Row 1: Executive Title Banner
   ws.mergeCells(1, 1, 1, colCount);
   const titleCell = ws.getCell('A1');
-  titleCell.value = 'ASR GROUP — CUSTOMER BORROWERS REGISTRY';
+  titleCell.value = 'ASR GROUP — CUSTOMER PROFILE, KYC, BANKING & LOAN BALANCE REGISTRY';
   titleCell.font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FFEED8A1' } };
   titleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF701A35' } };
   titleCell.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
-  ws.getRow(1).height = 32;
+  ws.getRow(1).height = 30;
 
-  // Row 2: Subtitle Metadata Strip
   ws.mergeCells(2, 1, 2, colCount);
   const subtitleCell = ws.getCell('A2');
-  subtitleCell.value = `Exported ${new Date().toLocaleString('en-IN')}${subtitleTag ? `   •   ${subtitleTag}` : ''}   •   ${rows.length} ${rows.length === 1 ? 'Client' : 'Clients'}   •   Total Borrowed: ₹${totalBorrowed.toLocaleString('en-IN')}`;
+  subtitleCell.value = `Exported ${new Date().toLocaleString('en-IN')}${subtitleTag ? `   •   ${subtitleTag}` : ''}   •   ${rows.length} ${rows.length === 1 ? 'Client' : 'Clients'}   •   Borrowed: ₹${totalBorrowed.toLocaleString('en-IN')}   •   Paid: ₹${totalPaidAll.toLocaleString('en-IN')}   •   Balance Due: ₹${totalBalAll.toLocaleString('en-IN')}`;
   subtitleCell.font = { name: 'Calibri', size: 10, italic: true, bold: true, color: { argb: 'FF701A35' } };
   subtitleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFAF3E4' } };
   subtitleCell.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
   subtitleCell.border = { bottom: { style: 'thin', color: { argb: 'FFC5A059' } } };
   ws.getRow(2).height = 22;
 
-  // Row 3: Styled Column Headers
   const headerRow = ws.getRow(3);
   headerRow.height = 28;
   const colAligns: Array<'left' | 'center' | 'right'> = [
-    'left',
-    'center',
-    'left',
-    'left',
-    'left',
-    'left',
-    'center',
-    'center',
-    'left',
-    'left',
-    'left',
-    'left',
-    'center',
-    'center',
-    'left',
-    'right',
-    'right',
-    'center',
-    'left',
+    'center', 'left', 'left', 'left', 'left', 'center', 'center',
+    'left', 'left', 'left', 'left', 'center', 'center', 'left',
+    'right', 'right', 'right', 'right', 'center', 'left',
   ];
 
   headers.forEach((h, idx) => {
@@ -284,18 +309,18 @@ export async function exportCustomersToExcel(
     };
   });
 
-  // Data Rows (4+)
   const firstDataRow = 4;
   rows.forEach((r, idx) => {
     const rowNum = firstDataRow + idx;
     const row = ws.getRow(rowNum);
-    row.height = 22;
+    row.height = 24;
     const isEven = idx % 2 === 1;
     const baseFill = isEven ? 'FFFAF7F1' : 'FFFFFFFF';
+    const paidVal = Number(r.totalPaid) || 0;
+    const balVal = Number(r.totalBalanceDue ?? Math.max(0, (Number(r.totalBorrowed) || 0) - paidVal)) || 0;
 
     const values: (string | number)[] = [
-      r.id,
-      r.codeNo || '—',
+      r.codeNo || r.id,
       r.name,
       r.place || 'CHENNAI',
       r.phone || '—',
@@ -310,8 +335,10 @@ export async function exportCustomersToExcel(
       r.micrCode || '—',
       r.upiId || '—',
       Number(r.totalBorrowed) || 0,
+      paidVal,
+      balVal,
       Number(r.closingBalance) || 0,
-      Number(r.activeLoansCount) || 0,
+      Number(r.totalLoansCount ?? (r.loans && r.loans.length > 0 ? r.loans.length : r.activeLoansCount) ?? 0),
       r.notes || '—',
     ];
 
@@ -331,29 +358,22 @@ export async function exportCustomersToExcel(
       let isBold = false;
 
       if (colIdx === 0) {
-        fontColor = 'FF475569';
-      } else if (colIdx === 1) {
         fillArgb = r.codeNo ? 'FFFFFBEB' : baseFill;
-        fontColor = r.codeNo ? 'FF92400E' : 'FF94A3B8';
+        fontColor = r.codeNo ? 'FF92400E' : 'FF475569';
         isBold = Boolean(r.codeNo);
-      } else if (colIdx === 2) {
+      } else if (colIdx === 1) {
         fontColor = 'FF701A35';
         isBold = true;
-      } else if (colIdx === 15) {
+      } else if (colIdx === 14 || colIdx === 15 || colIdx === 16 || colIdx === 17) {
         cell.numFmt = '"₹"#,##0';
         const amt = Number(val) || 0;
-        fillArgb = amt > 0 ? 'FFFFFBF2' : baseFill;
-        fontColor = amt > 0 ? 'FF0F172A' : 'FF94A3B8';
-        isBold = amt > 0;
-      } else if (colIdx === 16) {
-        cell.numFmt = '"₹"#,##0';
-        const amt = Number(val) || 0;
-        fillArgb = amt > 0 ? 'FFEFF6FF' : baseFill;
-        fontColor = amt > 0 ? 'FF1D4ED8' : 'FF94A3B8';
-        isBold = amt > 0;
-      } else if (colIdx === 17) {
+        isBold = amt > 0 || colIdx === 16;
+        if (colIdx === 15) fontColor = amt > 0 ? 'FF047857' : 'FF94A3B8';
+        else if (colIdx === 16) fontColor = amt > 0 ? 'FFBE123C' : 'FF047857';
+        else if (colIdx === 17) fontColor = amt > 0 ? 'FF1D4ED8' : 'FF94A3B8';
+        else fontColor = amt > 0 ? 'FF0F172A' : 'FF94A3B8';
+      } else if (colIdx === 18) {
         const cnt = Number(val) || 0;
-        fillArgb = cnt > 0 ? 'FFECFDF5' : baseFill;
         fontColor = cnt > 0 ? 'FF047857' : 'FF94A3B8';
         isBold = cnt > 0;
       } else if (val === '—') {
@@ -365,18 +385,15 @@ export async function exportCustomersToExcel(
     });
   });
 
-  // AutoFilter over Header + Data
   const lastDataRow = Math.max(firstDataRow, firstDataRow + rows.length - 1);
   ws.autoFilter = {
     from: { row: 3, column: 1 },
     to: { row: lastDataRow, column: colCount },
   };
 
-  // Totals Footer Row
   const footerRowNum = firstDataRow + rows.length;
   const footerRow = ws.getRow(footerRowNum);
   footerRow.height = 26;
-
   for (let c = 1; c <= colCount; c++) {
     const cell = footerRow.getCell(c);
     cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF5E9CC' } };
@@ -389,50 +406,199 @@ export async function exportCustomersToExcel(
       right: { style: 'thin', color: { argb: 'FFD6C396' } },
     };
   }
-
   footerRow.getCell(1).value = `TOTAL (${rows.length})`;
-  footerRow.getCell(3).value = `${rows.length} ${rows.length === 1 ? 'Borrower' : 'Borrowers'}`;
+  footerRow.getCell(2).value = `${rows.length} ${rows.length === 1 ? 'Borrower' : 'Borrowers'}`;
   if (rows.length > 0) {
-    footerRow.getCell(16).value = { formula: `SUM(P${firstDataRow}:P${lastDataRow})`, result: totalBorrowed };
-    footerRow.getCell(17).value = { formula: `SUM(Q${firstDataRow}:Q${lastDataRow})`, result: totalClosing };
-    footerRow.getCell(18).value = { formula: `SUM(R${firstDataRow}:R${lastDataRow})`, result: totalLoans };
-  } else {
-    footerRow.getCell(16).value = 0;
-    footerRow.getCell(17).value = 0;
-    footerRow.getCell(18).value = 0;
+    footerRow.getCell(15).value = { formula: `SUM(O${firstDataRow}:O${lastDataRow})`, result: totalBorrowed };
+    footerRow.getCell(16).value = { formula: `SUM(P${firstDataRow}:P${lastDataRow})`, result: totalPaidAll };
+    footerRow.getCell(17).value = { formula: `SUM(Q${firstDataRow}:Q${lastDataRow})`, result: totalBalAll };
+    footerRow.getCell(18).value = { formula: `SUM(R${firstDataRow}:R${lastDataRow})`, result: totalClosing };
+    footerRow.getCell(19).value = { formula: `SUM(S${firstDataRow}:S${lastDataRow})`, result: totalLoans };
   }
-  footerRow.getCell(16).numFmt = '"₹"#,##0';
-  footerRow.getCell(17).numFmt = '"₹"#,##0';
-
-  // Dynamic column widths so no ID, name, or number truncates
-  const minWidths = [15, 13, 28, 16, 18, 24, 16, 14, 20, 18, 16, 20, 14, 13, 20, 20, 20, 13, 24];
-  headers.forEach((h, colIdx) => {
-    const maxDataLen = rows.reduce((max, r) => {
-      const cells = [
-        r.id,
-        r.codeNo || '',
-        r.name,
-        r.place || 'CHENNAI',
-        r.phone || '',
-        r.address || '',
-        r.aadhaarNumber || '',
-        r.panNumber || '',
-        r.bankAccountName || '',
-        r.bankName || '',
-        r.bankBranch || '',
-        r.bankAccountNumber || '',
-        r.ifscCode || '',
-        r.micrCode || '',
-        r.upiId || '',
-        `₹${(Number(r.totalBorrowed) || 0).toLocaleString('en-IN')}`,
-        `₹${(Number(r.closingBalance) || 0).toLocaleString('en-IN')}`,
-        String(r.activeLoansCount || 0),
-        r.notes || '',
-      ];
-      return Math.max(max, String(cells[colIdx] ?? '').length);
-    }, h.length);
-    ws.getColumn(colIdx + 1).width = Math.max(minWidths[colIdx], Math.min(48, maxDataLen + 4));
+  [15, 16, 17, 18].forEach((c) => {
+    footerRow.getCell(c).numFmt = '"₹"#,##0';
   });
+
+  [14, 26, 16, 17, 26, 16, 14, 20, 18, 16, 20, 14, 13, 20, 19, 18, 19, 19, 13, 24].forEach((w, idx) => {
+    ws.getColumn(idx + 1).width = w;
+  });
+
+  // ── Sheet 2: Loan Contracts Summary ──
+  const wsLoans = workbook.addWorksheet('Loan Contracts', {
+    views: [{ state: 'frozen', ySplit: 3, activeCell: 'A4' }],
+    pageSetup: { orientation: 'landscape', fitToPage: true },
+  });
+  const flatLoans = rows.flatMap((c) => (c.loans || []).map((l) => ({ c, l })));
+  const loanHeaders = [
+    'Client Code', 'Customer Name', 'Loan Code', 'Place / City', 'Start Date',
+    'Frequency', 'EMIs (Paid/Total)', 'Funding Companies', 'Total Loan (INR)', 'Paid (INR)',
+    'Balance Due (INR)', 'Next Due Date', 'Status',
+  ];
+  wsLoans.mergeCells(1, 1, 1, loanHeaders.length);
+  wsLoans.getCell('A1').value = 'ASR GROUP — BORROWER LOAN CONTRACTS & SUMMARY';
+  wsLoans.getCell('A1').font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FFEED8A1' } };
+  wsLoans.getCell('A1').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF5C142B' } };
+  wsLoans.getCell('A1').alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
+  wsLoans.getRow(1).height = 28;
+
+  wsLoans.mergeCells(2, 1, 2, loanHeaders.length);
+  wsLoans.getCell('A2').value = `${flatLoans.length} Loan Contracts across ${rows.length} ${rows.length === 1 ? 'Client' : 'Clients'}`;
+  wsLoans.getCell('A2').font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF701A35' } };
+  wsLoans.getCell('A2').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFAF3E4' } };
+  wsLoans.getCell('A2').alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
+  wsLoans.getRow(2).height = 22;
+
+  const loanHeaderRow = wsLoans.getRow(3);
+  loanHeaderRow.height = 26;
+  const loanAligns: Array<'left' | 'center' | 'right'> = [
+    'center', 'left', 'center', 'left', 'center', 'center', 'center', 'left', 'right', 'right', 'right', 'center', 'center',
+  ];
+  loanHeaders.forEach((h, idx) => {
+    const cell = loanHeaderRow.getCell(idx + 1);
+    cell.value = h;
+    cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FFEED8A1' } };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF701A35' } };
+    cell.alignment = { vertical: 'middle', horizontal: loanAligns[idx] };
+    cell.border = { top: { style: 'thin', color: { argb: 'FFC5A059' } }, bottom: { style: 'medium', color: { argb: 'FFC5A059' } } };
+  });
+
+  flatLoans.forEach(({ c, l }, idx) => {
+    const r = wsLoans.getRow(4 + idx);
+    r.height = 22;
+    const paidEmiCnt = l.installments.filter((e) => e.isPaid).length;
+    const vals: (string | number)[] = [
+      c.codeNo || c.id, c.name, l.codeNo || l.loanId, l.place || '—',
+      l.startDate || '—', l.frequency, `${paidEmiCnt} / ${l.installments.length}`, l.companiesLabel || '—',
+      l.totalAmount, l.paidAmount, l.balanceDue, l.nextDueDate || '—', l.status,
+    ];
+    vals.forEach((val, cIdx) => {
+      const cell = r.getCell(cIdx + 1);
+      cell.value = val;
+      cell.alignment = { vertical: 'middle', horizontal: loanAligns[cIdx] };
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: idx % 2 === 1 ? 'FFFAF7F1' : 'FFFFFFFF' } };
+      cell.border = { bottom: { style: 'thin', color: { argb: 'FFE5DDD0' } }, left: { style: 'thin', color: { argb: 'FFE5DDD0' } }, right: { style: 'thin', color: { argb: 'FFE5DDD0' } } };
+      if (cIdx === 8 || cIdx === 9 || cIdx === 10) {
+        cell.numFmt = '"₹"#,##0';
+        const amt = Number(val) || 0;
+        cell.font = {
+          name: 'Calibri', size: 10, bold: true,
+          color: { argb: cIdx === 9 && amt > 0 ? 'FF047857' : cIdx === 10 ? (amt > 0 ? 'FFBE123C' : 'FF047857') : 'FF0F172A' },
+        };
+      } else {
+        cell.font = { name: 'Calibri', size: 10, bold: cIdx === 1 || cIdx === 2, color: { argb: cIdx === 1 ? 'FF701A35' : 'FF334155' } };
+      }
+    });
+  });
+
+  const loanFoot = wsLoans.getRow(4 + flatLoans.length);
+  loanFoot.height = 25;
+  for (let i = 1; i <= loanHeaders.length; i++) {
+    const cell = loanFoot.getCell(i);
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF5E9CC' } };
+    cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF701A35' } };
+    cell.alignment = { vertical: 'middle', horizontal: loanAligns[i - 1] };
+    cell.border = { top: { style: 'medium', color: { argb: 'FF701A35' } }, bottom: { style: 'medium', color: { argb: 'FF701A35' } } };
+  }
+  loanFoot.getCell(1).value = 'TOTAL';
+  loanFoot.getCell(2).value = `${flatLoans.length} Contracts`;
+  if (flatLoans.length > 0) {
+    const endL = 3 + flatLoans.length;
+    loanFoot.getCell(9).value = { formula: `SUM(I4:I${endL})`, result: flatLoans.reduce((s, x) => s + x.l.totalAmount, 0) };
+    loanFoot.getCell(10).value = { formula: `SUM(J4:J${endL})`, result: flatLoans.reduce((s, x) => s + x.l.paidAmount, 0) };
+    loanFoot.getCell(11).value = { formula: `SUM(K4:K${endL})`, result: flatLoans.reduce((s, x) => s + x.l.balanceDue, 0) };
+  }
+  [9, 10, 11].forEach((c) => { loanFoot.getCell(c).numFmt = '"₹"#,##0'; });
+  [14, 26, 13, 14, 13, 12, 16, 26, 18, 17, 18, 14, 12].forEach((w, i) => { wsLoans.getColumn(i + 1).width = w; });
+
+  // ── Sheet 3: EMI Due-Date Schedule ──
+  const wsEmis = workbook.addWorksheet('EMI Schedule & Due Dates', {
+    views: [{ state: 'frozen', ySplit: 3, activeCell: 'A4' }],
+    pageSetup: { orientation: 'landscape', fitToPage: true },
+  });
+  const flatEmis = rows.flatMap((c) =>
+    (c.loans || []).flatMap((l) => l.installments.map((inst) => ({ c, l, inst })))
+  );
+  const emiHeaders = [
+    'Client Code', 'Customer Name', 'Loan Code', 'EMI #', 'Due Date',
+    'EMI Amount (INR)', 'Paid (INR)', 'Balance Due (INR)', 'Status',
+    'Recd Date', 'Follow-Up Date', 'Mode / Chq No',
+  ];
+  wsEmis.mergeCells(1, 1, 1, emiHeaders.length);
+  wsEmis.getCell('A1').value = 'ASR GROUP — CUSTOMER INSTALLMENT SCHEDULE & DUE DATES';
+  wsEmis.getCell('A1').font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FFEED8A1' } };
+  wsEmis.getCell('A1').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF5C142B' } };
+  wsEmis.getCell('A1').alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
+  wsEmis.getRow(1).height = 28;
+
+  wsEmis.mergeCells(2, 1, 2, emiHeaders.length);
+  wsEmis.getCell('A2').value = `${flatEmis.length} Scheduled EMIs across ${flatLoans.length} Contracts`;
+  wsEmis.getCell('A2').font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF701A35' } };
+  wsEmis.getCell('A2').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFAF3E4' } };
+  wsEmis.getCell('A2').alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
+  wsEmis.getRow(2).height = 22;
+
+  const emiHeaderRow = wsEmis.getRow(3);
+  emiHeaderRow.height = 26;
+  const emiAligns: Array<'left' | 'center' | 'right'> = [
+    'center', 'left', 'center', 'center', 'center', 'right', 'right', 'right', 'center', 'center', 'center', 'left',
+  ];
+  emiHeaders.forEach((h, idx) => {
+    const cell = emiHeaderRow.getCell(idx + 1);
+    cell.value = h;
+    cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FFEED8A1' } };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF701A35' } };
+    cell.alignment = { vertical: 'middle', horizontal: emiAligns[idx] };
+    cell.border = { top: { style: 'thin', color: { argb: 'FFC5A059' } }, bottom: { style: 'medium', color: { argb: 'FFC5A059' } } };
+  });
+
+  flatEmis.forEach(({ c, l, inst }, idx) => {
+    const r = wsEmis.getRow(4 + idx);
+    r.height = 21;
+    const modeStr = inst.chqNo && inst.chqNo !== '—' ? `${inst.paymentMode} · ${inst.chqNo}` : inst.paymentMode || '—';
+    const vals: (string | number)[] = [
+      c.codeNo || c.id, c.name, l.codeNo || l.loanId, `#${inst.seqNo}`, inst.dueDate || '—',
+      inst.amountDue, inst.paidAmount, inst.balanceDue, inst.status,
+      inst.recdDate || '—', inst.followUpDate || '—', modeStr,
+    ];
+    vals.forEach((val, cIdx) => {
+      const cell = r.getCell(cIdx + 1);
+      cell.value = val;
+      cell.alignment = { vertical: 'middle', horizontal: emiAligns[cIdx] };
+      const rowFill = inst.isPaid ? 'FFECFDF5' : inst.isPartial ? 'FFEFF6FF' : inst.isOverdue ? 'FFFFF1F2' : (idx % 2 === 1 ? 'FFFAF7F1' : 'FFFFFFFF');
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowFill } };
+      cell.border = { bottom: { style: 'thin', color: { argb: 'FFE5DDD0' } }, left: { style: 'thin', color: { argb: 'FFE5DDD0' } }, right: { style: 'thin', color: { argb: 'FFE5DDD0' } } };
+      if (cIdx === 5 || cIdx === 6 || cIdx === 7) {
+        cell.numFmt = '"₹"#,##0';
+        const amt = Number(val) || 0;
+        cell.font = {
+          name: 'Calibri', size: 10, bold: true,
+          color: { argb: cIdx === 6 && amt > 0 ? 'FF047857' : cIdx === 7 ? (amt > 0 ? 'FFBE123C' : 'FF047857') : 'FF0F172A' },
+        };
+      } else {
+        cell.font = { name: 'Calibri', size: 10, bold: cIdx === 1 || cIdx === 8, color: { argb: cIdx === 1 ? 'FF701A35' : 'FF334155' } };
+      }
+    });
+  });
+
+  const emiFoot = wsEmis.getRow(4 + flatEmis.length);
+  emiFoot.height = 25;
+  for (let i = 1; i <= emiHeaders.length; i++) {
+    const cell = emiFoot.getCell(i);
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF5E9CC' } };
+    cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF701A35' } };
+    cell.alignment = { vertical: 'middle', horizontal: emiAligns[i - 1] };
+    cell.border = { top: { style: 'medium', color: { argb: 'FF701A35' } }, bottom: { style: 'medium', color: { argb: 'FF701A35' } } };
+  }
+  emiFoot.getCell(1).value = 'TOTAL';
+  emiFoot.getCell(2).value = `${flatEmis.length} EMIs`;
+  if (flatEmis.length > 0) {
+    const endE = 3 + flatEmis.length;
+    emiFoot.getCell(6).value = { formula: `SUM(F4:F${endE})`, result: flatEmis.reduce((s, x) => s + x.inst.amountDue, 0) };
+    emiFoot.getCell(7).value = { formula: `SUM(G4:G${endE})`, result: flatEmis.reduce((s, x) => s + x.inst.paidAmount, 0) };
+    emiFoot.getCell(8).value = { formula: `SUM(H4:H${endE})`, result: flatEmis.reduce((s, x) => s + x.inst.balanceDue, 0) };
+  }
+  [6, 7, 8].forEach((c) => { emiFoot.getCell(c).numFmt = '"₹"#,##0'; });
+  [14, 26, 13, 8, 13, 18, 16, 18, 12, 13, 15, 22].forEach((w, i) => { wsEmis.getColumn(i + 1).width = w; });
 
   const buffer = await workbook.xlsx.writeBuffer();
   const hasDateSuffix = /\d{4}-\d{2}-\d{2}$/.test(filenamePrefix);
@@ -450,7 +616,7 @@ export async function exportCustomersToExcel(
   URL.revokeObjectURL(url);
 }
 
-/** Exports selected or filtered customers to an executive A4 Landscape PDF report. */
+/** Exports selected or filtered customers with complete Profile, KYC, Banking, Loans & EMI Due Dates to PDF. */
 export async function exportCustomersToPDF(
   rows: CustomerExcelExportRow[],
   filenamePrefix = 'ASR-Customers',
@@ -464,12 +630,10 @@ export async function exportCustomersToPDF(
   const doc = new JsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
-  const marginX = 28;
+  const marginX = 26;
 
   const pdfMoney = (v: number) => `INR ${Math.round(Number(v) || 0).toLocaleString('en-IN')}`;
-  const totalBorrowed = rows.reduce((sum, r) => sum + (Number(r.totalBorrowed) || 0), 0);
-  const totalClosing = rows.reduce((sum, r) => sum + (Number(r.closingBalance) || 0), 0);
-  const totalLoans = rows.reduce((sum, r) => sum + (Number(r.activeLoansCount) || 0), 0);
+  const pdfNum = (v: number) => Math.round(Number(v) || 0).toLocaleString('en-IN');
   const generatedStr = new Date().toLocaleString('en-IN', {
     day: '2-digit',
     month: 'short',
@@ -479,212 +643,492 @@ export async function exportCustomersToPDF(
     hour12: true,
   });
 
-  // Top Executive Burgundy & Gold Header Banner
-  doc.setFillColor(92, 20, 43);
-  doc.rect(0, 0, pageWidth, 64, 'F');
-  doc.setFillColor(197, 160, 89);
-  doc.rect(0, 64, pageWidth, 2.5, 'F');
+  const drawBanner = (title: string, rightTop: string, rightSub: string) => {
+    doc.setFillColor(92, 20, 43);
+    doc.rect(0, 0, pageWidth, 62, 'F');
+    doc.setFillColor(197, 160, 89);
+    doc.rect(0, 62, pageWidth, 2.5, 'F');
 
-  // Subtle gold left accent pill in header
-  doc.setFillColor(197, 160, 89);
-  doc.roundedRect(marginX, 16, 4, 34, 2, 2, 'F');
+    doc.setFillColor(197, 160, 89);
+    doc.roundedRect(marginX, 15, 4, 32, 2, 2, 'F');
 
-  doc.setFont('times', 'bold');
-  doc.setFontSize(18);
-  doc.setTextColor(238, 216, 161);
-  doc.text('ASR GROUP', marginX + 12, 31);
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9.5);
-  doc.setTextColor(255, 255, 255);
-  doc.text('CUSTOMER BORROWERS REGISTRY', marginX + 12, 47);
-
-  // Right-aligned metadata in header (single concise count, no duplication)
-  const scopeText = subtitleTag
-    ? `${subtitleTag} (${rows.length} ${rows.length === 1 ? 'Client' : 'Clients'})`
-    : `${rows.length} ${rows.length === 1 ? 'Client' : 'Clients'}`;
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9);
-  doc.setTextColor(238, 216, 161);
-  doc.text(scopeText, pageWidth - marginX, 29, { align: 'right' });
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8);
-  doc.setTextColor(226, 232, 240);
-  doc.text(`Generated ${generatedStr}`, pageWidth - marginX, 44, { align: 'right' });
-
-  // 4 Individual Executive KPI Summary Tiles
-  const summaryY = 76;
-  const summaryH = 38;
-  const gap = 10;
-  const totalInnerW = pageWidth - marginX * 2;
-  const cardW = (totalInnerW - gap * 3) / 4;
-
-  const kpis = [
-    { label: 'CLIENTS IN REPORT', value: `${rows.length}`, accent: [112, 26, 53] as [number, number, number] },
-    { label: 'TOTAL BORROWED', value: pdfMoney(totalBorrowed), accent: [180, 125, 30] as [number, number, number] },
-    { label: 'CLOSING BALANCE', value: pdfMoney(totalClosing), accent: [29, 78, 216] as [number, number, number] },
-    { label: 'ACTIVE LOANS', value: `${totalLoans}`, accent: [4, 120, 87] as [number, number, number] },
-  ];
-
-  kpis.forEach((kpi, idx) => {
-    const cardX = marginX + idx * (cardW + gap);
-    doc.setFillColor(251, 248, 241);
-    doc.setDrawColor(219, 204, 173);
-    doc.setLineWidth(0.6);
-    doc.roundedRect(cardX, summaryY, cardW, summaryH, 4, 4, 'FD');
-
-    doc.setFillColor(kpi.accent[0], kpi.accent[1], kpi.accent[2]);
-    doc.roundedRect(cardX, summaryY, cardW, 2.5, 1.5, 1.5, 'F');
+    doc.setFont('times', 'bold');
+    doc.setFontSize(17);
+    doc.setTextColor(238, 216, 161);
+    doc.text('ASR GROUP', marginX + 12, 29);
 
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(6.5);
+    doc.setFontSize(9);
+    doc.setTextColor(255, 255, 255);
+    doc.text(title, marginX + 12, 45);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.8);
+    doc.setTextColor(238, 216, 161);
+    doc.text(rightTop, pageWidth - marginX, 27, { align: 'right' });
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.8);
+    doc.setTextColor(226, 232, 240);
+    doc.text(rightSub, pageWidth - marginX, 43, { align: 'right' });
+  };
+
+  const drawFooter = (pageNum: number) => {
+    const totalPages = doc.getNumberOfPages();
+    doc.setDrawColor(214, 195, 150);
+    doc.setLineWidth(0.5);
+    doc.line(marginX, pageHeight - 24, pageWidth - marginX, pageHeight - 24);
+
+    doc.setFont('times', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(92, 20, 43);
+    doc.text('ASR GROUP', marginX, pageHeight - 12);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
     doc.setTextColor(100, 116, 139);
-    doc.text(kpi.label, cardX + 10, summaryY + 14);
+    doc.text('Confidential Customer & Repayment Schedule Dossier', marginX + 54, pageHeight - 12);
+    doc.text(`Generated ${generatedStr}`, pageWidth / 2, pageHeight - 12, { align: 'center' });
+    doc.text(`Page ${pageNum} of ${totalPages}`, pageWidth - marginX, pageHeight - 12, { align: 'right' });
+  };
 
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(11);
-    doc.setTextColor(kpi.accent[0], kpi.accent[1], kpi.accent[2]);
-    doc.text(kpi.value, cardX + 10, summaryY + 29);
-  });
+  const drawKpiRow = (
+    y: number,
+    kpis: { label: string; value: string; sub?: string; accent: [number, number, number] }[]
+  ) => {
+    const h = 40;
+    const gap = 10;
+    const cardW = (pageWidth - marginX * 2 - gap * 3) / 4;
+    kpis.forEach((kpi, idx) => {
+      const cardX = marginX + idx * (cardW + gap);
+      doc.setFillColor(251, 248, 241);
+      doc.setDrawColor(219, 204, 173);
+      doc.setLineWidth(0.6);
+      doc.roundedRect(cardX, y, cardW, h, 4, 4, 'FD');
 
-  const bodyRows = rows.map((r, idx) => {
-    const kycParts = [
-      r.aadhaarNumber ? `Aadhaar: ${r.aadhaarNumber}` : '',
-      r.panNumber ? `PAN: ${r.panNumber}` : '',
-    ].filter(Boolean);
+      doc.setFillColor(kpi.accent[0], kpi.accent[1], kpi.accent[2]);
+      doc.roundedRect(cardX, y, cardW, 2.5, 1.5, 1.5, 'F');
 
-    const bankParts = [
-      r.bankAccountName ? `Holder: ${r.bankAccountName}` : '',
-      [r.bankName, r.bankBranch].filter(Boolean).join(' · '),
-      r.bankAccountNumber ? `A/C: ${r.bankAccountNumber}` : '',
-      [r.ifscCode ? `IFSC: ${r.ifscCode}` : '', r.micrCode ? `MICR: ${r.micrCode}` : ''].filter(Boolean).join(' / '),
-      r.upiId ? `UPI: ${r.upiId}` : '',
-    ].filter(Boolean);
-
-    const addressBlock = [r.place || 'CHENNAI', r.address ? r.address : ''].filter(Boolean).join('\n');
-
-    return [
-      String(idx + 1),
-      r.codeNo || r.id,
-      r.name,
-      addressBlock,
-      r.phone || '—',
-      kycParts.length > 0 ? kycParts.join('\n') : '—',
-      bankParts.length > 0 ? bankParts.join('\n') : '—',
-      pdfMoney(r.totalBorrowed),
-      pdfMoney(r.closingBalance),
-      String(r.activeLoansCount || 0),
-      r.notes || '—',
-    ];
-  });
-
-  autoTable(doc, {
-    startY: summaryY + summaryH + 12,
-    margin: { left: marginX, right: marginX, bottom: 34 },
-    head: [[
-      '#',
-      'Code',
-      'Customer Name',
-      'Place & Address',
-      'Mobile',
-      'KYC Details',
-      'Bank & UPI Details',
-      'Borrowed',
-      'Closing Bal.',
-      'Loans',
-      'Notes',
-    ]],
-    body: bodyRows,
-    foot: [[
-      '',
-      '',
-      `TOTAL (${rows.length} ${rows.length === 1 ? 'Client' : 'Clients'})`,
-      '',
-      '',
-      '',
-      '',
-      pdfMoney(totalBorrowed),
-      pdfMoney(totalClosing),
-      String(totalLoans),
-      '',
-    ]],
-    showFoot: 'lastPage',
-    theme: 'grid',
-    styles: {
-      font: 'helvetica',
-      fontSize: 8.25,
-      cellPadding: { top: 5.5, right: 5.5, bottom: 5.5, left: 5.5 },
-      lineColor: [226, 217, 200],
-      lineWidth: 0.45,
-      textColor: [30, 41, 59],
-      valign: 'middle',
-      overflow: 'linebreak',
-    },
-    headStyles: {
-      fillColor: [92, 20, 43],
-      textColor: [238, 216, 161],
-      fontStyle: 'bold',
-      fontSize: 8,
-      halign: 'left',
-      cellPadding: { top: 6.5, right: 5.5, bottom: 6.5, left: 5.5 },
-    },
-    alternateRowStyles: {
-      fillColor: [251, 248, 242],
-    },
-    footStyles: {
-      fillColor: [245, 233, 204],
-      textColor: [92, 20, 43],
-      fontStyle: 'bold',
-      fontSize: 8.5,
-      cellPadding: { top: 6, right: 5.5, bottom: 6, left: 5.5 },
-    },
-    columnStyles: {
-      0: { cellWidth: 22, halign: 'center' },
-      1: { cellWidth: 50, halign: 'center', fontStyle: 'bold' },
-      2: { cellWidth: 94, fontStyle: 'bold', textColor: [92, 20, 43] },
-      3: { cellWidth: 82 },
-      4: { cellWidth: 68 },
-      5: { cellWidth: 84 },
-      6: { cellWidth: 132 },
-      7: { cellWidth: 72, halign: 'right', fontStyle: 'bold' },
-      8: { cellWidth: 66, halign: 'right', textColor: [29, 78, 216] },
-      9: { cellWidth: 34, halign: 'center', fontStyle: 'bold' },
-      10: { cellWidth: 'auto' },
-    },
-    didParseCell: (hookData) => {
-      if (hookData.section === 'head') {
-        if ([0, 1, 9].includes(hookData.column.index)) hookData.cell.styles.halign = 'center';
-        if ([7, 8].includes(hookData.column.index)) hookData.cell.styles.halign = 'right';
-      }
-      if (hookData.section === 'foot') {
-        if ([7, 8].includes(hookData.column.index)) hookData.cell.styles.halign = 'right';
-        if (hookData.column.index === 9) hookData.cell.styles.halign = 'center';
-      }
-    },
-    didDrawPage: (data) => {
-      const totalPages = doc.getNumberOfPages();
-      doc.setDrawColor(214, 195, 150);
-      doc.setLineWidth(0.5);
-      doc.line(marginX, pageHeight - 24, pageWidth - marginX, pageHeight - 24);
-
-      doc.setFont('times', 'bold');
-      doc.setFontSize(8);
-      doc.setTextColor(92, 20, 43);
-      doc.text('ASR GROUP', marginX, pageHeight - 12);
-
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(7.5);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(6.5);
       doc.setTextColor(100, 116, 139);
-      doc.text('Confidential Customer Registry', marginX + 52, pageHeight - 12);
-      doc.text(`Generated ${generatedStr}`, pageWidth / 2, pageHeight - 12, { align: 'center' });
-      doc.text(`Page ${data.pageNumber} of ${totalPages}`, pageWidth - marginX, pageHeight - 12, { align: 'right' });
-    },
-  });
+      doc.text(kpi.label, cardX + 9, y + 13);
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10.2);
+      doc.setTextColor(kpi.accent[0], kpi.accent[1], kpi.accent[2]);
+      doc.text(kpi.value, cardX + 9, y + 26);
+
+      if (kpi.sub) {
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6.4);
+        doc.setTextColor(100, 116, 139);
+        doc.text(kpi.sub, cardX + 9, y + 35);
+      }
+    });
+    return y + h;
+  };
+
+  const renderCustomerDossier = (c: CustomerExcelExportRow, addPageFirst: boolean) => {
+    if (addPageFirst) doc.addPage();
+    const custPaid = Number(c.totalPaid) || 0;
+    const custBal = Number(c.totalBalanceDue ?? Math.max(0, (Number(c.totalBorrowed) || 0) - custPaid)) || 0;
+    const custLoans = c.loans || [];
+    const allCustEmis = custLoans.flatMap((l) => l.installments);
+
+    drawBanner(
+      `${c.name.toUpperCase()} (${c.codeNo || c.id}) — DETAILED CUSTOMER STATEMENT`,
+      c.place || 'CHENNAI',
+      `Generated ${generatedStr}`
+    );
+
+    let cursorY = drawKpiRow(73, [
+      {
+        label: 'TOTAL BORROWED',
+        value: pdfMoney(c.totalBorrowed),
+        sub: `${custLoans.length} ${(custLoans.length === 1) ? 'Loan' : 'Loans'} (${c.activeLoansCount} Active)`,
+        accent: [112, 26, 53],
+      },
+      {
+        label: 'TOTAL PAID / COLLECTED',
+        value: pdfMoney(custPaid),
+        sub: c.totalBorrowed > 0 ? `${Math.round((custPaid / c.totalBorrowed) * 100)}% repaid` : 'No payments yet',
+        accent: [4, 120, 87],
+      },
+      {
+        label: 'PENDING BALANCE DUE',
+        value: pdfMoney(custBal),
+        sub: custBal === 0 ? 'All dues settled' : `${allCustEmis.filter((e) => !e.isPaid).length} EMIs remaining`,
+        accent: custBal > 0 ? [190, 18, 60] : [4, 120, 87],
+      },
+      {
+        label: 'LEDGER CLOSING BAL',
+        value: pdfMoney(c.closingBalance),
+        sub: c.phone ? `Phone: ${c.phone}` : 'Borrower Profile',
+        accent: [29, 78, 216],
+      },
+    ]);
+
+    // Section 1: Customer Profile & KYC Details Table
+    cursorY += 10;
+    autoTable(doc, {
+      startY: cursorY,
+      margin: { left: marginX, right: marginX, top: 70, bottom: 34 },
+      head: [[{ content: 'CUSTOMER PROFILE, CONTACT & KYC DETAILS', colSpan: 4 }]],
+      body: [
+        ['Customer Name', c.name || '—', 'Code / ID', c.codeNo || c.id],
+        ['Place / Region', c.place || 'CHENNAI', 'Mobile Number', c.phone || '—'],
+        ['Aadhaar Number', c.aadhaarNumber || '—', 'PAN Card Number', c.panNumber || '—'],
+        ['Registered Address', c.address || '—', 'Notes / Remarks', c.notes || '—'],
+      ],
+      theme: 'grid',
+      styles: { font: 'helvetica', fontSize: 7.4, cellPadding: { top: 4, right: 5, bottom: 4, left: 5 }, lineColor: [226, 217, 200], lineWidth: 0.45, textColor: [30, 41, 59], valign: 'middle' },
+      headStyles: { fillColor: [92, 20, 43], textColor: [238, 216, 161], fontStyle: 'bold', fontSize: 7.6 },
+      columnStyles: {
+        0: { cellWidth: 108, fontStyle: 'bold', fillColor: [248, 243, 233], textColor: [92, 20, 43] },
+        1: { cellWidth: 287, fontStyle: 'bold' },
+        2: { cellWidth: 108, fontStyle: 'bold', fillColor: [248, 243, 233], textColor: [92, 20, 43] },
+        3: { cellWidth: 287, fontStyle: 'bold' },
+      },
+      didDrawPage: (d) => drawFooter(d.pageNumber),
+    });
+
+    cursorY = ((doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY || cursorY + 80) + 8;
+
+    // Section 2: Bank Account & UPI Details
+    const bankBranch = [c.bankName, c.bankBranch].filter(Boolean).join(' · ') || '—';
+    autoTable(doc, {
+      startY: cursorY,
+      margin: { left: marginX, right: marginX, top: 70, bottom: 34 },
+      head: [[{ content: 'BANK ACCOUNT & UPI DETAILS', colSpan: 6 }], ['Account Holder', 'Bank & Branch', 'Account Number', 'IFSC Code', 'MICR Code', 'UPI ID']],
+      body: [[
+        c.bankAccountName || '—',
+        bankBranch,
+        c.bankAccountNumber || '—',
+        c.ifscCode || '—',
+        c.micrCode || '—',
+        c.upiId || '—',
+      ]],
+      theme: 'grid',
+      styles: { font: 'helvetica', fontSize: 7.4, cellPadding: { top: 4, right: 5, bottom: 4, left: 5 }, lineColor: [226, 217, 200], lineWidth: 0.45, textColor: [30, 41, 59], valign: 'middle' },
+      headStyles: { fillColor: [92, 20, 43], textColor: [238, 216, 161], fontStyle: 'bold', fontSize: 7.4 },
+      columnStyles: {
+        0: { cellWidth: 138, fontStyle: 'bold' },
+        1: { cellWidth: 162 },
+        2: { cellWidth: 132, fontStyle: 'bold' },
+        3: { cellWidth: 102, fontStyle: 'bold' },
+        4: { cellWidth: 94 },
+        5: { cellWidth: 'auto' },
+      },
+      didDrawPage: (d) => drawFooter(d.pageNumber),
+    });
+
+    cursorY = ((doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY || cursorY + 50) + 8;
+
+    // Section 3: Loan Contracts Summary
+    autoTable(doc, {
+      startY: cursorY,
+      margin: { left: marginX, right: marginX, top: 70, bottom: 34 },
+      head: [[{ content: `LOAN FACILITIES SUMMARY (${custLoans.length} ${custLoans.length === 1 ? 'Loan Bought' : 'Loans Bought'})`, colSpan: 11 }], [
+        '#', 'Loan Code', 'Start Date', 'Freq', 'EMIs', 'Funding Companies', 'Facility Total', 'Paid', 'Balance Due', 'Next Due Date', 'Status',
+      ]],
+      body: custLoans.length > 0
+        ? custLoans.map((l, idx) => {
+            const paidEmiCnt = l.installments.filter((e) => e.isPaid).length;
+            return [
+              String(idx + 1),
+              l.codeNo || l.loanId,
+              l.startDate || '—',
+              l.frequency,
+              `${paidEmiCnt}/${l.installments.length}`,
+              l.companiesLabel || '—',
+              pdfNum(l.totalAmount),
+              pdfNum(l.paidAmount),
+              l.balanceDue === 0 ? '0' : pdfNum(l.balanceDue),
+              l.nextDueDate || '—',
+              l.status,
+            ];
+          })
+        : [[{ content: 'No loan contracts linked to this customer.', colSpan: 11, styles: { halign: 'center', fontStyle: 'italic' } }]],
+      foot: custLoans.length > 0
+        ? [[
+            '', '', `TOTAL (${custLoans.length} Loans)`, '', `${allCustEmis.filter((e) => e.isPaid).length}/${allCustEmis.length}`, '',
+            pdfNum(custLoans.reduce((s, l) => s + l.totalAmount, 0)),
+            pdfNum(custLoans.reduce((s, l) => s + l.paidAmount, 0)),
+            pdfNum(custLoans.reduce((s, l) => s + l.balanceDue, 0)),
+            '', '',
+          ]]
+        : undefined,
+      showFoot: 'lastPage',
+      theme: 'grid',
+      styles: { font: 'helvetica', fontSize: 7.3, cellPadding: { top: 4, right: 4, bottom: 4, left: 4 }, lineColor: [226, 217, 200], lineWidth: 0.45, textColor: [30, 41, 59], valign: 'middle' },
+      headStyles: { fillColor: [92, 20, 43], textColor: [238, 216, 161], fontStyle: 'bold', fontSize: 7.3 },
+      footStyles: { fillColor: [245, 233, 204], textColor: [92, 20, 43], fontStyle: 'bold', fontSize: 7.5 },
+      alternateRowStyles: { fillColor: [251, 248, 242] },
+      columnStyles: {
+        0: { cellWidth: 20, halign: 'center' },
+        1: { cellWidth: 56, halign: 'center', fontStyle: 'bold' },
+        2: { cellWidth: 58, halign: 'center' },
+        3: { cellWidth: 48, halign: 'center' },
+        4: { cellWidth: 38, halign: 'center', fontStyle: 'bold' },
+        5: { cellWidth: 168 },
+        6: { cellWidth: 74, halign: 'right', fontStyle: 'bold' },
+        7: { cellWidth: 72, halign: 'right', fontStyle: 'bold', textColor: [4, 120, 87] },
+        8: { cellWidth: 78, halign: 'right', fontStyle: 'bold' },
+        9: { cellWidth: 64, halign: 'center' },
+        10: { cellWidth: 'auto', halign: 'center', fontStyle: 'bold' },
+      },
+      didParseCell: (hookData) => {
+        const col = hookData.column.index;
+        if ((hookData.section === 'head' && hookData.row.index === 1) || hookData.section === 'foot') {
+          if ([0, 1, 2, 3, 4, 9, 10].includes(col)) hookData.cell.styles.halign = 'center';
+          if ([6, 7, 8].includes(col)) hookData.cell.styles.halign = 'right';
+        }
+        if (hookData.section === 'body' && custLoans.length > 0 && col === 8) {
+          const v = Number(String(hookData.cell.raw || '').replace(/[^\d]/g, ''));
+          hookData.cell.styles.textColor = v > 0 ? [190, 18, 60] : [4, 120, 87];
+        }
+      },
+      didDrawPage: (d) => drawFooter(d.pageNumber),
+    });
+
+    cursorY = ((doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY || cursorY + 60) + 10;
+
+    // Section 4: Dedicated Repayment Schedule & Due Dates Table per Loan Bought
+    custLoans.forEach((loan, lIdx) => {
+      const lInsts = loan.installments || [];
+      const paidCnt = lInsts.filter((e) => e.isPaid).length;
+      const loanBanner = `LOAN ${lIdx + 1} OF ${custLoans.length} · ${loan.codeNo || loan.loanId}   |   COMPANIES: ${loan.companiesLabel || '—'}   |   TOTAL: ${pdfMoney(loan.totalAmount)}   |   PAID: ${pdfMoney(loan.paidAmount)}   |   BALANCE: ${pdfMoney(loan.balanceDue)}   |   STATUS: ${loan.status.toUpperCase()}`;
+
+      autoTable(doc, {
+        startY: cursorY,
+        margin: { left: marginX, right: marginX, top: 70, bottom: 34 },
+        head: [
+          [{ content: loanBanner, colSpan: 9 }],
+          ['EMI #', 'Due Date', 'EMI Amount (INR)', 'Paid (INR)', 'Balance Due (INR)', 'Status', 'Recd Date', 'Follow-Up Date', 'Mode / Chq No'],
+        ],
+        body: lInsts.length > 0
+          ? lInsts.map((e) => [
+              `#${e.seqNo}`,
+              e.dueDate || '—',
+              pdfNum(e.amountDue),
+              pdfNum(e.paidAmount),
+              e.balanceDue === 0 ? '0' : pdfNum(e.balanceDue),
+              e.status,
+              e.recdDate || '—',
+              e.followUpDate || '—',
+              e.chqNo && e.chqNo !== '—' ? `${e.paymentMode} · ${e.chqNo}` : e.paymentMode || '—',
+            ])
+          : [[{ content: `Facility ${loan.codeNo || loan.loanId} — Start Date: ${loan.startDate || '—'} (No scheduled installments recorded).`, colSpan: 9, styles: { halign: 'center', fontStyle: 'italic' } }]],
+        foot: lInsts.length > 0
+          ? [[
+              `${loan.codeNo || loan.loanId} TOTAL`,
+              `${lInsts.length} EMIs`,
+              pdfNum(lInsts.reduce((s, e) => s + e.amountDue, 0)),
+              pdfNum(lInsts.reduce((s, e) => s + e.paidAmount, 0)),
+              pdfNum(lInsts.reduce((s, e) => s + e.balanceDue, 0)),
+              `${paidCnt}/${lInsts.length} Paid`,
+              '', '', '',
+            ]]
+          : undefined,
+        showFoot: 'lastPage',
+        theme: 'grid',
+        styles: { font: 'helvetica', fontSize: 7.3, cellPadding: { top: 3.8, right: 4.5, bottom: 3.8, left: 4.5 }, lineColor: [226, 217, 200], lineWidth: 0.45, textColor: [30, 41, 59], valign: 'middle' },
+        headStyles: { fillColor: [92, 20, 43], textColor: [238, 216, 161], fontStyle: 'bold', fontSize: 7.2 },
+        footStyles: { fillColor: [245, 233, 204], textColor: [92, 20, 43], fontStyle: 'bold', fontSize: 7.5 },
+        alternateRowStyles: { fillColor: [251, 248, 242] },
+        columnStyles: {
+          0: { cellWidth: 64, halign: 'center', fontStyle: 'bold' },
+          1: { cellWidth: 74, halign: 'center', fontStyle: 'bold' },
+          2: { cellWidth: 88, halign: 'right', fontStyle: 'bold' },
+          3: { cellWidth: 84, halign: 'right', fontStyle: 'bold' },
+          4: { cellWidth: 88, halign: 'right', fontStyle: 'bold' },
+          5: { cellWidth: 64, halign: 'center', fontStyle: 'bold' },
+          6: { cellWidth: 74, halign: 'center' },
+          7: { cellWidth: 78, halign: 'center' },
+          8: { cellWidth: 'auto', halign: 'left' },
+        },
+        didParseCell: (hookData) => {
+          const col = hookData.column.index;
+          if ((hookData.section === 'head' && hookData.row.index === 1) || hookData.section === 'foot') {
+            if ([0, 1, 5, 6, 7].includes(col)) hookData.cell.styles.halign = 'center';
+            if ([2, 3, 4].includes(col)) hookData.cell.styles.halign = 'right';
+          }
+          if (hookData.section === 'body' && lInsts.length > 0) {
+            if (col === 3) {
+              const v = Number(String(hookData.cell.raw || '').replace(/[^\d]/g, ''));
+              hookData.cell.styles.textColor = v > 0 ? [4, 120, 87] : [100, 116, 139];
+            }
+            if (col === 4) {
+              const v = Number(String(hookData.cell.raw || '').replace(/[^\d]/g, ''));
+              hookData.cell.styles.textColor = v > 0 ? [190, 18, 60] : [4, 120, 87];
+            }
+            if (col === 5) {
+              const st = String(hookData.cell.raw || '').toLowerCase();
+              if (st === 'cleared' || st === 'paid') {
+                hookData.cell.styles.textColor = [5, 150, 105];
+                hookData.cell.styles.fillColor = [236, 253, 245];
+              } else if (st === 'partial') {
+                hookData.cell.styles.textColor = [3, 105, 161];
+                hookData.cell.styles.fillColor = [239, 246, 255];
+              } else if (st === 'overdue') {
+                hookData.cell.styles.textColor = [190, 18, 60];
+                hookData.cell.styles.fillColor = [255, 241, 242];
+              } else {
+                hookData.cell.styles.textColor = [180, 83, 9];
+                hookData.cell.styles.fillColor = [254, 249, 235];
+              }
+            }
+          }
+        },
+        didDrawPage: (d) => drawFooter(d.pageNumber),
+      });
+
+      cursorY = ((doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY || cursorY + 40) + 10;
+    });
+  };
+
+  if (rows.length === 1) {
+    renderCustomerDossier(rows[0], false);
+  } else {
+    const totalBorrowed = rows.reduce((sum, r) => sum + (Number(r.totalBorrowed) || 0), 0);
+    const totalPaidAll = rows.reduce((sum, r) => sum + (Number(r.totalPaid) || 0), 0);
+    const totalBalAll = rows.reduce((sum, r) => sum + (Number(r.totalBalanceDue ?? Math.max(0, (Number(r.totalBorrowed) || 0) - (Number(r.totalPaid) || 0))) || 0), 0);
+    const totalLoans = rows.reduce(
+      (sum, r) => sum + Number(r.totalLoansCount ?? (r.loans && r.loans.length > 0 ? r.loans.length : r.activeLoansCount) ?? 0),
+      0
+    );
+
+    const scopeText = subtitleTag
+      ? `${subtitleTag} (${rows.length} Clients)`
+      : `${rows.length} Clients`;
+    drawBanner(
+      'CUSTOMER BORROWERS — MASTER REGISTRY & DETAILED STATEMENTS',
+      scopeText,
+      `Generated ${generatedStr}`
+    );
+
+    const kpiEndY = drawKpiRow(73, [
+      { label: 'CLIENTS IN REPORT', value: `${rows.length}`, sub: 'Detailed Statements Included', accent: [112, 26, 53] },
+      { label: 'TOTAL BORROWED', value: pdfMoney(totalBorrowed), sub: `${totalLoans} Total Contracts`, accent: [180, 125, 30] },
+      { label: 'TOTAL PAID / COLLECTED', value: pdfMoney(totalPaidAll), sub: totalBorrowed > 0 ? `${Math.round((totalPaidAll / totalBorrowed) * 100)}% collected` : '—', accent: [4, 120, 87] },
+      { label: 'PENDING BALANCE DUE', value: pdfMoney(totalBalAll), sub: 'Outstanding across loans', accent: totalBalAll > 0 ? [190, 18, 60] : [4, 120, 87] },
+    ]);
+
+    const bodyRows = rows.map((r, idx) => {
+      const custPaid = Number(r.totalPaid) || 0;
+      const custBal = Number(r.totalBalanceDue ?? Math.max(0, (Number(r.totalBorrowed) || 0) - custPaid)) || 0;
+      const custLoanCnt = Number(r.totalLoansCount ?? (r.loans && r.loans.length > 0 ? r.loans.length : r.activeLoansCount) ?? 0);
+      const kycStr = [r.aadhaarNumber ? `Aadhaar: ${r.aadhaarNumber}` : '', r.panNumber ? `PAN: ${r.panNumber}` : ''].filter(Boolean).join('\n') || '—';
+      const bankStr = [
+        r.bankAccountName ? `Holder: ${r.bankAccountName}` : '',
+        [r.bankName, r.bankBranch].filter(Boolean).join(' · '),
+        r.bankAccountNumber ? `A/C: ${r.bankAccountNumber}` : '',
+        r.ifscCode ? `IFSC: ${r.ifscCode}` : '',
+        r.upiId ? `UPI: ${r.upiId}` : '',
+      ].filter(Boolean).join('\n') || '—';
+      const placePhone = [r.place || 'CHENNAI', r.phone || '', r.address || ''].filter(Boolean).join('\n');
+
+      return [
+        String(idx + 1),
+        r.codeNo || r.id,
+        r.name,
+        placePhone,
+        kycStr,
+        bankStr,
+        pdfNum(r.totalBorrowed),
+        pdfNum(custPaid),
+        custBal === 0 ? '0' : pdfNum(custBal),
+        String(custLoanCnt),
+      ];
+    });
+
+    autoTable(doc, {
+      startY: kpiEndY + 12,
+      margin: { left: marginX, right: marginX, top: 70, bottom: 34 },
+      head: [[
+        '#', 'Code', 'Customer Name', 'City · Mobile · Address', 'KYC Details',
+        'Bank & UPI Details', 'Borrowed', 'Paid', 'Balance Due', 'Loans',
+      ]],
+      body: bodyRows,
+      foot: [[
+        '', '', `TOTAL (${rows.length} Clients)`, '', '', '',
+        pdfNum(totalBorrowed), pdfNum(totalPaidAll), pdfNum(totalBalAll), String(totalLoans),
+      ]],
+      showFoot: 'lastPage',
+      theme: 'grid',
+      styles: { font: 'helvetica', fontSize: 7.4, cellPadding: { top: 4.5, right: 4.5, bottom: 4.5, left: 4.5 }, lineColor: [226, 217, 200], lineWidth: 0.45, textColor: [30, 41, 59], valign: 'middle', overflow: 'linebreak' },
+      headStyles: { fillColor: [92, 20, 43], textColor: [238, 216, 161], fontStyle: 'bold', fontSize: 7.4 },
+      alternateRowStyles: { fillColor: [251, 248, 242] },
+      footStyles: { fillColor: [245, 233, 204], textColor: [92, 20, 43], fontStyle: 'bold', fontSize: 7.8 },
+      columnStyles: {
+        0: { cellWidth: 22, halign: 'center' },
+        1: { cellWidth: 64, halign: 'center', fontStyle: 'bold' },
+        2: { cellWidth: 102, fontStyle: 'bold', textColor: [92, 20, 43] },
+        3: { cellWidth: 102 },
+        4: { cellWidth: 88 },
+        5: { cellWidth: 146 },
+        6: { cellWidth: 74, halign: 'right', fontStyle: 'bold' },
+        7: { cellWidth: 72, halign: 'right', fontStyle: 'bold' },
+        8: { cellWidth: 78, halign: 'right', fontStyle: 'bold' },
+        9: { cellWidth: 42, halign: 'center', fontStyle: 'bold' },
+      },
+      didParseCell: (hookData) => {
+        const col = hookData.column.index;
+        if (hookData.section === 'head' || hookData.section === 'foot') {
+          if ([0, 1, 9].includes(col)) hookData.cell.styles.halign = 'center';
+          if ([6, 7, 8].includes(col)) hookData.cell.styles.halign = 'right';
+        }
+        if (hookData.section === 'foot') {
+          if (col === 7) hookData.cell.styles.textColor = [4, 120, 87];
+          if (col === 8) hookData.cell.styles.textColor = totalBalAll > 0 ? [190, 18, 60] : [4, 120, 87];
+        }
+        if (hookData.section === 'body') {
+          if (col === 7) {
+            const v = Number(String(hookData.cell.raw || '').replace(/[^\d]/g, ''));
+            hookData.cell.styles.textColor = v > 0 ? [4, 120, 87] : [100, 116, 139];
+          }
+          if (col === 8) {
+            const v = Number(String(hookData.cell.raw || '').replace(/[^\d]/g, ''));
+            hookData.cell.styles.textColor = v > 0 ? [190, 18, 60] : [4, 120, 87];
+          }
+        }
+      },
+      didDrawPage: (d) => drawFooter(d.pageNumber),
+    });
+
+    // Detailed Dossier Page per Customer (with full Loan & EMI Due Date schedules)
+    rows.forEach((cust) => renderCustomerDossier(cust, true));
+  }
 
   const hasDateSuffix = /\d{4}-\d{2}-\d{2}$/.test(filenamePrefix);
   const finalName = hasDateSuffix ? filenamePrefix : `${filenamePrefix}-${getExportDateStamp()}`;
   doc.save(`${finalName}.pdf`);
+}
+
+export interface CompanyFundedLoanExport {
+  loanId: string;
+  codeNo: string;
+  customerName: string;
+  place: string;
+  startDate: string;
+  status: string;
+  loanTotalAmount: number;
+  splitPercent: number;
+  companyFundedAmount: number;
+  companyCollectedAmount: number;
+  companyBalanceAmount: number;
+}
+
+export interface CompanyBankExport {
+  label: string;
+  bankAccountName: string;
+  bankName: string;
+  bankBranch: string;
+  bankAccountNumber: string;
+  ifscCode: string;
+  micrCode: string;
+  upiId: string;
 }
 
 export interface CompanyExportRow {
@@ -695,7 +1139,18 @@ export interface CompanyExportRow {
   openingBalance: number;
   openingBalanceType: 'DEBIT' | 'CREDIT';
   totalFunded: number;
+  totalCollected: number;
+  totalBalanceDue: number;
   activeLoansCount: number;
+  ownerName?: string;
+  phone?: string;
+  address?: string;
+  gstNumber?: string;
+  panNumber?: string;
+  aadhaarNumber?: string;
+  notes?: string;
+  banks?: CompanyBankExport[];
+  fundedLoans?: CompanyFundedLoanExport[];
 }
 
 export function buildCompanyExportFilename(
@@ -717,7 +1172,7 @@ export function buildCompanyExportFilename(
   return `ASR-Companies-${dateStamp}`;
 }
 
-/** Exports selected or filtered companies to a styled ASR GROUP Excel workbook (.xlsx). */
+/** Exports selected or filtered companies (with Profile, KYC, Banking & Borrower Loan Portfolio) to Excel (.xlsx). */
 export async function exportCompaniesToExcel(
   rows: CompanyExportRow[],
   filenamePrefix = 'ASR-Companies',
@@ -730,7 +1185,7 @@ export async function exportCompaniesToExcel(
   workbook.created = new Date();
   workbook.modified = new Date();
 
-  const ws = workbook.addWorksheet('Funding Companies', {
+  const ws = workbook.addWorksheet('Companies & KYC', {
     views: [{ state: 'frozen', ySplit: 3, activeCell: 'A4' }],
     pageSetup: { orientation: 'landscape', fitToPage: true },
   });
@@ -738,21 +1193,29 @@ export async function exportCompaniesToExcel(
   const headers = [
     'Short Code',
     'Company Name',
-    'Ownership Type',
-    'Opening Balance (INR)',
-    'Balance Type',
-    'Total Capital Funded (INR)',
+    'Ownership',
+    'Owner / Contact',
+    'GST / PAN / Aadhaar',
+    'Address',
+    'Primary Bank & UPI',
+    'Opening Bal (INR)',
+    'Bal Type',
+    'Total Funded (INR)',
+    'Collected (INR)',
+    'Balance Due (INR)',
     'Funded Loans',
   ];
 
   const colCount = headers.length;
   const totalFunded = rows.reduce((sum, r) => sum + (Number(r.totalFunded) || 0), 0);
+  const totalCollected = rows.reduce((sum, r) => sum + (Number(r.totalCollected) || 0), 0);
+  const totalBalance = rows.reduce((sum, r) => sum + (Number(r.totalBalanceDue) || 0), 0);
   const totalOpening = rows.reduce((sum, r) => sum + (Number(r.openingBalance) || 0), 0);
   const totalLoans = rows.reduce((sum, r) => sum + (Number(r.activeLoansCount) || 0), 0);
 
   ws.mergeCells(1, 1, 1, colCount);
   const titleCell = ws.getCell('A1');
-  titleCell.value = 'ASR GROUP — FUNDING & PARTNER COMPANIES REGISTRY';
+  titleCell.value = 'ASR GROUP — FUNDING COMPANIES PROFILE, KYC, BANKING & BALANCE REPORT';
   titleCell.font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FFEED8A1' } };
   titleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF5C142B' } };
   titleCell.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
@@ -760,7 +1223,7 @@ export async function exportCompaniesToExcel(
 
   ws.mergeCells(2, 1, 2, colCount);
   const subtitleCell = ws.getCell('A2');
-  subtitleCell.value = `Exported ${new Date().toLocaleString('en-IN')}${subtitleTag ? `   •   ${subtitleTag}` : ''}   •   ${rows.length} ${rows.length === 1 ? 'Company' : 'Companies'}   •   Total Funded: ₹${totalFunded.toLocaleString('en-IN')}`;
+  subtitleCell.value = `Exported ${new Date().toLocaleString('en-IN')}${subtitleTag ? `   •   ${subtitleTag}` : ''}   •   ${rows.length} ${rows.length === 1 ? 'Company' : 'Companies'}   •   Funded: ₹${totalFunded.toLocaleString('en-IN')}   •   Collected: ₹${totalCollected.toLocaleString('en-IN')}   •   Balance Due: ₹${totalBalance.toLocaleString('en-IN')}`;
   subtitleCell.font = { name: 'Calibri', size: 10, italic: true, bold: true, color: { argb: 'FF701A35' } };
   subtitleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFAF3E4' } };
   subtitleCell.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
@@ -773,8 +1236,14 @@ export async function exportCompaniesToExcel(
     'center',
     'left',
     'center',
+    'left',
+    'left',
+    'left',
+    'left',
     'right',
     'center',
+    'right',
+    'right',
     'right',
     'center',
   ];
@@ -797,24 +1266,47 @@ export async function exportCompaniesToExcel(
   rows.forEach((r, idx) => {
     const rowNum = firstDataRow + idx;
     const row = ws.getRow(rowNum);
-    row.height = 22;
+    row.height = 30;
     const isEven = idx % 2 === 1;
     const baseFill = isEven ? 'FFFAF7F1' : 'FFFFFFFF';
+
+    const ownerContact = [r.ownerName, r.phone].filter(Boolean).join(' · ') || '—';
+    const kycStr = [
+      r.gstNumber ? `GST: ${r.gstNumber}` : '',
+      r.panNumber ? `PAN: ${r.panNumber}` : '',
+      r.aadhaarNumber ? `Aadhaar: ${r.aadhaarNumber}` : '',
+    ].filter(Boolean).join(' | ') || '—';
+    const primaryBank = r.banks?.[0];
+    const bankSummary = primaryBank
+      ? [
+          [primaryBank.bankName, primaryBank.bankBranch].filter(Boolean).join(' '),
+          primaryBank.bankAccountNumber ? `A/c: ${primaryBank.bankAccountNumber}` : '',
+          primaryBank.ifscCode ? `IFSC: ${primaryBank.ifscCode}` : '',
+          primaryBank.upiId ? `UPI: ${primaryBank.upiId}` : '',
+          (r.banks?.length || 0) > 1 ? `(+${(r.banks?.length || 1) - 1} extra bank)` : '',
+        ].filter(Boolean).join(' · ') || '—'
+      : '—';
 
     const values: (string | number)[] = [
       r.shortCode,
       r.name,
       r.isOutsideParty ? 'Outside Party' : 'ASR GROUP Internal',
+      ownerContact,
+      kycStr,
+      r.address || '—',
+      bankSummary,
       Number(r.openingBalance) || 0,
       r.openingBalance > 0 ? (r.openingBalanceType === 'CREDIT' ? 'Cr' : 'Dr') : '—',
       Number(r.totalFunded) || 0,
+      Number(r.totalCollected) || 0,
+      Number(r.totalBalanceDue) || 0,
       Number(r.activeLoansCount) || 0,
     ];
 
     values.forEach((val, colIdx) => {
       const cell = row.getCell(colIdx + 1);
       cell.value = val;
-      cell.alignment = { vertical: 'middle', horizontal: colAligns[colIdx] };
+      cell.alignment = { vertical: 'middle', horizontal: colAligns[colIdx], wrapText: true };
       cell.border = {
         top: { style: 'thin', color: { argb: 'FFE5DDD0' } },
         bottom: { style: 'thin', color: { argb: 'FFE5DDD0' } },
@@ -837,18 +1329,20 @@ export async function exportCompaniesToExcel(
         fillArgb = r.isOutsideParty ? 'FFF5F3FF' : 'FFECFDF5';
         fontColor = r.isOutsideParty ? 'FF6D28D9' : 'FF047857';
         isBold = true;
-      } else if (colIdx === 3 || colIdx === 5) {
+      } else if (colIdx === 7 || colIdx === 9 || colIdx === 10 || colIdx === 11) {
         cell.numFmt = '"₹"#,##0';
         const amt = Number(val) || 0;
-        isBold = amt > 0;
-        fontColor = amt > 0 ? 'FF0F172A' : 'FF94A3B8';
-      } else if (colIdx === 6) {
+        isBold = amt > 0 || colIdx === 11;
+        if (colIdx === 10) fontColor = amt > 0 ? 'FF047857' : 'FF94A3B8';
+        else if (colIdx === 11) fontColor = amt > 0 ? 'FFBE123C' : 'FF047857';
+        else fontColor = amt > 0 ? 'FF0F172A' : 'FF94A3B8';
+      } else if (colIdx === 12) {
         isBold = Number(val) > 0;
         fontColor = Number(val) > 0 ? 'FF047857' : 'FF94A3B8';
       }
 
       cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: fillArgb } };
-      cell.font = { name: 'Calibri', size: 10, bold: isBold, color: { argb: fontColor } };
+      cell.font = { name: 'Calibri', size: 9.5, bold: isBold, color: { argb: fontColor } };
     });
   });
 
@@ -864,7 +1358,7 @@ export async function exportCompaniesToExcel(
   for (let c = 1; c <= colCount; c++) {
     const cell = footerRow.getCell(c);
     cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF5E9CC' } };
-    cell.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: 'FF701A35' } };
+    cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF701A35' } };
     cell.alignment = { vertical: 'middle', horizontal: colAligns[c - 1] };
     cell.border = {
       top: { style: 'medium', color: { argb: 'FF701A35' } },
@@ -877,19 +1371,167 @@ export async function exportCompaniesToExcel(
   footerRow.getCell(1).value = `TOTAL (${rows.length})`;
   footerRow.getCell(2).value = `${rows.length} ${rows.length === 1 ? 'Entity' : 'Entities'}`;
   if (rows.length > 0) {
-    footerRow.getCell(4).value = { formula: `SUM(D${firstDataRow}:D${lastDataRow})`, result: totalOpening };
-    footerRow.getCell(6).value = { formula: `SUM(F${firstDataRow}:F${lastDataRow})`, result: totalFunded };
-    footerRow.getCell(7).value = { formula: `SUM(G${firstDataRow}:G${lastDataRow})`, result: totalLoans };
-  } else {
-    footerRow.getCell(4).value = 0;
-    footerRow.getCell(6).value = 0;
-    footerRow.getCell(7).value = 0;
+    footerRow.getCell(8).value = { formula: `SUM(H${firstDataRow}:H${lastDataRow})`, result: totalOpening };
+    footerRow.getCell(10).value = { formula: `SUM(J${firstDataRow}:J${lastDataRow})`, result: totalFunded };
+    footerRow.getCell(11).value = { formula: `SUM(K${firstDataRow}:K${lastDataRow})`, result: totalCollected };
+    footerRow.getCell(12).value = { formula: `SUM(L${firstDataRow}:L${lastDataRow})`, result: totalBalance };
+    footerRow.getCell(13).value = { formula: `SUM(M${firstDataRow}:M${lastDataRow})`, result: totalLoans };
   }
-  footerRow.getCell(4).numFmt = '"₹"#,##0';
-  footerRow.getCell(6).numFmt = '"₹"#,##0';
+  [8, 10, 11, 12].forEach((c) => {
+    footerRow.getCell(c).numFmt = '"₹"#,##0';
+  });
 
-  [15, 32, 22, 22, 14, 24, 15].forEach((w, idx) => {
+  [12, 26, 19, 24, 28, 28, 36, 18, 10, 18, 18, 18, 13].forEach((w, idx) => {
     ws.getColumn(idx + 1).width = w;
+  });
+
+  // Sheet 2: Detailed Borrower Loan Portfolio (To whom each company gave, how much, collected, & balance)
+  const wsLoans = workbook.addWorksheet('Funded Loans Ledger', {
+    views: [{ state: 'frozen', ySplit: 3, activeCell: 'A4' }],
+    pageSetup: { orientation: 'landscape', fitToPage: true },
+  });
+
+  const loanHeaders = [
+    'Company Code',
+    'Company Name',
+    'Ownership',
+    'Loan Code',
+    'Borrower Name',
+    'Place / City',
+    'Start Date',
+    'Facility Total (INR)',
+    'Share %',
+    'Company Funded (INR)',
+    'Collected (INR)',
+    'Balance Due (INR)',
+    'Status',
+  ];
+
+  const flattenedLoans = rows.flatMap((comp) =>
+    (comp.fundedLoans || []).map((fl) => ({ comp, fl }))
+  );
+
+  wsLoans.mergeCells(1, 1, 1, loanHeaders.length);
+  const lTitle = wsLoans.getCell('A1');
+  lTitle.value = 'ASR GROUP — COMPANY-WISE FUNDED BORROWER LOANS, COLLECTIONS & BALANCES';
+  lTitle.font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FFEED8A1' } };
+  lTitle.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF5C142B' } };
+  lTitle.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
+  wsLoans.getRow(1).height = 28;
+
+  wsLoans.mergeCells(2, 1, 2, loanHeaders.length);
+  const lSub = wsLoans.getCell('A2');
+  lSub.value = `Borrower allocations across ${rows.length} ${rows.length === 1 ? 'company' : 'companies'}   •   Total Funded: ₹${totalFunded.toLocaleString('en-IN')}   •   Collected: ₹${totalCollected.toLocaleString('en-IN')}   •   Balance Due: ₹${totalBalance.toLocaleString('en-IN')}`;
+  lSub.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF701A35' } };
+  lSub.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFAF3E4' } };
+  lSub.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
+  wsLoans.getRow(2).height = 22;
+
+  const lHeaderRow = wsLoans.getRow(3);
+  lHeaderRow.height = 26;
+  const loanAligns: Array<'left' | 'center' | 'right'> = [
+    'center', 'left', 'center', 'center', 'left', 'left', 'center', 'right', 'center', 'right', 'right', 'right', 'center',
+  ];
+  loanHeaders.forEach((h, idx) => {
+    const cell = lHeaderRow.getCell(idx + 1);
+    cell.value = h;
+    cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FFEED8A1' } };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF701A35' } };
+    cell.alignment = { vertical: 'middle', horizontal: loanAligns[idx] };
+    cell.border = {
+      top: { style: 'thin', color: { argb: 'FFC5A059' } },
+      bottom: { style: 'medium', color: { argb: 'FFC5A059' } },
+      left: { style: 'thin', color: { argb: 'FF8B3654' } },
+      right: { style: 'thin', color: { argb: 'FF8B3654' } },
+    };
+  });
+
+  flattenedLoans.forEach(({ comp, fl }, idx) => {
+    const r = wsLoans.getRow(4 + idx);
+    r.height = 22;
+    const isEven = idx % 2 === 1;
+    const rowVals: (string | number)[] = [
+      comp.shortCode,
+      comp.name,
+      comp.isOutsideParty ? 'Outside Party' : 'ASR GROUP',
+      fl.codeNo || '—',
+      fl.customerName,
+      fl.place || '—',
+      fl.startDate || '—',
+      fl.loanTotalAmount,
+      `${fl.splitPercent}%`,
+      fl.companyFundedAmount,
+      fl.companyCollectedAmount,
+      fl.companyBalanceAmount,
+      fl.status,
+    ];
+    rowVals.forEach((val, cIdx) => {
+      const cell = r.getCell(cIdx + 1);
+      cell.value = val;
+      cell.alignment = { vertical: 'middle', horizontal: loanAligns[cIdx] };
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: isEven ? 'FFFAF7F1' : 'FFFFFFFF' } };
+      cell.border = {
+        bottom: { style: 'thin', color: { argb: 'FFE5DDD0' } },
+        left: { style: 'thin', color: { argb: 'FFE5DDD0' } },
+        right: { style: 'thin', color: { argb: 'FFE5DDD0' } },
+      };
+      if (cIdx === 7 || cIdx === 9 || cIdx === 10 || cIdx === 11) {
+        cell.numFmt = '"₹"#,##0';
+        const amt = Number(val) || 0;
+        cell.font = {
+          name: 'Calibri',
+          size: 10,
+          bold: true,
+          color: {
+            argb:
+              cIdx === 10 && amt > 0
+                ? 'FF047857'
+                : cIdx === 11
+                  ? amt > 0
+                    ? 'FFBE123C'
+                    : 'FF047857'
+                  : 'FF0F172A',
+          },
+        };
+      } else {
+        cell.font = {
+          name: 'Calibri',
+          size: 10,
+          bold: cIdx === 0 || cIdx === 4,
+          color: { argb: cIdx === 0 || cIdx === 4 ? 'FF701A35' : 'FF334155' },
+        };
+      }
+    });
+  });
+
+  const lFootRow = wsLoans.getRow(4 + flattenedLoans.length);
+  lFootRow.height = 25;
+  for (let c = 1; c <= loanHeaders.length; c++) {
+    const cell = lFootRow.getCell(c);
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF5E9CC' } };
+    cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF701A35' } };
+    cell.alignment = { vertical: 'middle', horizontal: loanAligns[c - 1] };
+    cell.border = {
+      top: { style: 'medium', color: { argb: 'FF701A35' } },
+      bottom: { style: 'medium', color: { argb: 'FF701A35' } },
+      left: { style: 'thin', color: { argb: 'FFD6C396' } },
+      right: { style: 'thin', color: { argb: 'FFD6C396' } },
+    };
+  }
+  lFootRow.getCell(1).value = `TOTAL`;
+  lFootRow.getCell(5).value = `${flattenedLoans.length} Borrower Allocations`;
+  if (flattenedLoans.length > 0) {
+    const endLoanRow = 3 + flattenedLoans.length;
+    lFootRow.getCell(8).value = { formula: `SUM(H4:H${endLoanRow})`, result: flattenedLoans.reduce((s, x) => s + x.fl.loanTotalAmount, 0) };
+    lFootRow.getCell(10).value = { formula: `SUM(J4:J${endLoanRow})`, result: flattenedLoans.reduce((s, x) => s + x.fl.companyFundedAmount, 0) };
+    lFootRow.getCell(11).value = { formula: `SUM(K4:K${endLoanRow})`, result: flattenedLoans.reduce((s, x) => s + x.fl.companyCollectedAmount, 0) };
+    lFootRow.getCell(12).value = { formula: `SUM(L4:L${endLoanRow})`, result: flattenedLoans.reduce((s, x) => s + x.fl.companyBalanceAmount, 0) };
+  }
+  [8, 10, 11, 12].forEach((c) => {
+    lFootRow.getCell(c).numFmt = '"₹"#,##0';
+  });
+  [14, 24, 15, 13, 28, 15, 13, 18, 10, 20, 18, 18, 13].forEach((w, idx) => {
+    wsLoans.getColumn(idx + 1).width = w;
   });
 
   const buffer = await workbook.xlsx.writeBuffer();
@@ -908,7 +1550,7 @@ export async function exportCompaniesToExcel(
   URL.revokeObjectURL(url);
 }
 
-/** Exports selected or filtered companies to an executive A4 Landscape PDF report. */
+/** Exports selected or filtered companies with complete Profile, KYC, Banking & Borrower Loan Portfolio & Balance tables to PDF. */
 export async function exportCompaniesToPDF(
   rows: CompanyExportRow[],
   filenamePrefix = 'ASR-Companies',
@@ -922,13 +1564,10 @@ export async function exportCompaniesToPDF(
   const doc = new JsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
-  const marginX = 28;
+  const marginX = 26;
   const pdfMoney = (v: number) => `INR ${Math.round(Number(v) || 0).toLocaleString('en-IN')}`;
-  const totalFunded = rows.reduce((sum, r) => sum + (Number(r.totalFunded) || 0), 0);
-  const totalOpening = rows.reduce((sum, r) => sum + (Number(r.openingBalance) || 0), 0);
-  const totalLoans = rows.reduce((sum, r) => sum + (Number(r.activeLoansCount) || 0), 0);
-  const asrEntities = rows.filter((r) => !r.isOutsideParty).length;
-  const outsideEntities = rows.filter((r) => r.isOutsideParty).length;
+  const pdfNum = (v: number) => Math.round(Number(v) || 0).toLocaleString('en-IN');
+
   const generatedStr = new Date().toLocaleString('en-IN', {
     day: '2-digit',
     month: 'short',
@@ -938,171 +1577,500 @@ export async function exportCompaniesToPDF(
     hour12: true,
   });
 
-  doc.setFillColor(92, 20, 43);
-  doc.rect(0, 0, pageWidth, 64, 'F');
-  doc.setFillColor(197, 160, 89);
-  doc.rect(0, 64, pageWidth, 2.5, 'F');
+  const drawHeaderBanner = (title: string, rightTop: string, rightSub: string) => {
+    doc.setFillColor(92, 20, 43);
+    doc.rect(0, 0, pageWidth, 62, 'F');
+    doc.setFillColor(197, 160, 89);
+    doc.rect(0, 62, pageWidth, 2.5, 'F');
 
-  doc.setFillColor(197, 160, 89);
-  doc.roundedRect(marginX, 16, 4, 34, 2, 2, 'F');
+    doc.setFillColor(197, 160, 89);
+    doc.roundedRect(marginX, 15, 4, 32, 2, 2, 'F');
 
-  doc.setFont('times', 'bold');
-  doc.setFontSize(18);
-  doc.setTextColor(238, 216, 161);
-  doc.text('ASR GROUP', marginX + 12, 31);
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9.5);
-  doc.setTextColor(255, 255, 255);
-  doc.text('FUNDING & PARTNER COMPANIES REGISTRY', marginX + 12, 47);
-
-  const scopeText = subtitleTag
-    ? `${subtitleTag} (${rows.length} ${rows.length === 1 ? 'Company' : 'Companies'})`
-    : `${rows.length} ${rows.length === 1 ? 'Company' : 'Companies'}`;
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9);
-  doc.setTextColor(238, 216, 161);
-  doc.text(scopeText, pageWidth - marginX, 29, { align: 'right' });
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8);
-  doc.setTextColor(226, 232, 240);
-  doc.text(`Generated ${generatedStr}`, pageWidth - marginX, 44, { align: 'right' });
-
-  const summaryY = 76;
-  const summaryH = 38;
-  const gap = 10;
-  const cardW = (pageWidth - marginX * 2 - gap * 3) / 4;
-  const kpis = [
-    { label: 'COMPANIES IN REPORT', value: `${rows.length} (${asrEntities} ASR · ${outsideEntities} Out)`, accent: [112, 26, 53] as [number, number, number] },
-    { label: 'TOTAL CAPITAL FUNDED', value: pdfMoney(totalFunded), accent: [180, 125, 30] as [number, number, number] },
-    { label: 'OPENING BALANCES', value: pdfMoney(totalOpening), accent: [29, 78, 216] as [number, number, number] },
-    { label: 'FUNDED LOAN SPLITS', value: `${totalLoans} Loans`, accent: [4, 120, 87] as [number, number, number] },
-  ];
-
-  kpis.forEach((kpi, idx) => {
-    const cardX = marginX + idx * (cardW + gap);
-    doc.setFillColor(251, 248, 241);
-    doc.setDrawColor(219, 204, 173);
-    doc.setLineWidth(0.6);
-    doc.roundedRect(cardX, summaryY, cardW, summaryH, 4, 4, 'FD');
-
-    doc.setFillColor(kpi.accent[0], kpi.accent[1], kpi.accent[2]);
-    doc.roundedRect(cardX, summaryY, cardW, 2.5, 1.5, 1.5, 'F');
+    doc.setFont('times', 'bold');
+    doc.setFontSize(17);
+    doc.setTextColor(238, 216, 161);
+    doc.text('ASR GROUP', marginX + 12, 29);
 
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(6.5);
+    doc.setFontSize(9);
+    doc.setTextColor(255, 255, 255);
+    doc.text(title, marginX + 12, 45);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.8);
+    doc.setTextColor(238, 216, 161);
+    doc.text(rightTop, pageWidth - marginX, 27, { align: 'right' });
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.8);
+    doc.setTextColor(226, 232, 240);
+    doc.text(rightSub, pageWidth - marginX, 43, { align: 'right' });
+  };
+
+  const drawFooter = (pageNum: number) => {
+    const totalPages = doc.getNumberOfPages();
+    doc.setDrawColor(214, 195, 150);
+    doc.setLineWidth(0.5);
+    doc.line(marginX, pageHeight - 24, pageWidth - marginX, pageHeight - 24);
+
+    doc.setFont('times', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(92, 20, 43);
+    doc.text('ASR GROUP', marginX, pageHeight - 12);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
     doc.setTextColor(100, 116, 139);
-    doc.text(kpi.label, cardX + 10, summaryY + 14);
+    doc.text('Confidential Companies & Funded Loans Dossier', marginX + 54, pageHeight - 12);
+    doc.text(`Generated ${generatedStr}`, pageWidth / 2, pageHeight - 12, { align: 'center' });
+    doc.text(`Page ${pageNum} of ${totalPages}`, pageWidth - marginX, pageHeight - 12, { align: 'right' });
+  };
 
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(10.5);
-    doc.setTextColor(kpi.accent[0], kpi.accent[1], kpi.accent[2]);
-    doc.text(kpi.value, cardX + 10, summaryY + 29);
-  });
+  const drawKpiCards = (
+    y: number,
+    kpis: { label: string; value: string; sub?: string; accent: [number, number, number] }[]
+  ) => {
+    const h = 40;
+    const gap = 10;
+    const cardW = (pageWidth - marginX * 2 - gap * 3) / 4;
+    kpis.forEach((kpi, idx) => {
+      const cardX = marginX + idx * (cardW + gap);
+      doc.setFillColor(251, 248, 241);
+      doc.setDrawColor(219, 204, 173);
+      doc.setLineWidth(0.6);
+      doc.roundedRect(cardX, y, cardW, h, 4, 4, 'FD');
 
-  const bodyRows = rows.map((r, idx) => [
-    String(idx + 1),
-    r.shortCode,
-    r.name,
-    r.isOutsideParty ? 'Outside Party' : 'ASR GROUP Internal',
-    r.openingBalance > 0
-      ? `${pdfMoney(r.openingBalance)} ${r.openingBalanceType === 'CREDIT' ? 'Cr' : 'Dr'}`
-      : '—',
-    pdfMoney(r.totalFunded),
-    `${r.activeLoansCount || 0}`,
-  ]);
+      doc.setFillColor(kpi.accent[0], kpi.accent[1], kpi.accent[2]);
+      doc.roundedRect(cardX, y, cardW, 2.5, 1.5, 1.5, 'F');
 
-  autoTable(doc, {
-    startY: summaryY + summaryH + 12,
-    margin: { left: marginX, right: marginX, bottom: 34 },
-    head: [[
-      '#',
-      'Short Code',
-      'Company Name',
-      'Ownership',
-      'Opening Balance',
-      'Total Funded (INR)',
-      'Funded Loans',
-    ]],
-    body: bodyRows,
-    foot: [[
-      '',
-      '',
-      `TOTAL (${rows.length} ${rows.length === 1 ? 'Company' : 'Companies'})`,
-      '',
-      pdfMoney(totalOpening),
-      pdfMoney(totalFunded),
-      String(totalLoans),
-    ]],
-    showFoot: 'lastPage',
-    theme: 'grid',
-    styles: {
-      font: 'helvetica',
-      fontSize: 8.5,
-      cellPadding: { top: 6, right: 6, bottom: 6, left: 6 },
-      lineColor: [226, 217, 200],
-      lineWidth: 0.45,
-      textColor: [30, 41, 59],
-      valign: 'middle',
-      overflow: 'linebreak',
-    },
-    headStyles: {
-      fillColor: [92, 20, 43],
-      textColor: [238, 216, 161],
-      fontStyle: 'bold',
-      fontSize: 8,
-      halign: 'left',
-      cellPadding: { top: 7, right: 6, bottom: 7, left: 6 },
-    },
-    alternateRowStyles: {
-      fillColor: [251, 248, 242],
-    },
-    footStyles: {
-      fillColor: [245, 233, 204],
-      textColor: [92, 20, 43],
-      fontStyle: 'bold',
-      fontSize: 8.5,
-      cellPadding: { top: 6.5, right: 6, bottom: 6.5, left: 6 },
-    },
-    columnStyles: {
-      0: { cellWidth: 28, halign: 'center' },
-      1: { cellWidth: 78, halign: 'center', fontStyle: 'bold' },
-      2: { cellWidth: 'auto', fontStyle: 'bold', textColor: [92, 20, 43] },
-      3: { cellWidth: 120, halign: 'center' },
-      4: { cellWidth: 118, halign: 'right' },
-      5: { cellWidth: 118, halign: 'right', fontStyle: 'bold' },
-      6: { cellWidth: 74, halign: 'center', fontStyle: 'bold' },
-    },
-    didParseCell: (hookData) => {
-      if (hookData.section === 'head') {
-        if ([0, 1, 3, 6].includes(hookData.column.index)) hookData.cell.styles.halign = 'center';
-        if ([4, 5].includes(hookData.column.index)) hookData.cell.styles.halign = 'right';
-      }
-      if (hookData.section === 'foot') {
-        if ([4, 5].includes(hookData.column.index)) hookData.cell.styles.halign = 'right';
-        if (hookData.column.index === 6) hookData.cell.styles.halign = 'center';
-      }
-    },
-    didDrawPage: (data) => {
-      const totalPages = doc.getNumberOfPages();
-      doc.setDrawColor(214, 195, 150);
-      doc.setLineWidth(0.5);
-      doc.line(marginX, pageHeight - 24, pageWidth - marginX, pageHeight - 24);
-
-      doc.setFont('times', 'bold');
-      doc.setFontSize(8);
-      doc.setTextColor(92, 20, 43);
-      doc.text('ASR GROUP', marginX, pageHeight - 12);
-
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(7.5);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(6.5);
       doc.setTextColor(100, 116, 139);
-      doc.text('Confidential Companies Registry', marginX + 52, pageHeight - 12);
-      doc.text(`Generated ${generatedStr}`, pageWidth / 2, pageHeight - 12, { align: 'center' });
-      doc.text(`Page ${data.pageNumber} of ${totalPages}`, pageWidth - marginX, pageHeight - 12, { align: 'right' });
-    },
-  });
+      doc.text(kpi.label, cardX + 9, y + 13);
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10.2);
+      doc.setTextColor(kpi.accent[0], kpi.accent[1], kpi.accent[2]);
+      doc.text(kpi.value, cardX + 9, y + 26);
+
+      if (kpi.sub) {
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6.4);
+        doc.setTextColor(100, 116, 139);
+        doc.text(kpi.sub, cardX + 9, y + 35);
+      }
+    });
+    return y + h;
+  };
+
+  const renderCompanyDossier = (comp: CompanyExportRow, addPageFirst: boolean) => {
+    if (addPageFirst) doc.addPage();
+    const ownershipLabel = comp.isOutsideParty ? 'Outside Party' : 'ASR GROUP Internal';
+    drawHeaderBanner(
+      `${comp.name.toUpperCase()} (${comp.shortCode}) — DETAILED COMPANY REPORT`,
+      ownershipLabel,
+      `Generated ${generatedStr}`
+    );
+
+    const openStr =
+      comp.openingBalance > 0
+        ? `${pdfMoney(comp.openingBalance)} ${comp.openingBalanceType === 'CREDIT' ? 'Cr' : 'Dr'}`
+        : 'INR 0';
+
+    let cursorY = drawKpiCards(73, [
+      {
+        label: `${comp.shortCode} FUNDED LOANS`,
+        value: pdfMoney(comp.totalFunded),
+        sub: `${comp.activeLoansCount || 0} Funded ${(comp.activeLoansCount || 0) === 1 ? 'Loan' : 'Loans'}`,
+        accent: [112, 26, 53],
+      },
+      {
+        label: 'COLLECTED / RECEIVED',
+        value: pdfMoney(comp.totalCollected),
+        sub: comp.totalFunded > 0 ? `${Math.round((comp.totalCollected / comp.totalFunded) * 100)}% recovered` : 'No splits yet',
+        accent: [4, 120, 87],
+      },
+      {
+        label: 'PENDING BALANCE DUE',
+        value: pdfMoney(comp.totalBalanceDue),
+        sub: comp.totalBalanceDue === 0 ? 'Fully settled' : 'Outstanding from borrowers',
+        accent: comp.totalBalanceDue > 0 ? [190, 18, 60] : [4, 120, 87],
+      },
+      {
+        label: 'OPENING LEDGER BALANCE',
+        value: openStr,
+        sub: comp.ownerName ? `Owner: ${comp.ownerName}` : ownershipLabel,
+        accent: [29, 78, 216],
+      },
+    ]);
+
+    // Section 1: Company Profile & KYC Table
+    cursorY += 10;
+    autoTable(doc, {
+      startY: cursorY,
+      margin: { left: marginX, right: marginX, bottom: 34 },
+      head: [[
+        { content: 'COMPANY PROFILE, OWNERSHIP & KYC DETAILS', colSpan: 4 },
+      ]],
+      body: [
+        ['Company Name', comp.name || '—', 'Short Code', comp.shortCode || '—'],
+        ['Ownership', ownershipLabel, 'Owner / Proprietor', comp.ownerName || '—'],
+        ['Contact Number', comp.phone || '—', 'GST Number (GSTIN)', comp.gstNumber || '—'],
+        ['PAN Number', comp.panNumber || '—', 'Aadhaar Number', comp.aadhaarNumber || '—'],
+        ['Registered Address', comp.address || '—', 'Notes / Remarks', comp.notes || '—'],
+      ],
+      theme: 'grid',
+      styles: {
+        font: 'helvetica',
+        fontSize: 7.5,
+        cellPadding: { top: 4, right: 5, bottom: 4, left: 5 },
+        lineColor: [226, 217, 200],
+        lineWidth: 0.45,
+        textColor: [30, 41, 59],
+        valign: 'middle',
+      },
+      headStyles: {
+        fillColor: [92, 20, 43],
+        textColor: [238, 216, 161],
+        fontStyle: 'bold',
+        fontSize: 7.8,
+        halign: 'left',
+      },
+      columnStyles: {
+        0: { cellWidth: 108, fontStyle: 'bold', fillColor: [248, 243, 233], textColor: [92, 20, 43] },
+        1: { cellWidth: 287, fontStyle: 'bold' },
+        2: { cellWidth: 108, fontStyle: 'bold', fillColor: [248, 243, 233], textColor: [92, 20, 43] },
+        3: { cellWidth: 287, fontStyle: 'bold' },
+      },
+      didDrawPage: (data) => drawFooter(data.pageNumber),
+    });
+
+    cursorY = ((doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY || cursorY + 90) + 8;
+
+    // Section 2: Banking & UPI Accounts Table
+    const banks = comp.banks && comp.banks.length > 0 ? comp.banks : [];
+    autoTable(doc, {
+      startY: cursorY,
+      margin: { left: marginX, right: marginX, bottom: 34 },
+      head: [[
+        { content: 'BANKING & UPI DETAILS', colSpan: 7 },
+      ], [
+        'Account Label',
+        'Account Holder',
+        'Bank & Branch',
+        'Account Number',
+        'IFSC Code',
+        'MICR Code',
+        'UPI ID',
+      ]],
+      body: banks.length > 0
+        ? banks.map((b, i) => [
+            b.label || (i === 0 ? 'Primary Bank A/c' : `Additional A/c #${i}`),
+            b.bankAccountName || '—',
+            [b.bankName, b.bankBranch].filter(Boolean).join(' · ') || '—',
+            b.bankAccountNumber || '—',
+            b.ifscCode || '—',
+            b.micrCode || '—',
+            b.upiId || '—',
+          ])
+        : [['Primary Bank A/c', 'No bank account or UPI details saved yet.', '—', '—', '—', '—', '—']],
+      theme: 'grid',
+      styles: {
+        font: 'helvetica',
+        fontSize: 7.4,
+        cellPadding: { top: 4, right: 5, bottom: 4, left: 5 },
+        lineColor: [226, 217, 200],
+        lineWidth: 0.45,
+        textColor: [30, 41, 59],
+        valign: 'middle',
+      },
+      headStyles: {
+        fillColor: [92, 20, 43],
+        textColor: [238, 216, 161],
+        fontStyle: 'bold',
+        fontSize: 7.5,
+      },
+      alternateRowStyles: { fillColor: [251, 248, 242] },
+      columnStyles: {
+        0: { cellWidth: 105, fontStyle: 'bold', textColor: [92, 20, 43] },
+        1: { cellWidth: 125 },
+        2: { cellWidth: 140 },
+        3: { cellWidth: 118, fontStyle: 'bold' },
+        4: { cellWidth: 92, fontStyle: 'bold' },
+        5: { cellWidth: 78 },
+        6: { cellWidth: 'auto' },
+      },
+      didDrawPage: (data) => drawFooter(data.pageNumber),
+    });
+
+    cursorY = ((doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY || cursorY + 70) + 10;
+
+    // Section 3: Funded Loans Portfolio — To whom they gave, how much, collected & pending balance
+    const flRows = comp.fundedLoans || [];
+    const sumFacility = flRows.reduce((s, f) => s + f.loanTotalAmount, 0);
+    const sumFunded = flRows.reduce((s, f) => s + f.companyFundedAmount, 0);
+    const sumCollected = flRows.reduce((s, f) => s + f.companyCollectedAmount, 0);
+    const sumBalance = flRows.reduce((s, f) => s + f.companyBalanceAmount, 0);
+
+    autoTable(doc, {
+      startY: cursorY,
+      margin: { left: marginX, right: marginX, top: 72, bottom: 34 },
+      head: [[
+        { content: `FUNDED LOANS PORTFOLIO — BORROWERS, FUNDED SHARE & PENDING BALANCES (${flRows.length} ${flRows.length === 1 ? 'Loan' : 'Loans'})`, colSpan: 11 },
+      ], [
+        '#',
+        'Code',
+        'Borrower Name',
+        'City',
+        'Start Date',
+        'Facility Total',
+        'Share %',
+        `${comp.shortCode} Funded`,
+        'Collected',
+        'Balance Due',
+        'Status',
+      ]],
+      body: flRows.length > 0
+        ? flRows.map((fl, idx) => [
+            String(idx + 1),
+            fl.codeNo || '—',
+            fl.customerName,
+            fl.place || '—',
+            fl.startDate || '—',
+            pdfNum(fl.loanTotalAmount),
+            `${fl.splitPercent}%`,
+            pdfNum(fl.companyFundedAmount),
+            pdfNum(fl.companyCollectedAmount),
+            fl.companyBalanceAmount === 0 ? '0' : pdfNum(fl.companyBalanceAmount),
+            fl.status || 'Active',
+          ])
+        : [[{ content: 'No funded loans recorded for this company.', colSpan: 11, styles: { halign: 'center', fontStyle: 'italic' } }]],
+      foot: flRows.length > 0
+        ? [[
+            '',
+            '',
+            `TOTAL (${flRows.length} Loans)`,
+            '',
+            '',
+            pdfNum(sumFacility),
+            '',
+            pdfNum(sumFunded),
+            pdfNum(sumCollected),
+            pdfNum(sumBalance),
+            '',
+          ]]
+        : undefined,
+      showFoot: 'lastPage',
+      theme: 'grid',
+      styles: {
+        font: 'helvetica',
+        fontSize: 7.4,
+        cellPadding: { top: 4, right: 4.5, bottom: 4, left: 4.5 },
+        lineColor: [226, 217, 200],
+        lineWidth: 0.45,
+        textColor: [30, 41, 59],
+        valign: 'middle',
+        overflow: 'linebreak',
+      },
+      headStyles: {
+        fillColor: [92, 20, 43],
+        textColor: [238, 216, 161],
+        fontStyle: 'bold',
+        fontSize: 7.4,
+      },
+      footStyles: {
+        fillColor: [245, 233, 204],
+        textColor: [92, 20, 43],
+        fontStyle: 'bold',
+        fontSize: 7.8,
+      },
+      alternateRowStyles: { fillColor: [251, 248, 242] },
+      columnStyles: {
+        0: { cellWidth: 22, halign: 'center' },
+        1: { cellWidth: 52, halign: 'center', fontStyle: 'bold' },
+        2: { cellWidth: 144, fontStyle: 'bold', textColor: [92, 20, 43] },
+        3: { cellWidth: 68 },
+        4: { cellWidth: 60, halign: 'center' },
+        5: { cellWidth: 78, halign: 'right' },
+        6: { cellWidth: 46, halign: 'center' },
+        7: { cellWidth: 82, halign: 'right', fontStyle: 'bold' },
+        8: { cellWidth: 80, halign: 'right', fontStyle: 'bold' },
+        9: { cellWidth: 84, halign: 'right', fontStyle: 'bold' },
+        10: { cellWidth: 'auto', halign: 'center', fontStyle: 'bold' },
+      },
+      didParseCell: (hookData) => {
+        const col = hookData.column.index;
+        if ((hookData.section === 'head' && hookData.row.index === 1) || hookData.section === 'foot') {
+          if ([0, 1, 4, 6, 10].includes(col)) hookData.cell.styles.halign = 'center';
+          if ([5, 7, 8, 9].includes(col)) hookData.cell.styles.halign = 'right';
+        }
+        if (hookData.section === 'foot') {
+          if (col === 8) hookData.cell.styles.textColor = [4, 120, 87];
+          if (col === 9) hookData.cell.styles.textColor = sumBalance > 0 ? [190, 18, 60] : [4, 120, 87];
+        }
+        if (hookData.section === 'body' && flRows.length > 0) {
+          if (col === 8) {
+            const val = Number(String(hookData.cell.raw || '').replace(/[^\d]/g, ''));
+            hookData.cell.styles.textColor = val > 0 ? [4, 120, 87] : [100, 116, 139];
+          }
+          if (col === 9) {
+            const val = Number(String(hookData.cell.raw || '').replace(/[^\d]/g, ''));
+            hookData.cell.styles.textColor = val > 0 ? [190, 18, 60] : [4, 120, 87];
+          }
+          if (col === 10) {
+            const st = String(hookData.cell.raw || '').toLowerCase();
+            if (st === 'closed' || st === 'paid' || st === 'cleared') {
+              hookData.cell.styles.textColor = [5, 150, 105];
+              hookData.cell.styles.fillColor = [236, 253, 245];
+            } else if (st === 'overdue') {
+              hookData.cell.styles.textColor = [190, 18, 60];
+              hookData.cell.styles.fillColor = [255, 241, 242];
+            } else {
+              hookData.cell.styles.textColor = [180, 83, 9];
+              hookData.cell.styles.fillColor = [254, 249, 235];
+            }
+          }
+        }
+      },
+      didDrawPage: (data) => drawFooter(data.pageNumber),
+    });
+  };
+
+  if (rows.length === 1) {
+    renderCompanyDossier(rows[0], false);
+  } else {
+    const totalFunded = rows.reduce((sum, r) => sum + (Number(r.totalFunded) || 0), 0);
+    const totalCollected = rows.reduce((sum, r) => sum + (Number(r.totalCollected) || 0), 0);
+    const totalBalance = rows.reduce((sum, r) => sum + (Number(r.totalBalanceDue) || 0), 0);
+    const totalLoans = rows.reduce((sum, r) => sum + (Number(r.activeLoansCount) || 0), 0);
+    const asrEntities = rows.filter((r) => !r.isOutsideParty).length;
+    const outsideEntities = rows.filter((r) => r.isOutsideParty).length;
+
+    const scopeText = subtitleTag
+      ? `${subtitleTag} (${rows.length} Companies)`
+      : `${rows.length} Companies`;
+    drawHeaderBanner(
+      'FUNDING COMPANIES — MASTER REGISTRY & DETAILED STATEMENTS',
+      scopeText,
+      `Generated ${generatedStr}`
+    );
+
+    const kpiEndY = drawKpiCards(73, [
+      { label: 'COMPANIES IN REPORT', value: `${rows.length} (${asrEntities} ASR · ${outsideEntities} Out)`, sub: 'Full Dossiers on next pages', accent: [112, 26, 53] },
+      { label: 'TOTAL FUNDED LOANS', value: pdfMoney(totalFunded), sub: `${totalLoans} Active Loan Splits`, accent: [180, 125, 30] },
+      { label: 'COLLECTED / RECEIVED', value: pdfMoney(totalCollected), sub: totalFunded > 0 ? `${Math.round((totalCollected / totalFunded) * 100)}% recovered` : '—', accent: [4, 120, 87] },
+      { label: 'PENDING BALANCE DUE', value: pdfMoney(totalBalance), sub: 'Remaining from borrowers', accent: totalBalance > 0 ? [190, 18, 60] : [4, 120, 87] },
+    ]);
+
+    autoTable(doc, {
+      startY: kpiEndY + 12,
+      margin: { left: marginX, right: marginX, bottom: 34 },
+      head: [[
+        '#',
+        'Code',
+        'Company Name',
+        'Ownership',
+        'Owner / Contact',
+        'GST / PAN',
+        'Opening Bal',
+        'Funded (INR)',
+        'Collected (INR)',
+        'Balance Due',
+        'Loans',
+      ]],
+      body: rows.map((r, idx) => [
+        String(idx + 1),
+        r.shortCode,
+        r.name,
+        r.isOutsideParty ? 'Outside Party' : 'ASR GROUP',
+        [r.ownerName, r.phone].filter(Boolean).join('\n') || '—',
+        [r.gstNumber ? `GST: ${r.gstNumber}` : '', r.panNumber ? `PAN: ${r.panNumber}` : ''].filter(Boolean).join('\n') || '—',
+        r.openingBalance > 0
+          ? `${pdfNum(r.openingBalance)} ${r.openingBalanceType === 'CREDIT' ? 'Cr' : 'Dr'}`
+          : '—',
+        pdfNum(r.totalFunded),
+        pdfNum(r.totalCollected),
+        r.totalBalanceDue === 0 ? '0' : pdfNum(r.totalBalanceDue),
+        String(r.activeLoansCount || 0),
+      ]),
+      foot: [[
+        '',
+        '',
+        `TOTAL (${rows.length} Companies)`,
+        '',
+        '',
+        '',
+        '',
+        pdfNum(totalFunded),
+        pdfNum(totalCollected),
+        pdfNum(totalBalance),
+        String(totalLoans),
+      ]],
+      showFoot: 'lastPage',
+      theme: 'grid',
+      styles: {
+        font: 'helvetica',
+        fontSize: 7.5,
+        cellPadding: { top: 4.5, right: 4.5, bottom: 4.5, left: 4.5 },
+        lineColor: [226, 217, 200],
+        lineWidth: 0.45,
+        textColor: [30, 41, 59],
+        valign: 'middle',
+        overflow: 'linebreak',
+      },
+      headStyles: {
+        fillColor: [92, 20, 43],
+        textColor: [238, 216, 161],
+        fontStyle: 'bold',
+        fontSize: 7.5,
+      },
+      footStyles: {
+        fillColor: [245, 233, 204],
+        textColor: [92, 20, 43],
+        fontStyle: 'bold',
+        fontSize: 8,
+      },
+      alternateRowStyles: { fillColor: [251, 248, 242] },
+      columnStyles: {
+        0: { cellWidth: 22, halign: 'center' },
+        1: { cellWidth: 44, halign: 'center', fontStyle: 'bold' },
+        2: { cellWidth: 112, fontStyle: 'bold', textColor: [92, 20, 43] },
+        3: { cellWidth: 66, halign: 'center' },
+        4: { cellWidth: 100 },
+        5: { cellWidth: 110 },
+        6: { cellWidth: 74, halign: 'right' },
+        7: { cellWidth: 76, halign: 'right', fontStyle: 'bold' },
+        8: { cellWidth: 72, halign: 'right', fontStyle: 'bold' },
+        9: { cellWidth: 76, halign: 'right', fontStyle: 'bold' },
+        10: { cellWidth: 38, halign: 'center', fontStyle: 'bold' },
+      },
+      didParseCell: (hookData) => {
+        const col = hookData.column.index;
+        if (hookData.section === 'head' || hookData.section === 'foot') {
+          if ([0, 1, 3, 10].includes(col)) hookData.cell.styles.halign = 'center';
+          if ([6, 7, 8, 9].includes(col)) hookData.cell.styles.halign = 'right';
+        }
+        if (hookData.section === 'foot') {
+          if (col === 8) hookData.cell.styles.textColor = [4, 120, 87];
+          if (col === 9) hookData.cell.styles.textColor = totalBalance > 0 ? [190, 18, 60] : [4, 120, 87];
+        }
+        if (hookData.section === 'body') {
+          if (col === 8) {
+            const val = Number(String(hookData.cell.raw || '').replace(/[^\d]/g, ''));
+            hookData.cell.styles.textColor = val > 0 ? [4, 120, 87] : [100, 116, 139];
+          }
+          if (col === 9) {
+            const val = Number(String(hookData.cell.raw || '').replace(/[^\d]/g, ''));
+            hookData.cell.styles.textColor = val > 0 ? [190, 18, 60] : [4, 120, 87];
+          }
+        }
+      },
+      didDrawPage: (data) => drawFooter(data.pageNumber),
+    });
+
+    // Detailed Dossier Page for Each Company
+    rows.forEach((comp) => renderCompanyDossier(comp, true));
+  }
 
   const hasDateSuffix = /\d{4}-\d{2}-\d{2}$/.test(filenamePrefix);
   const finalName = hasDateSuffix ? filenamePrefix : `${filenamePrefix}-${getExportDateStamp()}`;

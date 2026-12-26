@@ -12,7 +12,7 @@ export async function PATCH(
   try {
     const { installmentId } = await context.params;
     const body = await req.json();
-    const { status, recdDate, amountDue, dueDate, paymentThrough, chqNo, depositDate, registerCode, borrowerCode, depName, place, remarks, companySplits } = body;
+    const { status, recdDate, followUpDate, amountDue, paidAmount, addPaymentAmount, payments, dueDate, paymentThrough, chqNo, depositDate, registerCode, borrowerCode, depName, place, remarks, companySplits } = body;
 
     if (!installmentId) {
       return NextResponse.json(
@@ -28,14 +28,18 @@ export async function PATCH(
       entityType: 'historical_receipt',
       entityId: installmentId,
       beforePayload: null,
-      proposedPayload: { installmentId, updates: { status, recdDate, amountDue, dueDate, paymentThrough, chqNo, depositDate, registerCode, borrowerCode, depName, place, remarks, companySplits } },
+      proposedPayload: { installmentId, updates: { status, recdDate, followUpDate, amountDue, paidAmount, addPaymentAmount, payments, dueDate, paymentThrough, chqNo, depositDate, registerCode, borrowerCode, depName, place, remarks, companySplits } },
     });
     if (queued) return queued;
 
     const updated = await updateLoanInstallment(installmentId, {
       status,
       recdDate,
+      followUpDate,
       amountDue: amountDue !== undefined ? Number(amountDue) : undefined,
+      paidAmount: paidAmount !== undefined ? Number(paidAmount) : undefined,
+      addPaymentAmount: addPaymentAmount !== undefined ? Number(addPaymentAmount) : undefined,
+      payments: Array.isArray(payments) ? payments : undefined,
       dueDate,
       paymentThrough,
       chqNo,
@@ -56,8 +60,8 @@ export async function PATCH(
     }
 
     return NextResponse.json({ success: true, data: updated });
-  } catch (err: any) {
-    return NextResponse.json({ success: false, error: err.message }, { status: 500 });
+  } catch (err: unknown) {
+    return NextResponse.json({ success: false, error: err instanceof Error ? err.message : 'Server error' }, { status: 500 });
   }
 }
 

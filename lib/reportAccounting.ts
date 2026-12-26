@@ -1,5 +1,5 @@
 import { Company, Installment, Loan, ManualReceipt } from '@/lib/types';
-import { isPaidStatus } from '@/lib/utils/statusMapping';
+import { getInstallmentPaidAmount, isPaidStatus } from '@/lib/utils/statusMapping';
 
 export interface ReportPeriod {
   fromDate: string;
@@ -110,14 +110,14 @@ function installmentDate(installment: Installment): string {
 function paidAmountThrough(loan: Loan, asOfDate: string): number {
   return (loan.installments || []).reduce((sum, installment) => {
     const date = installmentDate(installment);
-    return sum + (isPaidStatus(installment.status) && isOnOrBefore(date, asOfDate) ? money(installment.amountDue) : 0);
+    return sum + (isOnOrBefore(date, asOfDate) ? getInstallmentPaidAmount(installment) : 0);
   }, 0);
 }
 
 function paidAmountInPeriod(loan: Loan, period: ReportPeriod): number {
   return (loan.installments || []).reduce((sum, installment) => {
     const date = installmentDate(installment);
-    return sum + (isPaidStatus(installment.status) && isWithin(date, period) ? money(installment.amountDue) : 0);
+    return sum + (isWithin(date, period) ? getInstallmentPaidAmount(installment) : 0);
   }, 0);
 }
 

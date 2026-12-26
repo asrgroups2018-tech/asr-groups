@@ -25,7 +25,7 @@ import { StatusPill } from '@/components/ui/StatusPill';
 import { MoneyDisplay } from '@/components/ui/MoneyDisplay';
 import { formatINR } from '@/lib/utils/formatCurrency';
 import { toIsoDate } from '@/components/ui/DatePicker';
-import { getStatusCategory, isBounceStatus, isPaidStatus } from '@/lib/utils/statusMapping';
+import { getInstallmentPaidAmount, getStatusCategory, isBounceStatus, isPaidStatus } from '@/lib/utils/statusMapping';
 
 // Helper to parse dates formatted as '1-Jul-2026', '2026-07-01', '13-Sep-2026', etc.
 function parseDateString(dStr: string | null | undefined): Date | null {
@@ -119,6 +119,7 @@ export const DashboardView: React.FC = () => {
           totalInstallments++;
           const st = String(ins.status || '').toUpperCase();
           const amt = Number(ins.amountDue || 0);
+          const collected = getInstallmentPaidAmount(ins);
 
           // Confirmed Settled: PASS, NEFT, CASH, PAID
           if (isPaidStatus(st)) {
@@ -134,6 +135,10 @@ export const DashboardView: React.FC = () => {
               passCount++;
               passAmount += amt;
             }
+          } else if (collected > 0) {
+            totalRecovered += collected;
+            pendingCount++;
+            pendingAmount += Math.max(0, amt - collected);
           } else if (isBounceStatus(st)) {
             bouncedCount++;
             bouncedAmount += amt;
@@ -151,7 +156,7 @@ export const DashboardView: React.FC = () => {
         const scheduled = loan.isOpeningBalanceOnly ? 0 : Number(loan.totalAmount || 0);
         const opening = Number(loan.openingBalance || 0) * (loan.openingBalanceType === 'CREDIT' ? -1 : 1);
         const recovered = (loan.installments || []).reduce(
-          (paid, installment) => paid + (isPaidStatus(installment.status) ? Number(installment.amountDue || 0) : 0),
+          (paid, installment) => paid + getInstallmentPaidAmount(installment),
           0
         );
         return sum + Math.max(0, opening + scheduled - recovered);

@@ -3,7 +3,7 @@
  */
 
 import { Loan, Installment } from '@/lib/types';
-import { isBounceStatus, isPaidStatus, getStatusCategory } from '@/lib/utils/statusMapping';
+import { isBounceStatus, isPaidStatus, getInstallmentPaidAmount, getStatusCategory } from '@/lib/utils/statusMapping';
 
 export interface PortfolioLifetimeMetrics {
   totalDeployed: number;
@@ -53,11 +53,15 @@ export function computeLifetimePortfolioMetrics(
 
   installments.forEach((inst) => {
     const amount = Number(inst.amountDue) || 0;
+    const collected = getInstallmentPaidAmount(inst);
     const cat = getStatusCategory(inst.status);
 
     if (isPaidStatus(inst.status)) {
       totalRecovered += amount;
       settledCount++;
+    } else if (collected > 0) {
+      totalRecovered += collected;
+      pendingCount++;
     } else if (isBounceStatus(inst.status)) {
       bouncedCount++;
     } else if (cat === 'pending') {
@@ -72,7 +76,7 @@ export function computeLifetimePortfolioMetrics(
     const opening = Number(loan.openingBalance || 0) * (loan.openingBalanceType === 'CREDIT' ? -1 : 1);
     const scheduled = loan.isOpeningBalanceOnly ? 0 : Number(loan.totalAmount || 0);
     const recovered = (loan.installments || []).reduce(
-      (value, installment) => value + (isPaidStatus(installment.status) ? Number(installment.amountDue || 0) : 0),
+      (value, installment) => value + getInstallmentPaidAmount(installment),
       0
     );
     return sum + Math.max(0, opening + scheduled - recovered);

@@ -2,7 +2,7 @@ import { getTursoClient } from './turso';
 import { initializeSchema } from './schema';
 import { AuditActor, Company, CompanyBankAccount } from '@/lib/types';
 import { logAudit } from './administration';
-import { isPaidStatus } from '@/lib/utils/statusMapping';
+import { getCompanyShareForPaidAmount, getInstallmentPaidAmount, isPaidStatus } from '@/lib/utils/statusMapping';
 
 declare global {
   var __companies_cols_verified_v2: boolean | undefined;
@@ -111,7 +111,7 @@ export async function getCompanies(): Promise<Company[]> {
     { sql: 'SELECT company_id, loan_id, split_amount FROM loan_company_splits', args: [] },
     {
       sql: `
-        SELECT ics.company_id, ics.amount, i.status, i.loan_id
+        SELECT ics.company_id, ics.amount, i.status, i.amount_due, i.paid_amount, i.loan_id
         FROM installment_company_splits ics
         JOIN installments i ON i.id = ics.installment_id
       `,
@@ -139,9 +139,18 @@ export async function getCompanies(): Promise<Company[]> {
   instSplitsRes.rows.forEach((is) => {
     const cid = String(is.company_id);
     const lid = String(is.loan_id);
-    const st = String(is.status || '').toUpperCase();
-    if (isPaidStatus(st)) {
-      collectedMap.set(cid, (collectedMap.get(cid) || 0) + Number(is.amount || 0));
+    const instPaid = getInstallmentPaidAmount({
+      status: String(is.status || ''),
+      amountDue: Number(is.amount_due || 0),
+      paidAmount: Number(is.paid_amount || 0),
+    });
+    const shareCollected = getCompanyShareForPaidAmount(
+      Number(is.amount || 0),
+      Number(is.amount_due || 0),
+      instPaid
+    );
+    if (shareCollected > 0) {
+      collectedMap.set(cid, (collectedMap.get(cid) || 0) + shareCollected);
     }
     if (!loanSetMap.has(cid)) {
       loanSetMap.set(cid, new Set());

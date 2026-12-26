@@ -460,7 +460,7 @@ export interface InstallmentCompanySplit {
 }
 
 export type LoanStatus = 'Active' | 'Closed' | 'Overdue' | 'Pending';
-export type AppStatus = 'Pending' | 'Cleared' | 'NEFT' | 'RTGS' | 'Cash';
+export type AppStatus = 'Pending' | 'Partial' | 'Cleared' | 'NEFT' | 'RTGS' | 'Cash';
 export type RepaymentFrequency = 'Monthly' | 'Weekly' | 'Bi-Weekly' | 'Custom';
 
 export type CollectionStatus =
@@ -478,6 +478,20 @@ export type CollectionStatus =
   | 'Overdue'
   | 'Rescheduled';
 
+// 4b. Individual Receipt / Part-Payment Tranche on an Installment
+export interface InstallmentPayment {
+  id: string;
+  installmentId: string;
+  loanId: string;
+  amount: number;
+  recdDate: string;
+  paymentThrough?: string | null;
+  chqNo?: string | null;
+  depositDate?: string | null;
+  remarks?: string | null;
+  createdAt: string;
+}
+
 // 5. Installment (Individual scheduled EMI)
 export interface Installment {
   id: string; // e.g. "INST-1001"
@@ -485,8 +499,11 @@ export interface Installment {
   seqNo: number; // 1, 2, 3...
   dueDate: string; // ISO "YYYY-MM-DD" or formatted date
   amountDue: number; // Total amount customer owes for this installment
-  status: CollectionStatus; // Allowed: Pending, Cleared, NEFT, RTGS, Cash
+  paidAmount?: number; // Partial or full amount collected so far on this installment
+  payments?: InstallmentPayment[]; // Individual receipt entries (auto-logged on partial/full receipts)
+  status: CollectionStatus; // Allowed: Pending, Partial, Cleared, NEFT, RTGS, Cash
   recdDate?: string | null; // Date payment was actually received
+  followUpDate?: string | null; // Next follow-up promise date when partially paid
   paymentThrough?: string; // Database-managed payment method
   chqNo?: string; // Legacy cheque number / payment reference
   depositDate?: string | null;

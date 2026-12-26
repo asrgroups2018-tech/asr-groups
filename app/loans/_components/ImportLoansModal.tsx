@@ -14,7 +14,8 @@ import {
 import { CompanySplitBadge } from '@/components/ui/CompanySplitBadge';
 import { MoneyDisplay } from '@/components/ui/MoneyDisplay';
 import { CustomSelect } from '@/components/ui/CustomSelect';
-import { RepaymentFrequency } from '@/lib/types';
+import { DraftNumberInput } from '@/components/ui/DraftNumberInput';
+import { DropdownOption, RepaymentFrequency } from '@/lib/types';
 import {
   Upload,
   Download,
@@ -53,9 +54,13 @@ const OPENING_TYPE_OPTIONS = [
   { value: 'CREDIT', label: 'CREDIT (Cr)' },
 ];
 
+const isChequePaymentMode = (mode?: string | null): boolean =>
+  String(mode || '').trim().toUpperCase().includes('CHEQ');
+
 interface ImportRowEditorCardProps {
   editDraft: EditableLoanDraft;
   companies: ReturnType<typeof useApp>['companies'];
+  paymentModeOptions: DropdownOption[];
   draftSplitSum: number;
   setEditDraft: React.Dispatch<React.SetStateAction<EditableLoanDraft | null>>;
   onCancel: () => void;
@@ -65,11 +70,27 @@ interface ImportRowEditorCardProps {
 const ImportRowEditorCard: React.FC<ImportRowEditorCardProps> = ({
   editDraft,
   companies,
+  paymentModeOptions,
   draftSplitSum,
   setEditDraft,
   onCancel,
   onSave,
-}) => (
+}) => {
+  const modeSelectOptions = useMemo(() => {
+    const opts = paymentModeOptions.map((o) => ({ value: o.value, label: o.label }));
+    const cur = String(editDraft.paymentThrough || '').trim();
+    if (cur && !opts.some((o) => o.value.toUpperCase() === cur.toUpperCase())) {
+      opts.unshift({ value: cur, label: cur });
+    }
+    return opts;
+  }, [paymentModeOptions, editDraft.paymentThrough]);
+
+  const chequeModeOptionValue = useMemo(() => {
+    const match = paymentModeOptions.find((o) => isChequePaymentMode(o.value));
+    return match?.value || 'CHEQUE';
+  }, [paymentModeOptions]);
+
+  return (
   <div className="relative overflow-hidden rounded-xl border border-[#C5A059]/45 bg-[var(--surface)] shadow-[0_12px_34px_rgba(197,160,89,0.12)] p-3.5 sm:p-4 space-y-3.5 animate-in fade-in slide-in-from-top-1 duration-200">
     <div className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-[#701A35] via-[#C5A059] to-[#701A35]" />
 
@@ -145,14 +166,14 @@ const ImportRowEditorCard: React.FC<ImportRowEditorCardProps> = ({
         <label className="block text-[10px] font-mono uppercase font-bold text-slate-500 mb-1">
           Total Loan Amount (₹) *
         </label>
-        <input
-          type="number"
-          min="0"
+        <DraftNumberInput
           value={editDraft.totalAmount}
-          onChange={(e) =>
-            setEditDraft((d) =>
-              d ? { ...d, totalAmount: Number(e.target.value) || 0 } : d
-            )
+          commitOnChange
+          showAmountWords
+          placeholder="e.g. 1,00,000"
+          ariaLabel="Total Loan Amount"
+          onCommit={(val) =>
+            setEditDraft((d) => (d ? { ...d, totalAmount: val } : d))
           }
           className="w-full h-8 px-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-muted)] text-[var(--foreground)] font-mono text-xs font-bold focus:outline-none focus:border-[#C5A059] focus:shadow-[0_0_0_3px_rgba(197,160,89,0.14)] transition"
         />
@@ -224,21 +245,17 @@ const ImportRowEditorCard: React.FC<ImportRowEditorCardProps> = ({
 
       <div>
         <label className="block text-[10px] font-mono uppercase font-bold text-slate-500 mb-1">
-          Disbursed (₹)
+          Principal Given (₹)
         </label>
-        <input
-          type="number"
-          min="0"
-          value={editDraft.disbursedAmount ?? ''}
-          onChange={(e) =>
+        <DraftNumberInput
+          value={editDraft.disbursedAmount ?? 0}
+          commitOnChange
+          showAmountWords
+          placeholder="e.g. 85,000"
+          ariaLabel="Principal Given"
+          onCommit={(val) =>
             setEditDraft((d) =>
-              d
-                ? {
-                    ...d,
-                    disbursedAmount:
-                      e.target.value === '' ? null : Number(e.target.value) || 0,
-                  }
-                : d
+              d ? { ...d, disbursedAmount: val > 0 ? val : null } : d
             )
           }
           className="w-full h-8 px-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-muted)] text-[var(--foreground)] font-mono text-xs focus:outline-none focus:border-[#C5A059] focus:shadow-[0_0_0_3px_rgba(197,160,89,0.14)] transition"
@@ -248,22 +265,41 @@ const ImportRowEditorCard: React.FC<ImportRowEditorCardProps> = ({
         <label className="block text-[10px] font-mono uppercase font-bold text-slate-500 mb-1">
           Interest (₹)
         </label>
-        <input
-          type="number"
-          min="0"
-          value={editDraft.interestAmount ?? ''}
-          onChange={(e) =>
+        <DraftNumberInput
+          value={editDraft.interestAmount ?? 0}
+          commitOnChange
+          showAmountWords
+          placeholder="e.g. 15,000"
+          ariaLabel="Interest Amount"
+          onCommit={(val) =>
+            setEditDraft((d) =>
+              d ? { ...d, interestAmount: val > 0 ? val : null } : d
+            )
+          }
+          className="w-full h-8 px-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-muted)] text-[var(--foreground)] font-mono text-xs focus:outline-none focus:border-[#C5A059] focus:shadow-[0_0_0_3px_rgba(197,160,89,0.14)] transition"
+        />
+      </div>
+      <div>
+        <label className="block text-[10px] font-mono uppercase font-bold text-slate-500 mb-1">
+          Payment Mode
+        </label>
+        <CustomSelect
+          value={editDraft.paymentThrough}
+          options={modeSelectOptions}
+          placeholder="Select mode..."
+          onChange={(val) =>
             setEditDraft((d) =>
               d
                 ? {
                     ...d,
-                    interestAmount:
-                      e.target.value === '' ? null : Number(e.target.value) || 0,
+                    paymentThrough: val,
+                    chequeNumber: isChequePaymentMode(val) ? d.chequeNumber : '',
                   }
                 : d
             )
           }
-          className="w-full h-8 px-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-muted)] text-[var(--foreground)] font-mono text-xs focus:outline-none focus:border-[#C5A059] focus:shadow-[0_0_0_3px_rgba(197,160,89,0.14)] transition"
+          size="sm"
+          buttonClassName="h-8 rounded-lg text-xs"
         />
       </div>
       <div>
@@ -273,19 +309,33 @@ const ImportRowEditorCard: React.FC<ImportRowEditorCardProps> = ({
         <input
           type="text"
           value={editDraft.chequeNumber}
-          onChange={(e) =>
-            setEditDraft((d) => (d ? { ...d, chequeNumber: e.target.value } : d))
-          }
+          placeholder="e.g. 123456"
+          onChange={(e) => {
+            const nextChq = e.target.value;
+            setEditDraft((d) =>
+              d
+                ? {
+                    ...d,
+                    chequeNumber: nextChq,
+                    paymentThrough:
+                      nextChq.trim() && !isChequePaymentMode(d.paymentThrough)
+                        ? chequeModeOptionValue
+                        : d.paymentThrough,
+                  }
+                : d
+            );
+          }}
           className="w-full h-8 px-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-muted)] text-[var(--foreground)] font-mono text-xs focus:outline-none focus:border-[#C5A059] focus:shadow-[0_0_0_3px_rgba(197,160,89,0.14)] transition"
         />
       </div>
-      <div>
+      <div className="sm:col-span-2 lg:col-span-4">
         <label className="block text-[10px] font-mono uppercase font-bold text-slate-500 mb-1">
           Remarks
         </label>
         <input
           type="text"
           value={editDraft.remarks}
+          placeholder="Optional loan notes..."
           onChange={(e) =>
             setEditDraft((d) => (d ? { ...d, remarks: e.target.value } : d))
           }
@@ -361,12 +411,14 @@ const ImportRowEditorCard: React.FC<ImportRowEditorCardProps> = ({
       </div>
     </div>
   </div>
-);
+  );
+};
 
 interface ImportScheduleDropdownProps {
   row: ParsedNewLoanRow;
   emiSum: number;
   isEmiBalanced: boolean;
+  paymentModeOptions: DropdownOption[];
   onEditRow: () => void;
   onRebalance: () => void;
   onUpdateInstallment: (emiIdx: number, patch: Partial<ParsedNewLoanInstallment>) => void;
@@ -376,10 +428,21 @@ const ImportScheduleDropdown: React.FC<ImportScheduleDropdownProps> = ({
   row,
   emiSum,
   isEmiBalanced,
+  paymentModeOptions,
   onEditRow,
   onRebalance,
   onUpdateInstallment,
-}) => (
+}) => {
+  const buildInstModeOptions = (currentVal?: string) => {
+    const opts = paymentModeOptions.map((o) => ({ value: o.value, label: o.label }));
+    const trimmed = String(currentVal || '').trim();
+    if (trimmed && !opts.some((o) => o.value.toUpperCase() === trimmed.toUpperCase())) {
+      opts.unshift({ value: trimmed, label: trimmed });
+    }
+    return opts;
+  };
+
+  return (
   <div className="relative overflow-hidden rounded-xl border border-[#C5A059]/35 bg-[var(--surface)]/95 shadow-[0_10px_28px_rgba(15,23,42,0.18)] p-3 sm:p-4 space-y-3 animate-in fade-in slide-in-from-top-1 duration-200">
     <div className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-indigo-500/60 via-[#C5A059] to-emerald-500/60" />
 
@@ -463,14 +526,15 @@ const ImportScheduleDropdown: React.FC<ImportScheduleDropdownProps> = ({
                     />
                   </td>
                   <td className={`${styles.subScheduleTd} text-right`}>
-                    <input
-                      type="number"
-                      min="0"
+                    <DraftNumberInput
                       value={inst.amountDue}
-                      onChange={(e) =>
-                        onUpdateInstallment(idx, { amountDue: Number(e.target.value) || 0 })
+                      commitOnChange
+                      showAmountWords
+                      ariaLabel={`EMI ${idx + 1} Amount Due`}
+                      onCommit={(val) =>
+                        onUpdateInstallment(idx, { amountDue: val })
                       }
-                      className="w-24 h-7 px-2 text-right rounded-md border border-[var(--border-strong)] bg-[var(--surface-muted)] text-[var(--foreground)] font-mono text-[11px] font-bold focus:outline-none focus:border-[#C5A059] focus:shadow-[0_0_0_2px_rgba(197,160,89,0.16)] transition"
+                      className="w-28 h-7 px-2 text-right rounded-md border border-[var(--border-strong)] bg-[var(--surface-muted)] text-[var(--foreground)] font-mono text-[11px] font-bold focus:outline-none focus:border-[#C5A059] focus:shadow-[0_0_0_2px_rgba(197,160,89,0.16)] transition"
                     />
                   </td>
                   <td className={styles.subScheduleTd}>
@@ -485,10 +549,40 @@ const ImportScheduleDropdown: React.FC<ImportScheduleDropdownProps> = ({
                       ))}
                     </div>
                   </td>
-                  <td className={`${styles.subScheduleTd} text-center font-mono`}>
-                    <span className="inline-flex items-center px-2 py-0.5 rounded-md border border-[var(--border-strong)] bg-[var(--surface-muted)] text-[10px] font-bold text-slate-600 tracking-wide">
-                      {inst.chqNo || inst.paymentThrough || '—'}
-                    </span>
+                  <td className={styles.subScheduleTd}>
+                    <div className="flex items-center justify-center gap-1.5 min-w-[130px]">
+                      <div className="w-[106px] shrink-0">
+                        <CustomSelect
+                          value={inst.paymentThrough || (inst.chqNo ? 'CHEQUE' : '')}
+                          options={buildInstModeOptions(inst.paymentThrough || (inst.chqNo ? 'CHEQUE' : ''))}
+                          placeholder="Mode..."
+                          onChange={(val) =>
+                            onUpdateInstallment(idx, {
+                              paymentThrough: val,
+                              chqNo: isChequePaymentMode(val) ? (inst.chqNo || '') : undefined,
+                            })
+                          }
+                          size="sm"
+                          buttonClassName="h-7 rounded-md text-[11px] font-mono"
+                          aria-label={`EMI ${idx + 1} Payment Mode`}
+                        />
+                      </div>
+                      {(isChequePaymentMode(inst.paymentThrough) || Boolean(inst.chqNo)) && (
+                        <input
+                          type="text"
+                          value={inst.chqNo || ''}
+                          placeholder="Cheque No..."
+                          aria-label={`EMI ${idx + 1} Cheque Number`}
+                          onChange={(e) =>
+                            onUpdateInstallment(idx, {
+                              chqNo: e.target.value,
+                              paymentThrough: inst.paymentThrough || 'CHEQUE',
+                            })
+                          }
+                          className="w-24 h-7 px-2 rounded-md border border-[var(--border-strong)] bg-[var(--surface-muted)] text-[var(--foreground)] font-mono text-[11px] focus:outline-none focus:border-[#C5A059] focus:shadow-[0_0_0_2px_rgba(197,160,89,0.16)] transition"
+                        />
+                      )}
+                    </div>
                   </td>
                   <td className={styles.subScheduleTd}>
                     <input
@@ -542,16 +636,54 @@ const ImportScheduleDropdown: React.FC<ImportScheduleDropdownProps> = ({
                   <label className="block text-[9px] font-mono uppercase font-bold text-slate-500 mb-1">
                     Amount Due (₹)
                   </label>
-                  <input
-                    type="number"
-                    min="0"
+                  <DraftNumberInput
                     value={inst.amountDue}
-                    onChange={(e) =>
-                      onUpdateInstallment(idx, { amountDue: Number(e.target.value) || 0 })
-                    }
+                    commitOnChange
+                    showAmountWords
+                    ariaLabel={`Mobile EMI ${idx + 1} Amount Due`}
+                    onCommit={(val) => onUpdateInstallment(idx, { amountDue: val })}
                     className="w-full h-8 px-2 text-right rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--foreground)] font-mono text-[11px] font-bold focus:outline-none focus:border-[#C5A059]"
                   />
                 </div>
+                <div>
+                  <label className="block text-[9px] font-mono uppercase font-bold text-slate-500 mb-1">
+                    Payment Mode
+                  </label>
+                  <CustomSelect
+                    value={inst.paymentThrough || (inst.chqNo ? 'CHEQUE' : '')}
+                    options={buildInstModeOptions(inst.paymentThrough || (inst.chqNo ? 'CHEQUE' : ''))}
+                    placeholder="Select mode..."
+                    onChange={(val) =>
+                      onUpdateInstallment(idx, {
+                        paymentThrough: val,
+                        chqNo: isChequePaymentMode(val) ? (inst.chqNo || '') : undefined,
+                      })
+                    }
+                    size="sm"
+                    buttonClassName="h-8 rounded-lg text-[11px] font-mono"
+                    aria-label={`Mobile EMI ${idx + 1} Payment Mode`}
+                  />
+                </div>
+                {(isChequePaymentMode(inst.paymentThrough) || Boolean(inst.chqNo)) && (
+                  <div>
+                    <label className="block text-[9px] font-mono uppercase font-bold text-slate-500 mb-1">
+                      Cheque No
+                    </label>
+                    <input
+                      type="text"
+                      value={inst.chqNo || ''}
+                      placeholder="Cheque No..."
+                      aria-label={`Mobile EMI ${idx + 1} Cheque Number`}
+                      onChange={(e) =>
+                        onUpdateInstallment(idx, {
+                          chqNo: e.target.value,
+                          paymentThrough: inst.paymentThrough || 'CHEQUE',
+                        })
+                      }
+                      className="w-full h-8 px-2 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--foreground)] font-mono text-[11px] focus:outline-none focus:border-[#C5A059]"
+                    />
+                  </div>
+                )}
               </div>
 
               {Object.keys(inst.companySplits).length > 0 && (
@@ -582,7 +714,8 @@ const ImportScheduleDropdown: React.FC<ImportScheduleDropdownProps> = ({
       </>
     )}
   </div>
-);
+  );
+};
 
 export const ImportLoansModal: React.FC<ImportLoansModalProps> = ({ isOpen, onClose }) => {
   const {
@@ -611,6 +744,26 @@ export const ImportLoansModal: React.FC<ImportLoansModalProps> = ({ isOpen, onCl
   const [editDraft, setEditDraft] = useState<EditableLoanDraft | null>(null);
   const [progressCount, setProgressCount] = useState({ current: 0, total: 0 });
   const [importSummary, setImportSummary] = useState({ createdLoans: 0, newBorrowers: 0, failed: 0 });
+  const [paymentModeOptions, setPaymentModeOptions] = useState<DropdownOption[]>([]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch('/api/admin/dropdown-options?type=PAYMENT_THROUGH', { cache: 'no-store' });
+        const json = (await res.json()) as { success?: boolean; data?: DropdownOption[] };
+        if (!cancelled && res.ok && json.success && Array.isArray(json.data)) {
+          setPaymentModeOptions(json.data);
+        }
+      } catch {
+        // Keep current options if dropdown endpoint is unavailable
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen]);
 
   const validRows = useMemo(() => parsedRows.filter((r) => r.isValid), [parsedRows]);
   const invalidRows = useMemo(() => parsedRows.filter((r) => !r.isValid), [parsedRows]);
@@ -990,7 +1143,21 @@ export const ImportLoansModal: React.FC<ImportLoansModalProps> = ({ isOpen, onCl
 
         createdLoans += 1;
 
-        if (row.chequeNumber && row.depositDate) {
+        const seenCheques = new Set<string>();
+        for (const inst of row.installments) {
+          const chq = inst.chqNo?.trim();
+          if (chq && !seenCheques.has(chq)) {
+            seenCheques.add(chq);
+            await createCheque({
+              chequeNumber: chq,
+              customerId,
+              customerName: row.customerName,
+              amount: Number(inst.amountDue) || row.totalAmount,
+              depositDate: inst.depositDate || inst.dueDate || row.depositDate || row.startDate,
+            });
+          }
+        }
+        if (seenCheques.size === 0 && row.chequeNumber && row.depositDate) {
           const firstChq = row.chequeNumber.split(',')[0]?.trim();
           if (firstChq) {
             await createCheque({
@@ -1497,6 +1664,7 @@ export const ImportLoansModal: React.FC<ImportLoansModalProps> = ({ isOpen, onCl
                                     <ImportRowEditorCard
                                       editDraft={editDraft}
                                       companies={companies}
+                                      paymentModeOptions={paymentModeOptions}
                                       draftSplitSum={draftSplitSum}
                                       setEditDraft={setEditDraft}
                                       onCancel={() => {
@@ -1516,6 +1684,7 @@ export const ImportLoansModal: React.FC<ImportLoansModalProps> = ({ isOpen, onCl
                                       row={row}
                                       emiSum={emiSum}
                                       isEmiBalanced={isEmiBalanced}
+                                      paymentModeOptions={paymentModeOptions}
                                       onEditRow={() => startEditingRow(row)}
                                       onRebalance={() => handleRebalanceRowInstallments(row.rowNumber)}
                                       onUpdateInstallment={(emiIdx, patch) =>
@@ -1726,6 +1895,7 @@ export const ImportLoansModal: React.FC<ImportLoansModalProps> = ({ isOpen, onCl
                               <ImportRowEditorCard
                                 editDraft={editDraft}
                                 companies={companies}
+                                paymentModeOptions={paymentModeOptions}
                                 draftSplitSum={draftSplitSum}
                                 setEditDraft={setEditDraft}
                                 onCancel={() => {
@@ -1743,6 +1913,7 @@ export const ImportLoansModal: React.FC<ImportLoansModalProps> = ({ isOpen, onCl
                                 row={row}
                                 emiSum={emiSum}
                                 isEmiBalanced={isEmiBalanced}
+                                paymentModeOptions={paymentModeOptions}
                                 onEditRow={() => startEditingRow(row)}
                                 onRebalance={() => handleRebalanceRowInstallments(row.rowNumber)}
                                 onUpdateInstallment={(emiIdx, patch) =>
