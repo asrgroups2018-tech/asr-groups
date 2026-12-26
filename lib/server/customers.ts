@@ -2,7 +2,7 @@ import { getTursoClient } from './turso';
 import { initializeSchema } from './schema';
 import { AuditActor, Customer } from '@/lib/types';
 import { logAudit } from './administration';
-import { isPaidStatus } from '@/lib/utils/statusMapping';
+import { getInstallmentPaidAmount, isPaidStatus } from '@/lib/utils/statusMapping';
 
 declare global {
   var __customers_cols_verified_v2: boolean | undefined;
@@ -69,7 +69,7 @@ export async function getCustomers(query?: string): Promise<Customer[]> {
   const [custResult, loansResult, instResult] = await client.batch([
     { sql, args },
     { sql: 'SELECT id, customer_id, total_amount, status, opening_balance, opening_balance_type, is_opening_balance_only FROM loans', args: [] },
-    { sql: 'SELECT loan_id, amount_due, status FROM installments', args: [] },
+    { sql: 'SELECT loan_id, amount_due, paid_amount, status FROM installments', args: [] },
   ], 'read');
 
   const customerLoansMap = new Map<string, any[]>();
@@ -95,21 +95,26 @@ export async function getCustomers(query?: string): Promise<Customer[]> {
     userLoans.forEach((l) => {
       const insts = loanInstMap.get(String(l.id)) || [];
       insts.forEach((ins) => {
-        const st = String(ins.status || '').toUpperCase();
-        if (isPaidStatus(st)) {
-          totalRepaid += Number(ins.amount_due || 0);
-        }
+        totalRepaid += getInstallmentPaidAmount({
+          status: String(ins.status || ''),
+          amountDue: Number(ins.amount_due || 0),
+          paidAmount: Number(ins.paid_amount || 0),
+        });
       });
     });
 
     const outstanding = userLoans.reduce((sum, loan) => {
       const loanInstallments = loanInstMap.get(String(loan.id)) || [];
-      const loanCollected = loanInstallments.reduce((collected, installment) => {
-        const status = String(installment.status || '').trim().toUpperCase();
-        return isPaidStatus(status)
-          ? collected + Number(installment.amount_due || 0)
-          : collected;
-      }, 0);
+      const loanCollected = loanInstallments.reduce(
+        (collected, installment) =>
+          collected +
+          getInstallmentPaidAmount({
+            status: String(installment.status || ''),
+            amountDue: Number(installment.amount_due || 0),
+            paidAmount: Number(installment.paid_amount || 0),
+          }),
+        0
+      );
       const opening = Number(loan.opening_balance || 0) * (String(loan.opening_balance_type || 'DEBIT').toUpperCase() === 'CREDIT' ? -1 : 1);
       const scheduled = Number(loan.is_opening_balance_only || 0) ? 0 : Number(loan.total_amount || 0);
       return sum + Math.max(0, opening + scheduled - loanCollected);

@@ -32,7 +32,7 @@ const LOAN_CHANGE_FIELDS: Array<{ key: string; label: string }> = [
   { key: 'status', label: 'Loan status' },
   { key: 'frequency', label: 'Frequency' },
   { key: 'startDate', label: 'Start date' },
-  { key: 'disbursedAmount', label: 'Paid / disbursed amount' },
+  { key: 'disbursedAmount', label: 'Principal given' },
   { key: 'interestAmount', label: 'Interest amount' },
 ];
 

@@ -6,8 +6,15 @@ import React, { useState, useMemo, useEffect, useRef } from 'react';
 import styles from './EditLoanExcelModal.module.css';
 import { useApp } from '@/lib/store';
 import { useTheme } from '@/components/providers/ThemeProvider';
-import { Loan, AppStatus, LoanStatus, RepaymentFrequency } from '@/lib/types';
-import { isPaidStatus } from '@/lib/utils/statusMapping';
+import { Loan, AppStatus, LoanStatus, RepaymentFrequency, InstallmentPayment } from '@/lib/types';
+import {
+  deriveInstallmentStatus,
+  getCompanyShareForPaidAmount,
+  getInstallmentPaidAmount,
+  isPaidStatus,
+  isPartialStatus,
+} from '@/lib/utils/statusMapping';
+import { ClientProfilePanel } from '@/components/customers/ClientProfilePanel';
 import { MoneyDisplay } from '@/components/ui/MoneyDisplay';
 import { DatePicker } from '@/components/ui/DatePicker';
 import { CustomSelect } from '@/components/ui/CustomSelect';
@@ -25,8 +32,15 @@ import {
   Save,
   AlertTriangle,
   CheckCircle2,
+  Info,
   RotateCcw,
   AlertCircle,
+  Users,
+  ChevronDown,
+  ChevronUp,
+  Receipt,
+  Pencil,
+  Check,
 } from 'lucide-react';
 
 interface EditLoanExcelModalProps {
@@ -40,8 +54,12 @@ interface EditableInstallmentRow {
   seqNo: number;
   dueDate: string;
   amountDue: number;
+  paidAmount: number;
+  addPayAmount: number;
+  payments: InstallmentPayment[];
   status: AppStatus | string;
   recdDate: string;
+  followUpDate: string;
   paymentThrough: string;
   chqNo: string;
   depositDate: string;
@@ -122,12 +140,22 @@ export interface CompanyColumnDef {
   isOutside: boolean;
 }
 
+function formatAmountWordsTooltip(amount: number, label?: string): string | undefined {
+  const num = Number(amount) || 0;
+  if (num <= 0) return undefined;
+  const words = numberToIndianWords(num);
+  return `${label ? `${label}: ` : ''}₹${num.toLocaleString('en-IN')} (${words})`;
+}
+
 interface FastGridCellInputProps {
   value: string | number | null | undefined;
   numeric?: boolean;
+  disabled?: boolean;
   placeholder?: string;
+  title?: string;
   className: string;
   onCommit: (value: string | number) => void;
+  onLiveDraft?: (value: string | number) => void;
   onEnter?: () => void;
   onNavigate?: (direction: 'left' | 'right' | 'up' | 'down') => void;
   registerRef?: (element: HTMLInputElement | null) => void;
@@ -140,9 +168,12 @@ interface FastGridCellInputProps {
 const FastGridCellInput = React.memo<FastGridCellInputProps>(({
   value,
   numeric = false,
+  disabled = false,
   placeholder,
+  title,
   className,
   onCommit,
+  onLiveDraft,
   onEnter,
   onNavigate,
   registerRef,
@@ -171,13 +202,19 @@ const FastGridCellInput = React.memo<FastGridCellInputProps>(({
     onCommit(committedValue);
   };
 
+  const liveNumeric = numeric ? parseFormattedNumber(draft || value) : 0;
+  const resolvedTitle = title ?? (numeric && liveNumeric > 0 ? formatAmountWordsTooltip(liveNumeric) : undefined);
+
   return (
     <input
       ref={registerRef}
       type="text"
+      disabled={disabled}
       inputMode={numeric ? 'numeric' : undefined}
       value={draft}
       placeholder={placeholder}
+      title={resolvedTitle}
+      onClick={(event) => event.stopPropagation()}
       onFocus={() => {
         isFocused.current = true;
       }}
@@ -186,6 +223,7 @@ const FastGridCellInput = React.memo<FastGridCellInputProps>(({
           ? event.currentTarget.value.replace(/[^0-9.]/g, '')
           : event.currentTarget.value;
         setDraft(nextValue);
+        onLiveDraft?.(numeric ? parseFormattedNumber(nextValue) : nextValue);
       }}
       onBlur={commit}
       onKeyDown={(event) => {
@@ -223,11 +261,13 @@ const FastGridCellInput = React.memo<FastGridCellInputProps>(({
   );
 });
 
+FastGridCellInput.displayName = 'FastGridCellInput';
+
 function normalizeCompanyCode(value: string): string {
   return value.trim().toUpperCase();
 }
 
-export const ALLOWED_STATUS_LIST: AppStatus[] = ['Pending', 'Cleared', 'NEFT', 'RTGS', 'Cash'];
+export const ALLOWED_STATUS_LIST: AppStatus[] = ['Pending', 'Partial', 'Cleared', 'NEFT', 'RTGS', 'Cash'];
 export const ALLOWED_LOAN_STATUS_LIST = ['Active', 'Closed', 'Overdue'] as const;
 export type TopLoanStatus = (typeof ALLOWED_LOAN_STATUS_LIST)[number];
 
@@ -246,6 +286,7 @@ export function normalizeLoanStatus(st: string | null | undefined): TopLoanStatu
 export function normalizeStatus(st: string | null | undefined): AppStatus {
   if (!st) return 'Pending';
   const u = st.trim().toUpperCase();
+  if (u === 'PARTIAL') return 'Partial';
   if (['CLEARED', 'PASS', 'CLS', 'PAID', 'CS', 'CLOSED', 'SETTLED'].includes(u)) return 'Cleared';
   if (u === 'NEFT') return 'NEFT';
   if (['RTGS'].includes(u)) return 'RTGS';
@@ -268,6 +309,7 @@ const FREQUENCY_OPTIONS: { value: RepaymentFrequency; label: string }[] = [
 
 const ROW_STATUS_OPTIONS: { value: AppStatus; label: string; colorClass?: string }[] = [
   { value: 'Pending', label: 'Pending', colorClass: 'text-amber-900 font-bold' },
+  { value: 'Partial', label: 'Partial', colorClass: 'text-sky-800 font-bold' },
   { value: 'Cleared', label: 'Cleared', colorClass: 'text-emerald-900 font-bold' },
   { value: 'NEFT', label: 'NEFT', colorClass: 'text-teal-900 font-bold' },
   { value: 'RTGS', label: 'RTGS', colorClass: 'text-indigo-900 font-bold' },
@@ -279,7 +321,7 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
   onClose,
   loan,
 }) => {
-  const { updateFullLoan, showToast, companies, cheques } = useApp();
+  const { updateFullLoan, updateLoanInstallment, showToast, companies, customers, cheques } = useApp();
   const { theme } = useTheme();
 
   // Top Loan Form Fields
@@ -340,11 +382,50 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
     });
   };
 
-  // Column View Filter
+  // Column View Filter & Tick Box Selection & Client Profile Drawer
   const [categoryFilter, setCategoryFilter] = useState<'ALL' | 'SELECTED_ONLY' | 'ASR_ONLY' | 'OUTSIDE_ONLY'>('SELECTED_ONLY');
   const [isPropsExpanded, setIsPropsExpanded] = useState(false);
   const [isDesktopDetailsOpen, setIsDesktopDetailsOpen] = useState(true);
+  const [isClientProfileOpen, setIsClientProfileOpen] = useState(false);
+  const [selectedRowSeqs, setSelectedRowSeqs] = useState<Set<number>>(new Set());
+  const [expandedPaymentSeqs, setExpandedPaymentSeqs] = useState<Set<number>>(new Set());
+  const [selectedPaymentIds, setSelectedPaymentIds] = useState<Set<string>>(new Set());
+  const [quickPayDrafts, setQuickPayDrafts] = useState<
+    Record<number, { amount: number; recdDate: string; paymentThrough: string; chqNo: string; remarks: string; followUpDate?: string }>
+  >({});
+  const [editingPaymentDraft, setEditingPaymentDraft] = useState<{
+    rowIndex: number;
+    paymentId: string;
+    recdDate: string;
+    amount: number;
+    paymentThrough: string;
+    chqNo: string;
+    remarks: string;
+  } | null>(null);
+  const [pendingDeletePayments, setPendingDeletePayments] = useState<{
+    rowIndex: number;
+    rowSeqNo: number;
+    payments: InstallmentPayment[];
+    amountDue: number;
+    currentPaid: number;
+  } | null>(null);
+  const [pendingBulkAction, setPendingBulkAction] = useState<'Cleared' | 'Pending' | 'Delete' | null>(null);
+  const [isDeletingPayment, setIsDeletingPayment] = useState(false);
+  const [addingPaymentSeq, setAddingPaymentSeq] = useState<number | null>(null);
+  const prevLoanIdRef = useRef<string | null>(null);
   const gridCellRefs = useRef(new Map<string, HTMLInputElement>());
+  // Tracks uncommitted cell drafts so clicking "Save & Sync" directly after typing always includes latest keystrokes.
+  const liveEditsRef = useRef<Map<string, { rowIdx: number; field: string; val: string | number }>>(new Map());
+
+  const linkedCustomer = useMemo(() => {
+    if (!loan) return null;
+    if (loan.customerId) {
+      const byId = customers.find((c) => c.id === loan.customerId);
+      if (byId) return byId;
+    }
+    const cleanName = (loan.customerName || '').trim().toLowerCase();
+    return customers.find((c) => c.name.trim().toLowerCase() === cleanName) || null;
+  }, [customers, loan]);
 
   // Capital limit for the current loan
   const capitalAmount = useMemo(() => {
@@ -383,13 +464,43 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
       const fallbackChq = (idx === 0)
         ? (cheques?.find((c) => (loan.customerId && c.customerId === loan.customerId) || (c.customerName && loan.customerName && c.customerName.toLowerCase() === loan.customerName.toLowerCase()))?.chequeNumber || '')
         : '';
+      const dueAmt = Number(inst.amountDue || 0);
+      const computedPaid = getInstallmentPaidAmount({
+        status: inst.status,
+        amountDue: dueAmt,
+        paidAmount: inst.paidAmount,
+      });
+      const existingPayments: InstallmentPayment[] = (inst.payments || []).map((p) => ({ ...p }));
+      if (existingPayments.length === 0 && computedPaid > 0) {
+        existingPayments.push({
+          id: `PAY-LEGACY-${inst.id || idx}`,
+          installmentId: inst.id || '',
+          loanId: loan.id,
+          amount: computedPaid,
+          recdDate: formatToIso(inst.recdDate) || formatToIso(inst.dueDate) || new Date().toISOString().slice(0, 10),
+          paymentThrough: inst.paymentThrough || null,
+          chqNo: inst.chqNo || null,
+          depositDate: formatToIso(inst.depositDate) || null,
+          remarks: inst.remarks || null,
+          createdAt: inst.createdAt || new Date().toISOString(),
+        });
+      }
+      const derivedSt =
+        computedPaid > 0 && computedPaid < dueAmt
+          ? 'Partial'
+          : normalizeStatus(inst.status);
+
       return {
         id: inst.id,
         seqNo: inst.seqNo || idx + 1,
         dueDate: formatToIso(inst.dueDate) || '2026-07-01',
-        amountDue: inst.amountDue || 0,
-        status: normalizeStatus(inst.status),
+        amountDue: dueAmt,
+        paidAmount: computedPaid,
+        addPayAmount: 0,
+        payments: existingPayments,
+        status: derivedSt,
         recdDate: formatToIso(inst.recdDate) || '',
+        followUpDate: !isStatusPaid(derivedSt) && !(dueAmt > 0 && computedPaid >= dueAmt) ? (formatToIso(inst.followUpDate) || '') : '',
         paymentThrough: inst.paymentThrough || (inst.chqNo || (inst as any).chq_no || fallbackChq ? 'CHEQUE' : ''),
         chqNo: inst.chqNo || (inst as any).chq_no || fallbackChq || '',
         depositDate: formatToIso(inst.depositDate) || '',
@@ -403,20 +514,46 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
       };
     });
 
+    const isDifferentLoan = prevLoanIdRef.current !== loan.id;
+    prevLoanIdRef.current = loan.id;
+
     setRows(mappedRows);
+    setSelectedPaymentIds(new Set());
+    setEditingPaymentDraft(null);
+    setPendingDeletePayments(null);
+    setPendingBulkAction(null);
+    if (isDifferentLoan) {
+      setSelectedRowSeqs(new Set());
+      setExpandedPaymentSeqs(new Set());
+      setQuickPayDrafts({});
+    }
+    liveEditsRef.current.clear();
   }, [loan]);
 
-  // Live totals
+  // Live totals (includes partial collections accurately)
   const totalLoanAmount = useMemo(() => {
     return rows.reduce((sum, r) => sum + (Number(r.amountDue) || 0), 0);
   }, [rows]);
 
   const totalPaidAmount = useMemo(() => {
-    return rows.reduce((sum, r) => (isStatusPaid(r.status) ? sum + (Number(r.amountDue) || 0) : sum), 0);
+    return rows.reduce(
+      (sum, r) =>
+        sum +
+        getInstallmentPaidAmount({
+          status: r.status,
+          amountDue: r.amountDue,
+          paidAmount: r.paidAmount,
+        }),
+      0
+    );
   }, [rows]);
 
   const paidRowsCount = useMemo(() => {
     return rows.filter((r) => isStatusPaid(r.status)).length;
+  }, [rows]);
+
+  const partialRowsCount = useMemo(() => {
+    return rows.filter((r) => isPartialStatus(r.status)).length;
   }, [rows]);
 
   const pendingRowsCount = useMemo(() => {
@@ -490,16 +627,15 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
     return rows.map((_, rowIndex) => {
       const keys = [
         `${rowIndex}:place`,
-        `${rowIndex}:depName`,
-        `${rowIndex}:chqNo`,
         `${rowIndex}:amountDue`,
+        `${rowIndex}:paidAmount`,
+        `${rowIndex}:addPayAmount`,
       ];
       visibleCompanyColumns.forEach((column) => {
         if (activeCompanyKeys.has(column.key)) {
           keys.push(`${rowIndex}:${String(column.key)}`);
         }
       });
-      keys.push(`${rowIndex}:remarks`);
       return keys;
     });
   }, [rows.length, visibleCompanyColumns, activeCompanyKeys]);
@@ -540,53 +676,59 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
     focusGridCell(targetKey);
   };
 
-  // Check row validation mismatches
+  // Check row validation mismatches (including paid > amount due mismatch)
   const rowMismatches = useMemo(() => {
     return rows.map((r) => {
       const splitSum = Object.values(r.companyValues).reduce((sum, amount) => sum + (Number(amount) || 0), 0);
-
       const amt = Number(r.amountDue) || 0;
+      const paidVal = Math.max(0, Number(r.paidAmount) || 0);
+      const isOverPaidMismatch = amt > 0 && paidVal > amt + 0.01;
       const isMismatch = splitSum > 0 && Math.abs(amt - splitSum) > 0.01;
       return {
         seqNo: r.seqNo,
         splitSum,
         amt,
+        paidVal,
         diff: amt - splitSum,
+        overPaidDiff: Math.max(0, paidVal - amt),
         isMismatch,
+        isOverPaidMismatch,
       };
     });
   }, [rows]);
 
-  const hasAnyMismatches = rowMismatches.some((m) => m.isMismatch);
+  const hasAnyMismatches = rowMismatches.some((m) => m.isMismatch || m.isOverPaidMismatch);
 
-  // Capital limit & required validations
-  const hasExceededCapital = useMemo(() => {
-    return rows.some((r) => (Number(r.amountDue) || 0) > capitalAmount) || totalLoanAmount > capitalAmount;
-  }, [rows, totalLoanAmount, capitalAmount]);
+  // Capital limit & required validations (allow intentional excess with clear notification)
+  const overCapitalAmount = useMemo(() => {
+    return totalLoanAmount > capitalAmount ? totalLoanAmount - capitalAmount : 0;
+  }, [totalLoanAmount, capitalAmount]);
 
   const hasEmptyOrZeroAmount = useMemo(() => {
     return rows.some((r) => !r.amountDue || Number(r.amountDue) <= 0);
   }, [rows]);
 
+  const isUnderCapital = totalLoanAmount < capitalAmount - 0.01;
   const isTotalEqualCapital = Math.abs(totalLoanAmount - capitalAmount) < 0.01;
 
-  // Validation error message
+  // Blocking validation error (zero amounts, over-paid mismatch, under-capital gap, or split mismatches)
   const validationError = useMemo(() => {
-    if (hasExceededCapital) {
-      return `Amount cannot exceed capital amount (₹${capitalAmount.toLocaleString('en-IN')})`;
-    }
     if (hasEmptyOrZeroAmount) {
       return 'Loan amount is required. Installment amount cannot be empty or zero.';
     }
-    if (!isTotalEqualCapital) {
-      const diff = capitalAmount - totalLoanAmount;
-      return `Total installments (₹${totalLoanAmount.toLocaleString('en-IN')}) must equal capital amount (₹${capitalAmount.toLocaleString('en-IN')}). Difference: ₹${Math.abs(diff).toLocaleString('en-IN')}`;
+    const overPaidRow = rowMismatches.find((m) => m.isOverPaidMismatch);
+    if (overPaidRow) {
+      return `Amount Mismatch on EMI #${overPaidRow.seqNo}: Paid (₹${overPaidRow.paidVal.toLocaleString('en-IN')}) exceeds Amount Due (₹${overPaidRow.amt.toLocaleString('en-IN')}).`;
     }
-    if (hasAnyMismatches) {
+    if (isUnderCapital) {
+      const diff = capitalAmount - totalLoanAmount;
+      return `Total installments (₹${totalLoanAmount.toLocaleString('en-IN')}) are ₹${Math.abs(diff).toLocaleString('en-IN')} below capital limit (₹${capitalAmount.toLocaleString('en-IN')}).`;
+    }
+    if (rowMismatches.some((m) => m.isMismatch)) {
       return 'Some individual row company splits do not sum to their installment amount.';
     }
     return null;
-  }, [hasExceededCapital, hasEmptyOrZeroAmount, isTotalEqualCapital, hasAnyMismatches, capitalAmount, totalLoanAmount]);
+  }, [hasEmptyOrZeroAmount, isUnderCapital, rowMismatches, capitalAmount, totalLoanAmount]);
 
   const isSaveDisabled = Boolean(validationError) || isSaving;
 
@@ -681,48 +823,661 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
     return row;
   };
 
-  // Update cell handler
+  // Shared pure mutation logic used both on blur/Enter and when flushing live drafts on Save & Sync
+  const applyRowCellMutation = (
+    currentRow: EditableInstallmentRow,
+    field: keyof EditableInstallmentRow | string,
+    val: string | number
+  ): EditableInstallmentRow => {
+    const makeNewPayment = (amount: number, idxSuffix: number, recdDateOverride?: string): InstallmentPayment => ({
+      id: `PAY-NEW-${Date.now()}-${idxSuffix}-${Math.random().toString(36).slice(2, 6)}`,
+      installmentId: currentRow.id || '',
+      loanId: loan?.id || '',
+      amount,
+      recdDate: recdDateOverride !== undefined ? recdDateOverride : currentRow.recdDate,
+      paymentThrough: currentRow.paymentThrough || null,
+      chqNo: currentRow.chqNo || null,
+      depositDate: currentRow.depositDate || null,
+      remarks: currentRow.remarks || null,
+      createdAt: new Date().toISOString(),
+    });
+
+    if (field === 'amountDue') {
+      const newAmt = Math.max(0, Number(val) || 0);
+      const clampedPaid = Math.min(newAmt, Math.max(0, Number(currentRow.paidAmount) || 0));
+      const derivedStatus =
+        clampedPaid > 0
+          ? deriveInstallmentStatus(newAmt, clampedPaid, currentRow.status)
+          : isStatusPaid(currentRow.status)
+          ? currentRow.status
+          : 'Pending';
+      const finalPaid = isStatusPaid(derivedStatus) ? newAmt : clampedPaid;
+
+      const updatedRow: EditableInstallmentRow = {
+        ...currentRow,
+        amountDue: newAmt,
+        paidAmount: finalPaid,
+        status: derivedStatus,
+      };
+
+      if (newAmt <= 0) {
+        updatedRow.companyValues = Object.fromEntries(Array.from(activeCompanyKeys).map((key) => [key, 0]));
+      } else {
+        distributeSplits(newAmt, updatedRow);
+      }
+      return updatedRow;
+    }
+
+    if (field === 'addPayAmount') {
+      const addAmt = Math.max(0, Number(val) || 0);
+      if (addAmt <= 0) {
+        return { ...currentRow, addPayAmount: 0 };
+      }
+      const dueAmt = Math.max(0, Number(currentRow.amountDue) || 0);
+      const prevPaid = Math.max(0, Number(currentRow.paidAmount) || 0);
+      if (dueAmt > 0 && prevPaid + addAmt > dueAmt + 0.01) {
+        // Trigger explicit Amount Mismatch instead of silently capping
+        return {
+          ...currentRow,
+          paidAmount: prevPaid + addAmt,
+          addPayAmount: 0,
+        };
+      }
+      const nextPaid = prevPaid + addAmt;
+      const recdDateToUse = currentRow.recdDate || '';
+      const nextPayments = [...(currentRow.payments || [])];
+      if (nextPayments.length === 0 && prevPaid > 0) {
+        nextPayments.push(makeNewPayment(prevPaid, 0, currentRow.recdDate || ''));
+      }
+      nextPayments.push({
+        ...makeNewPayment(addAmt, nextPayments.length + 1, recdDateToUse),
+        paymentThrough: prevPaid > 0 ? null : currentRow.paymentThrough || null,
+      });
+
+      return {
+        ...currentRow,
+        paidAmount: nextPaid,
+        addPayAmount: 0,
+        status: deriveInstallmentStatus(dueAmt, nextPaid, currentRow.status),
+        recdDate: recdDateToUse,
+        payments: nextPayments,
+      };
+    }
+
+    if (field === 'paidAmount') {
+      const dueAmt = Math.max(0, Number(currentRow.amountDue) || 0);
+      const rawPaid = Math.max(0, Number(val) || 0);
+      if (dueAmt > 0 && rawPaid > dueAmt) {
+        // Keep rawPaid visible without silent clamping so Amount Mismatch warning & Save Block engage clearly.
+        return {
+          ...currentRow,
+          paidAmount: rawPaid,
+          addPayAmount: 0,
+        };
+      }
+      const clampedPaid = rawPaid;
+      const autoStatus = deriveInstallmentStatus(dueAmt, clampedPaid, currentRow.status);
+      const nextRecdDate = clampedPaid > 0 ? currentRow.recdDate : '';
+      const prevPaid = (currentRow.payments || []).reduce((s, p) => s + (Number(p.amount) || 0), 0);
+      let nextPayments = [...(currentRow.payments || [])];
+
+      if (clampedPaid === 0) {
+        nextPayments = [];
+      } else if (clampedPaid > prevPaid) {
+        const currentPrior = Math.max(0, Number(currentRow.paidAmount) || 0);
+        if (nextPayments.length === 0 && currentPrior > 0 && clampedPaid > currentPrior) {
+          nextPayments.push(makeNewPayment(currentPrior, 0, currentRow.recdDate || ''));
+          nextPayments.push({
+            ...makeNewPayment(clampedPaid - currentPrior, 1, nextRecdDate),
+            paymentThrough: null,
+          });
+        } else {
+          nextPayments.push({
+            ...makeNewPayment(clampedPaid - prevPaid, nextPayments.length + 1, nextRecdDate),
+            paymentThrough: prevPaid > 0 ? null : currentRow.paymentThrough || null,
+          });
+        }
+      } else if (clampedPaid < prevPaid) {
+        // Trim from newest entries so remaining tranches equal clampedPaid
+        let remainingToKeep = clampedPaid;
+        const kept: InstallmentPayment[] = [];
+        for (const p of nextPayments) {
+          if (remainingToKeep <= 0) break;
+          const take = Math.min(p.amount, remainingToKeep);
+          kept.push({ ...p, amount: take });
+          remainingToKeep -= take;
+        }
+        nextPayments = kept;
+      }
+
+      return {
+        ...currentRow,
+        paidAmount: clampedPaid,
+        addPayAmount: 0,
+        status: autoStatus,
+        recdDate: nextRecdDate,
+        followUpDate: dueAmt > 0 && clampedPaid >= dueAmt ? '' : currentRow.followUpDate,
+        payments: nextPayments,
+      };
+    }
+
+    if (field === 'status') {
+      const nextSt = String(val);
+      const dueAmt = Math.max(0, Number(currentRow.amountDue) || 0);
+      let nextPaid = currentRow.paidAmount;
+      let nextRecd = currentRow.recdDate;
+      let nextFollowUp = currentRow.followUpDate;
+      let nextPayments = [...(currentRow.payments || [])];
+
+      if (isStatusPaid(nextSt)) {
+        const currentSum = nextPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+        const remaining = Math.max(0, dueAmt - currentSum);
+        if (remaining > 0) {
+          nextPayments.push(makeNewPayment(remaining, nextPayments.length + 1, nextRecd));
+        }
+        nextPaid = dueAmt;
+        nextFollowUp = '';
+      } else if (nextSt.trim().toUpperCase() === 'PENDING') {
+        nextPaid = 0;
+        nextRecd = '';
+        nextPayments = [];
+      }
+
+      return {
+        ...currentRow,
+        status: nextSt,
+        paidAmount: nextPaid,
+        addPayAmount: 0,
+        recdDate: nextRecd,
+        followUpDate: nextFollowUp,
+        payments: nextPayments,
+      };
+    }
+
+    if (activeCompanyKeys.has(field)) {
+      return {
+        ...currentRow,
+        companyValues: { ...currentRow.companyValues, [field]: Number(val) || 0 },
+      };
+    }
+
+    const updated = { ...currentRow, [field]: val };
+    // Keep a single newly-logged (unsplit) payment synced when outer row fields are edited;
+    // multi-payment partial tranches retain their own independent Date / Mode / Cheque values.
+    if (
+      updated.payments.length === 1 &&
+      (field === 'recdDate' || field === 'paymentThrough' || field === 'chqNo' || field === 'depositDate' || field === 'remarks')
+    ) {
+      const onlyPayment = updated.payments[0];
+      if (onlyPayment.id.startsWith('PAY-NEW-') || (field === 'recdDate' && !onlyPayment.recdDate)) {
+        const effectiveMode = field === 'paymentThrough' ? String(val || '') : (onlyPayment.paymentThrough || '');
+        const isChequeMode = effectiveMode.trim().toUpperCase() === 'CHEQUE';
+        updated.payments = [
+          {
+            ...onlyPayment,
+            recdDate: field === 'recdDate' ? String(val || '') : onlyPayment.recdDate,
+            paymentThrough: field === 'paymentThrough' ? (val ? String(val) : null) : onlyPayment.paymentThrough,
+            chqNo:
+              field === 'chqNo'
+                ? isChequeMode
+                  ? (val ? String(val) : null)
+                  : null
+                : field === 'paymentThrough' && !isChequeMode
+                ? null
+                : onlyPayment.chqNo,
+            depositDate: field === 'depositDate' ? (val ? String(val) : null) : onlyPayment.depositDate,
+            remarks: field === 'remarks' ? (val ? String(val) : null) : onlyPayment.remarks,
+          },
+        ];
+      }
+    }
+    return updated;
+  };
+
+  // Update cell handler (redirects + Add Pay into Breakdown so Date & Mode are explicitly selected)
   const handleCellChange = (index: number, field: keyof EditableInstallmentRow | string, val: string | number) => {
+    liveEditsRef.current.delete(`${index}:${String(field)}`);
+    if (field === 'addPayAmount') {
+      const addAmt = Math.max(0, Number(val) || 0);
+      if (addAmt <= 0) return;
+      const targetRow = rows[index];
+      if (!targetRow) return;
+      const dueAmt = Math.max(0, Number(targetRow.amountDue) || 0);
+      const prevPaid = Math.max(0, Number(targetRow.paidAmount) || 0);
+      const remainingDue = Math.max(0, dueAmt - prevPaid);
+      if (dueAmt > 0 && addAmt > remainingDue + 0.01) {
+        showToast(
+          'Amount Mismatch',
+          `Entered ₹${addAmt.toLocaleString('en-IN')} exceeds remaining balance ₹${remainingDue.toLocaleString('en-IN')} on EMI #${targetRow.seqNo}.`,
+          'error'
+        );
+        return;
+      }
+      setQuickPayDrafts((prev) => {
+        const cur = prev[targetRow.seqNo] || { amount: 0, recdDate: '', paymentThrough: '', chqNo: '', remarks: '' };
+        return {
+          ...prev,
+          [targetRow.seqNo]: {
+            ...cur,
+            amount: addAmt,
+          },
+        };
+      });
+      setExpandedPaymentSeqs((prev) => {
+        const next = new Set(prev);
+        next.add(targetRow.seqNo);
+        return next;
+      });
+      setRows((prev) => prev.map((r, i) => (i === index ? { ...r, addPayAmount: 0 } : r)));
+      showToast(
+        'Select Date & Mode',
+        `Pre-filled ₹${addAmt.toLocaleString('en-IN')} for EMI #${targetRow.seqNo}. Choose Recd Date & Payment Mode below, then click Add Payment.`,
+        'info'
+      );
+      return;
+    }
+
     setRows((prev) => {
       const next = [...prev];
       const currentRow = next[index];
       if (!currentRow) return prev;
-
-      if (field === 'amountDue') {
-        const newAmt = Number(val) || 0;
-        const updatedRow: EditableInstallmentRow = { ...currentRow, amountDue: newAmt };
-
-        if (newAmt <= 0) {
-          updatedRow.companyValues = Object.fromEntries(Array.from(activeCompanyKeys).map((key) => [key, 0]));
-        } else {
-          distributeSplits(newAmt, updatedRow);
-        }
-
-        next[index] = updatedRow;
-        return next;
-      }
-
-      if (activeCompanyKeys.has(field)) {
-        next[index] = {
-          ...currentRow,
-          companyValues: { ...currentRow.companyValues, [field]: Number(val) || 0 },
-        };
-        return next;
-      }
-
-      next[index] = { ...currentRow, [field]: val };
+      next[index] = applyRowCellMutation(currentRow, field, val);
       return next;
     });
   };
 
   const handlePaymentThroughChange = (index: number, value: string) => {
-    setRows((prev) => prev.map((row, rowIndex) => {
-      if (rowIndex !== index) return row;
-      if (value.toUpperCase() !== 'CHEQUE') {
-        return { ...row, paymentThrough: value, chqNo: '', registerCode: '', borrowerCode: '' };
-      }
-      return { ...row, paymentThrough: value };
+    setRows((prev) =>
+      prev.map((row, rowIndex) => {
+        if (rowIndex !== index) return row;
+        const clearedFields = value.toUpperCase() !== 'CHEQUE'
+          ? { paymentThrough: value, chqNo: '', registerCode: '', borrowerCode: '' }
+          : { paymentThrough: value };
+        const updatedRow: EditableInstallmentRow = { ...row, ...clearedFields };
+        if (updatedRow.payments.length === 1 && updatedRow.payments[0].id.startsWith('PAY-NEW-')) {
+          updatedRow.payments = [
+            {
+              ...updatedRow.payments[0],
+              paymentThrough: value || null,
+              chqNo: value.toUpperCase() !== 'CHEQUE' ? null : updatedRow.payments[0].chqNo,
+            },
+          ];
+        }
+        return updatedRow;
+      })
+    );
+  };
+
+  const togglePaymentSelection = (paymentId: string) => {
+    setSelectedPaymentIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(paymentId)) next.delete(paymentId);
+      else next.add(paymentId);
+      return next;
+    });
+  };
+
+  const toggleSelectAllRowPayments = (rowPayments: InstallmentPayment[]) => {
+    const ids = rowPayments.map((p) => p.id);
+    const allChecked = ids.length > 0 && ids.every((id) => selectedPaymentIds.has(id));
+    setSelectedPaymentIds((prev) => {
+      const next = new Set(prev);
+      ids.forEach((id) => {
+        if (allChecked) next.delete(id);
+        else next.add(id);
+      });
+      return next;
+    });
+  };
+
+  const handleUpdatePaymentDate = (rowIndex: number, paymentId: string, newDate: string) => {
+    setRows((prev) =>
+      prev.map((row, idx) => {
+        if (idx !== rowIndex) return row;
+        const nextPayments = (row.payments || []).map((p) =>
+          p.id === paymentId ? { ...p, recdDate: newDate } : p
+        );
+        const lastRecd = nextPayments.length > 0 ? nextPayments[nextPayments.length - 1].recdDate : row.recdDate;
+        return { ...row, payments: nextPayments, recdDate: lastRecd };
+      })
+    );
+  };
+
+  const handleAddQuickPayment = async (rowIndex: number) => {
+    const row = rows[rowIndex];
+    if (!row) return;
+    const draft = quickPayDrafts[row.seqNo] || { amount: 0, recdDate: '', paymentThrough: '', chqNo: '', remarks: '' };
+    const amt = Math.max(0, Number(draft.amount) || 0);
+    if (amt <= 0) {
+      showToast('Amount Required', 'Enter a payment amount greater than ₹0.', 'warning');
+      return;
+    }
+
+    const dueAmt = Math.max(0, Number(row.amountDue) || 0);
+    const prevPaid = Math.max(0, Number(row.paidAmount) || 0);
+    const remainingDue = Math.max(0, dueAmt - prevPaid);
+    if (dueAmt > 0 && amt > remainingDue + 0.01) {
+      showToast(
+        'Amount Mismatch',
+        `Entered ₹${amt.toLocaleString('en-IN')} exceeds remaining EMI balance ₹${remainingDue.toLocaleString('en-IN')} (Excess: ₹${(amt - remainingDue).toLocaleString('en-IN')}).`,
+        'error'
+      );
+      return;
+    }
+    if (!draft.recdDate || !draft.recdDate.trim()) {
+      showToast('Received Date Required', `Select the Received Date for this ₹${amt.toLocaleString('en-IN')} payment.`, 'warning');
+      return;
+    }
+    if (!draft.paymentThrough || !draft.paymentThrough.trim()) {
+      showToast('Payment Mode Required', `Select Payment Mode (UPI, Cash, Cheque, NEFT, etc.) for EMI #${row.seqNo}.`, 'warning');
+      return;
+    }
+    if (draft.paymentThrough.trim().toUpperCase() === 'CHEQUE' && (!draft.chqNo || !draft.chqNo.trim())) {
+      showToast('Cheque Number Required', `Enter Cheque Number for this Cheque payment on EMI #${row.seqNo}.`, 'warning');
+      return;
+    }
+    const willRemainPartial = dueAmt > 0 && prevPaid + amt < dueAmt - 0.01;
+    const resolvedFollowUp = (draft.followUpDate || row.followUpDate || '').trim();
+    if (willRemainPartial && !resolvedFollowUp) {
+      showToast(
+        'Follow-Up Date Required',
+        `Select a Follow-Up Date for remaining balance ₹${(dueAmt - (prevPaid + amt)).toLocaleString('en-IN')} on EMI #${row.seqNo}.`,
+        'warning'
+      );
+      return;
+    }
+
+    const nextPaid = prevPaid + amt;
+    const nextStatus = deriveInstallmentStatus(dueAmt, nextPaid, row.status);
+    const resolvedMode = draft.paymentThrough.trim();
+    const resolvedChq = resolvedMode.toUpperCase() === 'CHEQUE' ? draft.chqNo.trim() : row.chqNo;
+    const nextFollowUp = willRemainPartial ? resolvedFollowUp : '';
+    const nextPayments: InstallmentPayment[] = [...(row.payments || [])];
+    if (nextPayments.length === 0 && prevPaid > 0) {
+      nextPayments.push({
+        id: `PAY-NEW-${Date.now()}-0`,
+        installmentId: row.id || '',
+        loanId: loan?.id || '',
+        amount: prevPaid,
+        recdDate: row.recdDate || draft.recdDate,
+        paymentThrough: row.paymentThrough || null,
+        chqNo: row.chqNo || null,
+        depositDate: row.depositDate || null,
+        remarks: row.remarks || null,
+        createdAt: new Date().toISOString(),
+      });
+    }
+    nextPayments.push({
+      id: `PAY-NEW-${Date.now()}-${nextPayments.length + 1}-${Math.random().toString(36).slice(2, 6)}`,
+      installmentId: row.id || '',
+      loanId: loan?.id || '',
+      amount: amt,
+      recdDate: draft.recdDate.trim(),
+      paymentThrough: resolvedMode,
+      chqNo: resolvedMode.toUpperCase() === 'CHEQUE' ? draft.chqNo.trim() : (draft.chqNo?.trim() || null),
+      depositDate: row.depositDate || null,
+      remarks: draft.remarks?.trim() || null,
+      createdAt: new Date().toISOString(),
+    });
+
+    const isSavedInstallment = Boolean(row.id && !row.id.startsWith('INST-NEW'));
+    setRows((prev) =>
+      prev.map((r, idx) => {
+        if (idx !== rowIndex) return r;
+        return {
+          ...r,
+          paidAmount: nextPaid,
+          status: nextStatus,
+          recdDate: draft.recdDate.trim(),
+          followUpDate: nextFollowUp,
+          paymentThrough: resolvedMode,
+          chqNo: resolvedChq,
+          payments: nextPayments,
+        };
+      })
+    );
+    setQuickPayDrafts((prev) => ({
+      ...prev,
+      [row.seqNo]: { amount: 0, recdDate: '', paymentThrough: '', chqNo: '', remarks: '', followUpDate: '' },
     }));
+
+    if (isSavedInstallment && row.id) {
+      setAddingPaymentSeq(row.seqNo);
+      try {
+        const updatedInst = await updateLoanInstallment(row.id, {
+          status: normalizeStatus(nextStatus),
+          paidAmount: nextPaid,
+          recdDate: draft.recdDate.trim(),
+          followUpDate: nextFollowUp || null,
+          paymentThrough: resolvedMode,
+          chqNo: resolvedChq || null,
+          payments: nextPayments.map((p) => ({
+            id: p.id,
+            amount: Number(p.amount) || 0,
+            recdDate: p.recdDate,
+            paymentThrough: p.paymentThrough || null,
+            chqNo: p.chqNo || null,
+            depositDate: p.depositDate || null,
+            remarks: p.remarks || null,
+          })),
+        });
+        if (!updatedInst) {
+          setRows((prev) => prev.map((r, idx) => (idx === rowIndex ? row : r)));
+          setQuickPayDrafts((prev) => ({ ...prev, [row.seqNo]: draft }));
+          return;
+        }
+        showToast(
+          'Payment & Follow-Up Saved',
+          `Saved ₹${amt.toLocaleString('en-IN')} (${resolvedMode}${nextFollowUp ? `, Follow-Up ${nextFollowUp}` : ''}) on EMI #${row.seqNo}.`,
+          'success'
+        );
+      } finally {
+        setAddingPaymentSeq(null);
+      }
+      return;
+    }
+
+    showToast(
+      'Payment Added',
+      `Added ₹${amt.toLocaleString('en-IN')} (${resolvedMode}, ${draft.recdDate}) to EMI #${row.seqNo}. Click Save & Sync to save to database.`,
+      'success'
+    );
+  };
+
+  const startEditPaymentEntry = (rowIndex: number, p: InstallmentPayment) => {
+    setEditingPaymentDraft({
+      rowIndex,
+      paymentId: p.id,
+      recdDate: p.recdDate || '',
+      amount: Number(p.amount) || 0,
+      paymentThrough: p.paymentThrough || '',
+      chqNo: p.chqNo || '',
+      remarks: p.remarks || '',
+    });
+  };
+
+  const saveEditPaymentEntry = () => {
+    if (!editingPaymentDraft) return;
+    const { rowIndex, paymentId, recdDate, amount, paymentThrough, chqNo, remarks } = editingPaymentDraft;
+    const row = rows[rowIndex];
+    if (!row) return;
+
+    const amt = Math.max(0, Number(amount) || 0);
+    if (amt <= 0) {
+      showToast('Amount Required', 'Payment amount must be greater than ₹0.', 'warning');
+      return;
+    }
+    if (!recdDate || !recdDate.trim()) {
+      showToast('Received Date Required', 'Please select a Received Date for this payment.', 'warning');
+      return;
+    }
+    if (!paymentThrough || !paymentThrough.trim()) {
+      showToast('Payment Mode Required', 'Please select Payment Mode for this payment.', 'warning');
+      return;
+    }
+    if (paymentThrough.trim().toUpperCase() === 'CHEQUE' && (!chqNo || !chqNo.trim())) {
+      showToast('Cheque Number Required', 'Please enter Cheque Number for a Cheque payment.', 'warning');
+      return;
+    }
+
+    const otherSum = (row.payments || [])
+      .filter((p) => p.id !== paymentId)
+      .reduce((s, p) => s + (Number(p.amount) || 0), 0);
+    const dueAmt = Math.max(0, Number(row.amountDue) || 0);
+    if (dueAmt > 0 && otherSum + amt > dueAmt + 0.01) {
+      const maxAllowed = Math.max(0, dueAmt - otherSum);
+      showToast(
+        'Amount Mismatch',
+        `Updated total ₹${(otherSum + amt).toLocaleString('en-IN')} exceeds EMI Due ₹${dueAmt.toLocaleString('en-IN')} (Max allowed here: ₹${maxAllowed.toLocaleString('en-IN')}).`,
+        'error'
+      );
+      return;
+    }
+
+    setRows((prev) =>
+      prev.map((r, idx) => {
+        if (idx !== rowIndex) return r;
+        const nextPayments = (r.payments || []).map((p) =>
+          p.id !== paymentId
+            ? p
+            : {
+                ...p,
+                recdDate: recdDate.trim(),
+                amount: amt,
+                paymentThrough: paymentThrough.trim(),
+                chqNo: paymentThrough.trim().toUpperCase() === 'CHEQUE' ? chqNo.trim() : (chqNo.trim() || null),
+                remarks: remarks.trim() || null,
+              }
+        );
+        const nextPaid = nextPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+        const lastP = nextPayments[nextPayments.length - 1];
+        return {
+          ...r,
+          payments: nextPayments,
+          paidAmount: nextPaid,
+          status: deriveInstallmentStatus(dueAmt, nextPaid, r.status),
+          recdDate: lastP?.recdDate || r.recdDate,
+          paymentThrough: lastP?.paymentThrough || r.paymentThrough,
+          chqNo: lastP?.chqNo || r.chqNo,
+        };
+      })
+    );
+    setEditingPaymentDraft(null);
+    showToast('Payment Updated', `Updated payment entry on EMI #${row.seqNo}. Click Save & Sync to persist.`, 'success');
+  };
+
+  const requestDeletePaymentEntries = (rowIndex: number, targetPayments: InstallmentPayment[]) => {
+    const row = rows[rowIndex];
+    if (!row || targetPayments.length === 0) return;
+    const currentPaid = getInstallmentPaidAmount({
+      status: row.status,
+      amountDue: row.amountDue,
+      paidAmount: row.paidAmount,
+    });
+    setPendingDeletePayments({
+      rowIndex,
+      rowSeqNo: row.seqNo,
+      payments: targetPayments,
+      amountDue: Number(row.amountDue) || 0,
+      currentPaid,
+    });
+  };
+
+  const confirmDeletePaymentEntries = async () => {
+    if (!pendingDeletePayments || isDeletingPayment) return;
+    const { rowIndex, rowSeqNo, payments: toDelete } = pendingDeletePayments;
+    const targetRow = rows[rowIndex];
+    if (!targetRow) {
+      setPendingDeletePayments(null);
+      return;
+    }
+
+    const deleteIdSet = new Set(toDelete.map((p) => p.id));
+    const removedAmt = toDelete.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+    const remainingPayments = (targetRow.payments || []).filter((p) => !deleteIdSet.has(p.id));
+    const newPaid = remainingPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+    const nextStatus = deriveInstallmentStatus(targetRow.amountDue, newPaid, targetRow.status);
+    const lastPayment = remainingPayments.length > 0 ? remainingPayments[remainingPayments.length - 1] : null;
+    const lastRecd = lastPayment?.recdDate || '';
+    const lastMode = lastPayment?.paymentThrough || '';
+    const lastChq = lastPayment?.chqNo || '';
+    const nextFollowUp =
+      targetRow.amountDue > 0 && newPaid >= targetRow.amountDue ? '' : targetRow.followUpDate;
+
+    setIsDeletingPayment(true);
+    try {
+      setRows((prev) =>
+        prev.map((row, idx) => {
+          if (idx !== rowIndex) return row;
+          return {
+            ...row,
+            payments: remainingPayments,
+            paidAmount: newPaid,
+            status: nextStatus,
+            recdDate: lastRecd,
+            followUpDate: nextFollowUp,
+            paymentThrough: lastMode,
+            chqNo: lastChq,
+          };
+        })
+      );
+      setSelectedPaymentIds((prev) => {
+        const next = new Set(prev);
+        deleteIdSet.forEach((id) => next.delete(id));
+        return next;
+      });
+
+      const isSavedInstallment = Boolean(targetRow.id && !targetRow.id.startsWith('INST-NEW'));
+      if (isSavedInstallment && targetRow.id) {
+        const updatedInst = await updateLoanInstallment(targetRow.id, {
+          status: normalizeStatus(nextStatus),
+          paidAmount: newPaid,
+          recdDate: lastRecd || null,
+          followUpDate: nextFollowUp || null,
+          paymentThrough: lastMode || null,
+          chqNo: lastChq || null,
+          payments: remainingPayments.map((p) => ({
+            id: p.id,
+            amount: Number(p.amount) || 0,
+            recdDate: p.recdDate,
+            paymentThrough: p.paymentThrough || null,
+            chqNo: p.chqNo || null,
+            depositDate: p.depositDate || null,
+            remarks: p.remarks || null,
+          })),
+        });
+        if (!updatedInst) {
+          // Restore previous state if server refused or queued approval
+          setRows((prev) => prev.map((row, idx) => (idx === rowIndex ? targetRow : row)));
+          setPendingDeletePayments(null);
+          return;
+        }
+        setPendingDeletePayments(null);
+        showToast(
+          'Payment Deleted & Saved',
+          `Deleted ${toDelete.length} ${toDelete.length === 1 ? 'entry' : 'entries'} (₹${removedAmt.toLocaleString('en-IN')}) from EMI #${rowSeqNo} in database.`,
+          'success'
+        );
+      } else {
+        setPendingDeletePayments(null);
+        showToast(
+          'Payments Removed',
+          `Removed ${toDelete.length} ${toDelete.length === 1 ? 'entry' : 'entries'} (₹${removedAmt.toLocaleString('en-IN')}) from EMI #${rowSeqNo}. Click Save & Sync to persist.`,
+          'info'
+        );
+      }
+    } finally {
+      setIsDeletingPayment(false);
+    }
+  };
+
+  const toggleExpandPayments = (seqNo: number) => {
+    setExpandedPaymentSeqs((prev) => {
+      const next = new Set(prev);
+      if (next.has(seqNo)) next.delete(seqNo);
+      else next.add(seqNo);
+      return next;
+    });
   };
 
   // Auto-balance remaining difference to capital
@@ -738,8 +1493,12 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
       seqNo: nextSeq,
       dueDate: lastDate,
       amountDue: diff,
+      paidAmount: 0,
+      addPayAmount: 0,
+      payments: [],
       status: 'Pending',
       recdDate: '',
+      followUpDate: '',
       paymentThrough: '',
       chqNo: '',
       depositDate: '',
@@ -777,8 +1536,12 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
       seqNo: nextSeq,
       dueDate: nextDate,
       amountDue: defaultAmt,
+      paidAmount: 0,
+      addPayAmount: 0,
+      payments: [],
       status: 'Pending',
       recdDate: '',
+      followUpDate: '',
       paymentThrough: '',
       chqNo: '',
       depositDate: '',
@@ -804,6 +1567,109 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
       const next = prev.filter((_, i) => i !== index);
       return next.map((r, i) => ({ ...r, seqNo: i + 1 }));
     });
+    setSelectedRowSeqs(new Set());
+  };
+
+  // Tick Box Selection & Bulk Actions
+  const allRowsSelected = rows.length > 0 && selectedRowSeqs.size === rows.length;
+
+  const toggleSelectAllRows = () => {
+    if (allRowsSelected) {
+      setSelectedRowSeqs(new Set());
+    } else {
+      setSelectedRowSeqs(new Set(rows.map((r) => r.seqNo)));
+    }
+  };
+
+  const toggleSelectRow = (seqNo: number) => {
+    setSelectedRowSeqs((prev) => {
+      const next = new Set(prev);
+      if (next.has(seqNo)) next.delete(seqNo);
+      else next.add(seqNo);
+      return next;
+    });
+  };
+
+  const requestBulkAction = (action: 'Cleared' | 'Pending' | 'Delete') => {
+    if (selectedRowSeqs.size === 0) return;
+    if (action === 'Delete' && rows.length - selectedRowSeqs.size < 1) {
+      showToast('Action Blocked', 'A loan must keep at least one installment row.', 'warning');
+      return;
+    }
+    setPendingBulkAction(action);
+  };
+
+  const confirmBulkAction = () => {
+    if (!pendingBulkAction || selectedRowSeqs.size === 0) {
+      setPendingBulkAction(null);
+      return;
+    }
+    if (pendingBulkAction === 'Delete') {
+      const deletedCount = selectedRowSeqs.size;
+      setRows((prev) =>
+        prev
+          .filter((r) => !selectedRowSeqs.has(r.seqNo))
+          .map((r, i) => ({ ...r, seqNo: i + 1 }))
+      );
+      setSelectedRowSeqs(new Set());
+      setPendingBulkAction(null);
+      showToast('Rows Removed', `Removed ${deletedCount} selected ${deletedCount === 1 ? 'row' : 'rows'}. Click Save & Sync to persist.`, 'info');
+      return;
+    }
+
+    const targetStatus = pendingBulkAction;
+    const count = selectedRowSeqs.size;
+    const todayIsoStr = new Date().toISOString().slice(0, 10);
+    setRows((prev) =>
+      prev.map((row) => {
+        if (!selectedRowSeqs.has(row.seqNo)) return row;
+        if (targetStatus === 'Cleared') {
+          const due = Number(row.amountDue) || 0;
+          const currentSum = (row.payments || []).reduce((s, p) => s + (Number(p.amount) || 0), 0);
+          const remaining = Math.max(0, due - currentSum);
+          const recd = row.recdDate || todayIsoStr;
+          const nextPayments = [...(row.payments || [])];
+          if (remaining > 0) {
+            nextPayments.push({
+              id: `PAY-NEW-${Date.now()}-${row.seqNo}`,
+              installmentId: row.id || '',
+              loanId: loan?.id || '',
+              amount: remaining,
+              recdDate: recd,
+              paymentThrough: row.paymentThrough || null,
+              chqNo: row.chqNo || null,
+              depositDate: row.depositDate || null,
+              remarks: row.remarks || null,
+              createdAt: new Date().toISOString(),
+            });
+          }
+          return {
+            ...row,
+            status: 'Cleared',
+            paidAmount: due,
+            addPayAmount: 0,
+            recdDate: recd,
+            followUpDate: '',
+            payments: nextPayments,
+          };
+        }
+        return {
+          ...row,
+          status: 'Pending',
+          paidAmount: 0,
+          addPayAmount: 0,
+          recdDate: '',
+          followUpDate: '',
+          payments: [],
+        };
+      })
+    );
+    setPendingBulkAction(null);
+    showToast(
+      'Bulk Update Applied',
+      `${count} ${count === 1 ? 'row' : 'rows'} updated to ${targetStatus}. Click Save & Sync to persist.`,
+      'info'
+    );
   };
 
   // Auto-balance row splits based on initial percentages
@@ -832,9 +1698,191 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
       showToast('Validation Error', 'Customer / Client Name is required.', 'warning');
       return;
     }
-    if (validationError) {
-      showToast('Validation Error', validationError, 'warning');
+
+    // Flush any uncommitted live cell drafts so clicking Save & Sync directly after typing always saves the typed numbers.
+    const rowsToSave = rows.map((r) => ({
+      ...r,
+      companyValues: { ...r.companyValues },
+      payments: [...(r.payments || [])],
+    }));
+
+    if (liveEditsRef.current.size > 0) {
+      let pendingAddPaySeq: number | null = null;
+      let pendingAddPayAmt = 0;
+      liveEditsRef.current.forEach(({ rowIdx, field, val }) => {
+        if (field === 'addPayAmount' && (Number(val) || 0) > 0 && rowsToSave[rowIdx]) {
+          pendingAddPaySeq = rowsToSave[rowIdx].seqNo;
+          pendingAddPayAmt = Math.max(0, Number(val) || 0);
+        } else if (rowsToSave[rowIdx]) {
+          rowsToSave[rowIdx] = applyRowCellMutation(rowsToSave[rowIdx], field, val);
+        }
+      });
+      liveEditsRef.current.clear();
+
+      if (pendingAddPaySeq !== null && pendingAddPayAmt > 0) {
+        const targetSeq = pendingAddPaySeq;
+        setQuickPayDrafts((prev) => {
+          const cur = prev[targetSeq] || { amount: 0, recdDate: '', paymentThrough: '', chqNo: '', remarks: '' };
+          return { ...prev, [targetSeq]: { ...cur, amount: pendingAddPayAmt } };
+        });
+        setExpandedPaymentSeqs((prev) => new Set(prev).add(targetSeq));
+        showToast(
+          'Select Date & Mode',
+          `Pre-filled ₹${pendingAddPayAmt.toLocaleString('en-IN')} in EMI #${targetSeq}. Choose Recd Date & Payment Mode, then click Add Payment.`,
+          'warning'
+        );
+        return;
+      }
+    }
+
+    // Flush any pending quick payment typed in the Add Part-Payment bar before clicking Save & Sync
+    for (let i = 0; i < rowsToSave.length; i++) {
+      const r = rowsToSave[i];
+      const q = quickPayDrafts[r.seqNo];
+      if (q && (Number(q.amount) || 0) > 0) {
+        const qAmt = Number(q.amount) || 0;
+        const dueAmt = Math.max(0, Number(r.amountDue) || 0);
+        const prevPaid = Math.max(0, Number(r.paidAmount) || 0);
+        const rem = Math.max(0, dueAmt - prevPaid);
+        if (dueAmt > 0 && qAmt > rem + 0.01) {
+          showToast(
+            'Amount Mismatch',
+            `Queued payment ₹${qAmt.toLocaleString('en-IN')} on EMI #${r.seqNo} exceeds remaining balance ₹${rem.toLocaleString('en-IN')}.`,
+            'error'
+          );
+          return;
+        }
+        if (!q.recdDate || !q.recdDate.trim()) {
+          showToast('Received Date Required', `Please enter Received Date for the queued payment on EMI #${r.seqNo}.`, 'warning');
+          return;
+        }
+        if (!q.paymentThrough || !q.paymentThrough.trim()) {
+          showToast('Payment Mode Required', `Please select Payment Mode for the queued payment on EMI #${r.seqNo}.`, 'warning');
+          return;
+        }
+        if (q.paymentThrough.trim().toUpperCase() === 'CHEQUE' && (!q.chqNo || !q.chqNo.trim())) {
+          showToast('Cheque Number Required', `Please enter Cheque Number for the queued Cheque payment on EMI #${r.seqNo}.`, 'warning');
+          return;
+        }
+        const qWillBePartial = dueAmt > 0 && prevPaid + qAmt < dueAmt - 0.01;
+        const qFollowUp = (q.followUpDate || r.followUpDate || '').trim();
+        if (qWillBePartial && !qFollowUp) {
+          setExpandedPaymentSeqs((prev) => new Set(prev).add(r.seqNo));
+          showToast('Follow-Up Date Required', `Please enter Follow-Up Date for Partial EMI #${r.seqNo} before saving.`, 'warning');
+          return;
+        }
+        const nextPaid = prevPaid + qAmt;
+        const nextPayments = [...(r.payments || [])];
+        if (nextPayments.length === 0 && prevPaid > 0) {
+          nextPayments.push({
+            id: `PAY-NEW-${Date.now()}-0`,
+            installmentId: r.id || '',
+            loanId: loan.id,
+            amount: prevPaid,
+            recdDate: r.recdDate || q.recdDate,
+            paymentThrough: r.paymentThrough || null,
+            chqNo: r.chqNo || null,
+            depositDate: r.depositDate || null,
+            remarks: r.remarks || null,
+            createdAt: new Date().toISOString(),
+          });
+        }
+        nextPayments.push({
+          id: `PAY-NEW-${Date.now()}-${nextPayments.length + 1}-${Math.random().toString(36).slice(2, 6)}`,
+          installmentId: r.id || '',
+          loanId: loan.id,
+          amount: qAmt,
+          recdDate: q.recdDate.trim(),
+          paymentThrough: q.paymentThrough.trim(),
+          chqNo: q.paymentThrough.trim().toUpperCase() === 'CHEQUE' ? q.chqNo.trim() : (q.chqNo?.trim() || null),
+          depositDate: r.depositDate || null,
+          remarks: q.remarks?.trim() || null,
+          createdAt: new Date().toISOString(),
+        });
+        rowsToSave[i] = {
+          ...r,
+          paidAmount: nextPaid,
+          status: deriveInstallmentStatus(dueAmt, nextPaid, r.status),
+          recdDate: q.recdDate.trim(),
+          followUpDate: qWillBePartial ? qFollowUp : '',
+          paymentThrough: q.paymentThrough.trim(),
+          chqNo: q.paymentThrough.trim().toUpperCase() === 'CHEQUE' ? q.chqNo.trim() : r.chqNo,
+          payments: nextPayments,
+        };
+      }
+    }
+    setRows(rowsToSave);
+
+    // Re-validate using flushed rows
+    const flushedTotal = rowsToSave.reduce((s, r) => s + (Number(r.amountDue) || 0), 0);
+    if (rowsToSave.some((r) => !r.amountDue || Number(r.amountDue) <= 0)) {
+      showToast('Validation Error', 'Loan amount is required. Installment amount cannot be empty or zero.', 'warning');
       return;
+    }
+    for (const r of rowsToSave) {
+      const dueAmt = Number(r.amountDue) || 0;
+      const paidVal = Number(r.paidAmount) || 0;
+      if (dueAmt > 0 && paidVal > dueAmt + 0.01) {
+        showToast(
+          'Amount Mismatch',
+          `EMI #${r.seqNo}: Paid (₹${paidVal.toLocaleString('en-IN')}) exceeds Amount Due (₹${dueAmt.toLocaleString('en-IN')}).`,
+          'error'
+        );
+        return;
+      }
+    }
+    if (flushedTotal < capitalAmount - 0.01) {
+      const diff = capitalAmount - flushedTotal;
+      showToast(
+        'Validation Error',
+        `Total installments (₹${flushedTotal.toLocaleString('en-IN')}) are ₹${Math.abs(diff).toLocaleString('en-IN')} below capital limit (₹${capitalAmount.toLocaleString('en-IN')}).`,
+        'warning'
+      );
+      return;
+    }
+    for (const r of rowsToSave) {
+      const splitSum = Object.values(r.companyValues).reduce((sum, amt) => sum + (Number(amt) || 0), 0);
+      if (splitSum > 0 && Math.abs((Number(r.amountDue) || 0) - splitSum) > 0.01) {
+        showToast('Validation Error', `EMI #${r.seqNo} company splits do not match its Amount Due.`, 'warning');
+        return;
+      }
+      if (isPartialStatus(r.status) && (Number(r.paidAmount) || 0) <= 0) {
+        showToast('Partial Amount Required', `Enter Paid (₹) or Add Part-Payment for Partial EMI #${r.seqNo}.`, 'warning');
+        return;
+      }
+      const rowIsPartialWithBalance =
+        (isPartialStatus(r.status) || ((Number(r.paidAmount) || 0) > 0 && (Number(r.paidAmount) || 0) < (Number(r.amountDue) || 0))) &&
+        (Number(r.paidAmount) || 0) < (Number(r.amountDue) || 0);
+      if (rowIsPartialWithBalance && (!r.followUpDate || !r.followUpDate.trim())) {
+        setExpandedPaymentSeqs((prev) => new Set(prev).add(r.seqNo));
+        showToast('Follow-Up Date Required', `Please enter Next Follow-Up Date for Partial EMI #${r.seqNo} before saving.`, 'warning');
+        return;
+      }
+      const rowHasPayment = (Number(r.paidAmount) || 0) > 0 || isStatusPaid(r.status) || isPartialStatus(r.status);
+      if (rowHasPayment && (!r.recdDate || !r.recdDate.trim())) {
+        showToast('Received Date Required', `Please enter Recd Date for EMI #${r.seqNo} before saving.`, 'warning');
+        return;
+      }
+      if (rowHasPayment && (!r.paymentThrough || !r.paymentThrough.trim())) {
+        showToast('Payment Mode Required', `Please select Payment Mode for EMI #${r.seqNo} before saving.`, 'warning');
+        return;
+      }
+      if (rowHasPayment && r.paymentThrough?.trim().toUpperCase() === 'CHEQUE' && (!r.chqNo || !r.chqNo.trim())) {
+        showToast('Cheque Number Required', `Please enter Cheque Number for EMI #${r.seqNo} before saving.`, 'warning');
+        return;
+      }
+      if ((r.payments || []).some((p) => (Number(p.amount) || 0) > 0 && (!p.recdDate || !p.recdDate.trim()))) {
+        showToast('Payment Date Required', `Every payment entry in EMI #${r.seqNo} must have a Received Date.`, 'warning');
+        return;
+      }
+      if ((r.payments || []).some((p) => (Number(p.amount) || 0) > 0 && (!p.paymentThrough || !p.paymentThrough.trim()))) {
+        showToast('Payment Mode Required', `Every payment entry in EMI #${r.seqNo} must have a Payment Mode.`, 'warning');
+        return;
+      }
+      if ((r.payments || []).some((p) => p.paymentThrough?.trim().toUpperCase() === 'CHEQUE' && (!p.chqNo || !p.chqNo.trim()))) {
+        showToast('Cheque Number Required', `Every Cheque payment in EMI #${r.seqNo} must include its Cheque Number.`, 'warning');
+        return;
+      }
     }
 
     setIsSaving(true);
@@ -851,7 +1899,7 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
       interestAmount: interestAmount !== '' && interestAmount !== null ? Number(interestAmount) : null,
       openingBalance,
       openingBalanceType,
-      installments: rows.map((r) => {
+      installments: rowsToSave.map((r) => {
         const companySplits = Object.entries(r.companyValues).reduce<Record<string, number>>((splits, [code, amount]) => {
           if (Number(amount) > 0) splits[code] = Number(amount);
           return splits;
@@ -862,8 +1910,25 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
           seqNo: Number(r.seqNo),
           dueDate: r.dueDate,
           amountDue: Number(r.amountDue) || 0,
+          paidAmount: Number(r.paidAmount) || 0,
+          payments: (r.payments || []).map((p) => ({
+            id: p.id,
+            amount: Number(p.amount) || 0,
+            recdDate: p.recdDate,
+            paymentThrough: p.paymentThrough || null,
+            chqNo: p.chqNo || null,
+            depositDate: p.depositDate || null,
+            remarks: p.remarks || null,
+          })),
           status: normalizeStatus(r.status),
           recdDate: r.recdDate && r.recdDate.trim() ? r.recdDate.trim() : null,
+          followUpDate:
+            !isStatusPaid(normalizeStatus(r.status)) &&
+            !(Number(r.amountDue || 0) > 0 && Number(r.paidAmount || 0) >= Number(r.amountDue || 0)) &&
+            r.followUpDate &&
+            r.followUpDate.trim()
+              ? r.followUpDate.trim()
+              : null,
           paymentThrough: r.paymentThrough || null,
           chqNo: r.chqNo && r.chqNo.trim() ? r.chqNo.trim() : null,
           depositDate: r.depositDate && r.depositDate.trim() ? r.depositDate.trim() : null,
@@ -883,7 +1948,16 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
       setIsSaving(false);
 
       if (result) {
-        showToast('Saved Successfully', 'Loan edits and balanced installments synced to database.', 'success');
+        if (flushedTotal > capitalAmount) {
+          const excess = flushedTotal - capitalAmount;
+          showToast(
+            'Extra Capital Saved',
+            `Loan updated to ₹${flushedTotal.toLocaleString('en-IN')} (+₹${excess.toLocaleString('en-IN')} above prior ₹${capitalAmount.toLocaleString('en-IN')} capital).`,
+            'info'
+          );
+        } else {
+          showToast('Saved Successfully', 'Loan edits, payment entries, and company shares synced to database.', 'success');
+        }
         onClose();
       }
     } catch (err: any) {
@@ -900,7 +1974,7 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
     <ModalFrame onClose={onClose} dismissible={!(isSaving)} className="fixed inset-0 z-50 flex items-center justify-center p-1.5 sm:p-4 bg-black/80 backdrop-blur-xs animate-in fade-in duration-150">
       <div className={`${styles.modalShell} loan-spreadsheet-modal rounded-2xl w-full max-w-[99vw] h-[97vh] sm:h-[96vh] flex flex-col overflow-hidden motion-modal`}>
         {/* ─── Excel Modal Top Toolbar ─── */}
-        <div className={`${styles.modalHeader} p-3 sm:px-5 sm:py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-2.5 sm:gap-3 shrink-0`}>
+        <div className={`${styles.modalHeader} px-3 py-2 sm:px-4 sm:py-2.5 flex flex-col md:flex-row md:items-center justify-between gap-2 shrink-0`}>
           <div className="flex items-start sm:items-center gap-2.5 min-w-0 flex-1">
             <div className={`${styles.headerIconBox} w-8 h-8 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center shrink-0 mt-0.5 sm:mt-0`}>
               <FileSpreadsheet className="w-4 h-4 sm:w-5 sm:h-5" />
@@ -926,19 +2000,27 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
               </div>
 
               <div className="flex items-center gap-1.5 flex-wrap mt-1.5">
-                <span className="font-mono text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded-md bg-amber-100 text-amber-950 border border-amber-300 flex items-center gap-1 shrink-0 shadow-2xs">
+                <span
+                  title={formatAmountWordsTooltip(capitalAmount, 'Loan Capital')}
+                  className="font-mono text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded-md bg-amber-100 text-amber-950 border border-amber-300 flex items-center gap-1 shrink-0 shadow-2xs"
+                >
                   <span className="text-amber-800">Capital:</span>
                   <MoneyDisplay amount={capitalAmount} size="xs" amountClassName="text-amber-950 font-bold" />
                 </span>
 
                 {totalPaidAmount > 0 && (
-                  <span className="font-mono text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-950 border border-emerald-300 flex items-center gap-1 shrink-0 shadow-2xs transition-all animate-in fade-in duration-150">
+                  <span
+                    title={formatAmountWordsTooltip(totalPaidAmount, 'Total Paid')}
+                    className="font-mono text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-950 border border-emerald-300 flex items-center gap-1 shrink-0 shadow-2xs transition-all animate-in fade-in duration-150"
+                  >
                     <span className="text-emerald-800">Paid:</span>
                     <MoneyDisplay amount={totalPaidAmount} size="xs" amountClassName="text-emerald-950 font-bold" />
                   </span>
                 )}
 
-                <span className={`font-mono text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded-md border flex items-center gap-1 shrink-0 shadow-2xs transition-all duration-150 ${
+                <span
+                  title={formatAmountWordsTooltip(totalPendingAmount, 'Closing Balance')}
+                  className={`font-mono text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded-md border flex items-center gap-1 shrink-0 shadow-2xs transition-all duration-150 ${
                   totalPendingAmount === 0
                     ? 'bg-emerald-100 text-emerald-950 border-emerald-300'
                     : 'bg-rose-100 text-rose-950 border-rose-300'
@@ -952,7 +2034,10 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                 </span>
 
                 {openingBalance > 0 && (
-                  <span className="font-mono text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded-md bg-blue-50 text-blue-950 border border-blue-200 flex items-center gap-1 shrink-0 shadow-2xs">
+                  <span
+                    title={formatAmountWordsTooltip(openingBalance, 'Opening Balance')}
+                    className="font-mono text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded-md bg-blue-50 text-blue-950 border border-blue-200 flex items-center gap-1 shrink-0 shadow-2xs"
+                  >
                     <span className="text-blue-800">Opening {openingBalanceType === 'CREDIT' ? 'Cr' : 'Dr'}:</span>
                     <MoneyDisplay amount={openingBalance} size="xs" amountClassName="text-blue-950 font-bold" />
                   </span>
@@ -960,7 +2045,7 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
               </div>
 
               <p className="text-[10px] sm:text-[11px] text-slate-500 font-mono mt-1 hidden lg:block">
-                Capital Limit: ₹{capitalAmount.toLocaleString('en-IN')} ({numberToIndianWords(capitalAmount)}) • Paid: ₹{totalPaidAmount.toLocaleString('en-IN')} ({paidRowsCount} Paid) • Pending: ₹{totalPendingAmount.toLocaleString('en-IN')} ({pendingRowsCount} EMIs) • Atomic Sync
+                Capital Limit: ₹{capitalAmount.toLocaleString('en-IN')} ({numberToIndianWords(capitalAmount)}) • Paid: ₹{totalPaidAmount.toLocaleString('en-IN')} ({paidRowsCount} Full{partialRowsCount > 0 ? `, ${partialRowsCount} Partial` : ''}) • Pending: ₹{totalPendingAmount.toLocaleString('en-IN')} ({pendingRowsCount} EMIs) • Atomic Sync
               </p>
             </div>
           </div>
@@ -997,7 +2082,22 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
           </div>
         </div>
 
-        {/* ─── Validation Error Banner (When Capital Exceeded, Zero Amount, or Total Mismatch) ─── */}
+        {/* ─── Over-Capital Notification Banner (When Extra Capital Above Initial Limit Is Added) ─── */}
+        {!validationError && overCapitalAmount > 0 && (
+          <div className={`${styles.overCapitalBanner} text-xs font-bold font-mono flex items-center justify-between flex-wrap gap-2 shrink-0 animate-in fade-in duration-100`}>
+            <div className="flex items-center gap-2 flex-wrap">
+              <Info className="w-4 h-4 text-amber-500 shrink-0" />
+              <span>
+                Over-Capital Notice: Installments total ₹{totalLoanAmount.toLocaleString('en-IN')} (+₹{overCapitalAmount.toLocaleString('en-IN')} extra above ₹{capitalAmount.toLocaleString('en-IN')} loan capital).
+              </span>
+            </div>
+            <span className="text-[10px] uppercase px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/40">
+              Extra Capital Allowed
+            </span>
+          </div>
+        )}
+
+        {/* ─── Validation Error Banner (Zero Amount, Under-Capital Gap, or Split Mismatch) ─── */}
         {validationError && (
           <div className="px-4 py-2 bg-rose-100 border-b border-rose-300 text-rose-900 text-xs font-bold font-mono flex items-center justify-between shrink-0 flex-wrap gap-2 animate-in fade-in duration-100">
             <div className="flex items-center gap-2 flex-wrap">
@@ -1019,24 +2119,127 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
           </div>
         )}
 
-        {/* ─── Unified Scrollable Workspace (Details + Filter + Full-Height Table) ─── */}
+        {/* ─── Tick Box Bulk Actions Bar ─── */}
+        {selectedRowSeqs.size > 0 && (
+          <div className={styles.selectionBulkBar}>
+            <span className="text-xs font-extrabold font-mono">
+              {selectedRowSeqs.size} {selectedRowSeqs.size === 1 ? 'EMI row' : 'EMI rows'} ticked
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => requestBulkAction('Cleared')}
+                className={`${styles.bulkBtnCleared} px-3 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer inline-flex items-center gap-1.5`}
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Mark Cleared</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => requestBulkAction('Pending')}
+                className={`${styles.bulkBtnPending} px-3 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer inline-flex items-center gap-1.5`}
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Mark Pending</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => requestBulkAction('Delete')}
+                className={`${styles.bulkBtnDelete} px-3 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer inline-flex items-center gap-1.5`}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete Selected</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedRowSeqs(new Set())}
+                className={`${styles.bulkBtnClear} px-3 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer`}
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* ─── Unified Scrollable Workspace (Details + Client Profile/KYC + Filter + Table) ─── */}
         <div className={styles.workspaceScroll}>
-        {/* ─── Mobile Properties Bar Collapsible Toggle ─── */}
-        <div className={`sm:hidden px-3.5 py-2 ${styles.mobilePropsBar} flex items-center justify-between gap-2`}>
-          <button
-            type="button"
-            onClick={() => setIsPropsExpanded(!isPropsExpanded)}
-            className="flex items-center gap-1.5 text-xs font-bold text-[#701A35] cursor-pointer whitespace-nowrap"
-          >
-            <span>{isPropsExpanded ? '▲ Hide Loan Info' : '▼ Loan Details & Summary'}</span>
-          </button>
-          <span className="text-[10px] font-mono text-slate-400 truncate max-w-[140px]">
-            {loan.codeNo ? `${loan.codeNo} · ` : ''}{place || 'CHENNAI'}
-          </span>
+        {/* ─── Quick Section Dropdown Bar (Professional Accessible Controls on Mobile & Desktop) ─── */}
+        <div className={`${styles.filterToolbar} px-3 sm:px-4 py-1.5 flex flex-col gap-2 text-xs shrink-0`}>
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setIsDesktopDetailsOpen((prev) => {
+                  const next = !prev;
+                  setIsPropsExpanded(next);
+                  return next;
+                })}
+                className={`${styles.detailsToggleBtn} ${
+                  (isDesktopDetailsOpen || isPropsExpanded) ? styles.detailsToggleBtnActive : ''
+                } font-mono cursor-pointer`}
+                title="Expand or collapse borrower terms, capital & ledger summary"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>Loan &amp; Capital Info</span>
+                {(isDesktopDetailsOpen || isPropsExpanded) ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+              </button>
+
+              {linkedCustomer && (
+                <button
+                  type="button"
+                  onClick={() => setIsClientProfileOpen((prev) => !prev)}
+                  className={`${styles.detailsToggleBtn} ${
+                    isClientProfileOpen ? styles.detailsToggleBtnKycActive : ''
+                  } font-mono cursor-pointer`}
+                  title="Expand or collapse Client Identity, Bank Account, UPI, Aadhaar, PAN & Notes"
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  <span>Client Identity, Bank &amp; KYC</span>
+                  {isClientProfileOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                </button>
+              )}
+
+              {isTotalEqualCapital && !hasAnyMismatches ? (
+                <span className="px-2.5 py-1 rounded-md bg-emerald-100 text-emerald-800 font-mono text-[11px] font-bold border border-emerald-300 flex items-center gap-1 shadow-2xs">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" /> Balanced
+                </span>
+              ) : (
+                <span className="px-2.5 py-1 rounded-md bg-rose-100 text-rose-800 font-mono text-[11px] font-bold border border-rose-300 flex items-center gap-1 shadow-2xs">
+                  <AlertTriangle className="w-3.5 h-3.5 text-rose-700" /> Capital Mismatch
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2 min-w-0">
+              <div className={`${styles.tabGroup} max-w-full`}>
+                {([
+                  { id: 'ALL', label: `All Companies (${linkedCompanyColumns.length})` },
+                  { id: 'SELECTED_ONLY', label: `Selected (${activeCompanyKeys.size})` },
+                  { id: 'ASR_ONLY', label: `ASR (${linkedCompanyColumns.filter((column) => !column.isOutside).length})` },
+                  { id: 'OUTSIDE_ONLY', label: `Outside (${linkedCompanyColumns.filter((column) => column.isOutside).length})` },
+                ] as const).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setCategoryFilter(tab.id)}
+                    className={`${styles.tabBtn} font-mono cursor-pointer ${
+                      categoryFilter === tab.id ? styles.tabBtnActive : ''
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+              <span className="text-[11px] font-mono text-slate-500 font-bold shrink-0">
+                {rows.length} {rows.length === 1 ? 'EMI' : 'EMIs'}
+              </span>
+            </div>
+          </div>
         </div>
 
-        {/* ─── Structured 2-Card Executive Metadata Grid ─── */}
-        <div className={`${styles.metaSection} ${styles.metaControlWrap} ${styles.metaTwoCardsGrid} ${isPropsExpanded ? '' : styles.metaHiddenMobile} ${!isDesktopDetailsOpen ? styles.metaHiddenDesktop : ''} px-3.5 sm:px-5 py-2 sm:py-2.5 text-xs`}>
+        {/* ─── Structured 2-Card Executive Metadata Grid (Controlled by Loan & Capital Info Dropdown) ─── */}
+        {(isDesktopDetailsOpen || isPropsExpanded) && (
+        <div className={`${styles.metaSection} ${styles.metaControlWrap} ${styles.metaTwoCardsGrid} px-3 sm:px-4 py-2 text-xs animate-in fade-in duration-150`}>
           {/* Card 1: Borrower & Loan Terms */}
           <div className={`${styles.metaGroupBox} min-w-0 flex flex-col justify-between`}>
             <div className={styles.metaGroupHeader}>
@@ -1072,7 +2275,7 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                         onChange={setCodePrefix}
                         placeholder="Prefix"
                         allowManage
-                        className="h-9 bg-white text-slate-800"
+                        className="h-[1.95rem] bg-white text-slate-800"
                       />
                     </div>
                     <input
@@ -1109,8 +2312,9 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                     onChange={setStartDate}
                     theme={theme}
                     size="sm"
+                    compact
                     className="w-full"
-                    buttonClassName="w-full h-9 py-1.5 text-xs"
+                    buttonClassName="w-full h-[1.95rem] py-1 text-xs"
                   />
                 </div>
 
@@ -1124,7 +2328,7 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                     onChange={handleFrequencyChange}
                     size="sm"
                     noTruncate
-                    buttonClassName="bg-white border-slate-300 h-9 py-1.5"
+                    buttonClassName="bg-white border-slate-300 h-[1.95rem] py-1"
                   />
                 </div>
 
@@ -1137,7 +2341,7 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                     options={LOAN_STATUS_OPTIONS}
                     onChange={(val) => setStatus(val as TopLoanStatus)}
                     size="sm"
-                    buttonClassName="bg-white border-slate-300 h-9 py-1.5"
+                    buttonClassName="bg-white border-slate-300 h-[1.95rem] py-1"
                   />
                 </div>
               </div>
@@ -1151,12 +2355,12 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
               <span className="font-mono text-[9px] font-semibold opacity-75 normal-case">Principal · Interest · Closing</span>
             </div>
 
-            <div className="space-y-2.5">
+            <div className="space-y-1.5">
               {/* Row 1: Paid/Disbursed + Interest (2 clean equal halves) */}
               <div className={styles.metaSubGrid2}>
                 <div className="min-w-0">
                   <label className={styles.metaLabel}>
-                    <span>Paid / Disbursed (₹)</span>
+                    <span>Principal Given (₹)</span>
                   </label>
                   <FastGridCellInput
                     value={disbursedAmount}
@@ -1220,7 +2424,7 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                       onChange={(val) => setOpeningBalanceType(val as 'DEBIT' | 'CREDIT')}
                       size="sm"
                       className="w-[70px] shrink-0"
-                      buttonClassName="h-9 bg-white border-slate-300 px-2"
+                      buttonClassName="h-[1.95rem] bg-white border-slate-300 px-2"
                       menuClassName="w-[76px]"
                     />
                   </div>
@@ -1253,72 +2457,50 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
             </div>
           </div>
         </div>
+        )}
 
-        {/* ─── Filter & Balance Status Bar ─── */}
-        <div className={`${styles.filterToolbar} px-3 sm:px-5 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs shrink-0`}>
-          <div className="flex items-center gap-2 min-w-0 w-full sm:w-auto">
-            <span className="hidden md:inline text-[10px] font-bold text-slate-500 font-mono uppercase shrink-0">View Columns:</span>
-            <div className={`${styles.tabGroup} max-w-full`}>
-              {([
-                { id: 'ALL', label: `All Companies (${linkedCompanyColumns.length})` },
-                { id: 'SELECTED_ONLY', label: `Selected (${activeCompanyKeys.size})` },
-                { id: 'ASR_ONLY', label: `ASR (${linkedCompanyColumns.filter((column) => !column.isOutside).length})` },
-                { id: 'OUTSIDE_ONLY', label: `Outside (${linkedCompanyColumns.filter((column) => column.isOutside).length})` },
-              ] as const).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setCategoryFilter(tab.id)}
-                  className={`${styles.tabBtn} font-mono cursor-pointer ${
-                    categoryFilter === tab.id ? styles.tabBtnActive : ''
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
+        {/* ─── Collapsible Client Profile, Banking & KYC Panel (Identity & Contact · Bank Account & UPI · KYC & Notes) ─── */}
+        {isClientProfileOpen && linkedCustomer && (
+          <div className="px-3.5 sm:px-5 py-3 border-b border-slate-300/40 animate-in fade-in duration-150">
+            <ClientProfilePanel
+              customer={linkedCustomer}
+              onUpdated={(updated) => {
+                setCustomerName(updated.name);
+                if (updated.place) setPlace(updated.place);
+                setCustomerClosingBalance(Number(updated.closingBalance || 0));
+              }}
+            />
           </div>
+        )}
 
-          <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0 w-full sm:w-auto">
-            {isTotalEqualCapital && !hasAnyMismatches ? (
-              <span className="px-2.5 py-1 rounded-md bg-emerald-100 text-emerald-800 font-mono text-[11px] font-bold border border-emerald-300 flex items-center gap-1 shadow-2xs">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" /> Balanced
-              </span>
-            ) : (
-              <span className="px-2.5 py-1 rounded-md bg-rose-100 text-rose-800 font-mono text-[11px] font-bold border border-rose-300 flex items-center gap-1 shadow-2xs">
-                <AlertTriangle className="w-3.5 h-3.5 text-rose-700" /> Capital Mismatch
-              </span>
-            )}
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setIsDesktopDetailsOpen((prev) => !prev)}
-                className={`${styles.detailsToggleBtn} hidden sm:inline-flex items-center gap-1 font-mono cursor-pointer`}
-                title={isDesktopDetailsOpen ? 'Collapse loan details to view more EMIs' : 'Expand loan details'}
-              >
-                {isDesktopDetailsOpen ? '▲ Hide Loan Info' : '▼ Show Loan Info'}
-              </button>
-              <span className="lg:hidden text-[10px] font-mono text-slate-400">← Swipe grid →</span>
-              <span className="text-[11px] font-mono text-slate-500 font-bold">{rows.length} {rows.length === 1 ? 'Row' : 'Rows'}</span>
-            </div>
-          </div>
-        </div>
-
-        {/* ─── Excel Main Data Grid Table (Zero Horizontal Scroll on Desktop; Scrollable on Narrow Viewports) ─── */}
-        <div className={styles.sheetScroller}>
+        {/* ─── Excel Main Data Grid Table (Responsive Table Format on Both Mobile & Desktop) ─── */}
+        <div className={`${styles.sheetScroller} block`}>
           <table className={`${styles.sheetTable} ${visibleCompanyColumns.length <= 3 ? styles.sheetTableFit : ''}`}>
             {/* Table Header */}
-            <thead className="font-mono sticky top-0 z-20 shadow-2xs">
+            <thead className="font-mono shadow-2xs">
               <tr className={styles.sheetTheadRow}>
-                <th className={`${styles.sheetTh} ${styles.sheetStickySeqTh} w-[36px] text-center`}>#</th>
-                <th className={`${styles.sheetTh} w-[124px]`}>Due Date</th>
-                <th className={`${styles.sheetTh} w-[80px]`}>Place</th>
-                <th className={`${styles.sheetTh} w-[68px]`}>Dep Name</th>
-                <th className={`${styles.sheetTh} ${styles.colAmountTh} w-[104px] text-right font-bold`}>Amount Due (₹)</th>
-                <th className={`${styles.sheetTh} w-[92px] text-center`}>Status</th>
-                <th className={`${styles.sheetTh} w-[124px]`}>Recd Date</th>
-                <th className={`${styles.sheetTh} w-[112px]`}>Payment Through</th>
-                <th className={`${styles.sheetTh} w-[124px]`}>Payment Date</th>
+                <th className={`${styles.sheetTh} ${styles.sheetStickySeqTh} w-[56px] text-center`}>
+                  <div className="inline-flex items-center justify-center gap-1">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all EMI rows"
+                      checked={allRowsSelected}
+                      onChange={toggleSelectAllRows}
+                      className={styles.rowCheckbox}
+                    />
+                    <span>#</span>
+                  </div>
+                </th>
+                <th className={`${styles.sheetTh} w-[112px]`}>Due Date</th>
+                <th className={`${styles.sheetTh} w-[78px]`}>Place</th>
+                <th className={`${styles.sheetTh} ${styles.colAmountTh} w-[74px] text-right font-bold`}>Due (₹)</th>
+                <th className={`${styles.sheetTh} ${styles.colPaidTh} w-[74px] text-right font-bold`}>Paid (₹)</th>
+                <th className={`${styles.sheetTh} ${styles.colBalanceTh} w-[84px] text-right font-bold`}>Balance (₹)</th>
+                <th className={`${styles.sheetTh} ${styles.colAddPayTh} w-[68px] text-right font-bold`} title="Enter a new part-payment amount, then select Date & Mode">+ Add Pay</th>
+                <th className={`${styles.sheetTh} w-[96px] text-center`}>Status</th>
+                <th className={`${styles.sheetTh} w-[112px]`}>Recd Date</th>
+                <th className={`${styles.sheetTh} w-[108px]`}>Mode</th>
+                <th className={`${styles.sheetTh} w-[112px]`}>Pay Date</th>
 
                 {/* Dynamic Funding Company Headers */}
                 {visibleCompanyColumns.map((col) => {
@@ -1342,26 +2524,54 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                   );
                 })}
 
-                <th className={`${styles.sheetTh} w-[88px]`}>Remarks</th>
-                <th className={`${styles.sheetTh} w-[76px] text-center`}>Action</th>
+                <th className={`${styles.sheetTh} w-[112px]`}>Follow-Up Date</th>
+                <th className={`${styles.sheetTh} w-[56px] text-center`}>Action</th>
               </tr>
             </thead>
 
             {/* Table Body */}
             <tbody className="font-mono text-xs">
               {rows.map((row, idx) => {
-                const validation = rowMismatches[idx] || { isMismatch: false };
+                const validation = rowMismatches[idx] || { isMismatch: false, isOverPaidMismatch: false, overPaidDiff: 0 };
                 const isRowPaid = isStatusPaid(row.status);
-                const isOverCapital = (Number(row.amountDue) || 0) > capitalAmount;
+                const isRowPartial = isPartialStatus(row.status);
+                const isRowSelected = selectedRowSeqs.has(row.seqNo);
+                const isPaymentsExpanded = expandedPaymentSeqs.has(row.seqNo);
+                const rawRowPaid = Math.max(0, Number(row.paidAmount) || 0);
+                const isOverPaidMismatch = Boolean(validation.isOverPaidMismatch);
+                const effectivePaid = isOverPaidMismatch
+                  ? rawRowPaid
+                  : getInstallmentPaidAmount({
+                      status: row.status,
+                      amountDue: row.amountDue,
+                      paidAmount: row.paidAmount,
+                    });
+                const rowBalanceDue = Math.max(0, (Number(row.amountDue) || 0) - effectivePaid);
+                const rowPayments = row.payments || [];
+                const qDraft = quickPayDrafts[row.seqNo] || { amount: 0, recdDate: '', paymentThrough: '', chqNo: '', remarks: '' };
+                const canExpandPayments = isRowPartial || rowPayments.length > 0 || (Number(qDraft.amount) || 0) > 0;
+                const rowHasPayment = effectivePaid > 0 || isRowPartial || isRowPaid;
+                const isRecdDateMissing = rowHasPayment && !row.recdDate?.trim();
+                const isModeMissing = rowHasPayment && !row.paymentThrough?.trim();
+                const isChequeMissing = row.paymentThrough?.trim().toUpperCase() === 'CHEQUE' && !row.chqNo?.trim();
+                const totalTableColSpan = 13 + visibleCompanyColumns.length;
 
                 return (
+                  <React.Fragment key={row.id || row.seqNo}>
                   <tr
-                    key={row.id || row.seqNo}
-                    className={`transition-colors ${
-                      isOverCapital
-                        ? 'bg-rose-100/90'
+                    onClick={() => {
+                      if (canExpandPayments) toggleExpandPayments(row.seqNo);
+                    }}
+                    title={canExpandPayments ? `Click row to ${isPaymentsExpanded ? 'hide' : 'view / edit'} part-payments for EMI #${row.seqNo}` : undefined}
+                    className={`transition-colors ${canExpandPayments ? 'cursor-pointer' : ''} ${
+                      isRowSelected
+                        ? styles.sheetRowSelected
+                        : isOverPaidMismatch
+                        ? 'bg-rose-50/80 dark:bg-rose-950/30'
                         : isRowPaid
                         ? 'bg-emerald-100/90 hover:bg-emerald-200/80 font-bold'
+                        : isRowPartial
+                        ? styles.sheetRowPartial
                         : validation.isMismatch
                         ? 'bg-rose-50/60'
                         : idx % 2 === 0
@@ -1369,15 +2579,33 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                         : 'bg-[#FAF9F6]'
                     } hover:bg-amber-50/40`}
                   >
-                    {/* S.No */}
+                    {/* Tick Box + S.No + Expand Chevron ONLY for Partial / Recorded Payments */}
                     <td className={`${styles.sheetTd} p-0 text-center font-bold sticky left-0 z-10 ${
                       isRowPaid ? 'bg-emerald-200/90 text-emerald-950 font-black' : 'bg-[#F4F1EA] text-slate-500'
                     }`}>
-                      <div className="py-2">{row.seqNo}</div>
+                      <div className="py-1.5 px-1 flex items-center justify-center gap-0.5 whitespace-nowrap">
+                        <input
+                          type="checkbox"
+                          aria-label={`Select row ${row.seqNo}`}
+                          checked={isRowSelected}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={() => toggleSelectRow(row.seqNo)}
+                          className={styles.rowCheckbox}
+                        />
+                        <span className="text-[11px] tabular-nums">{row.seqNo}</span>
+                        {canExpandPayments && (
+                          <span className={styles.rowExpandChevron} title={`${rowPayments.length} Payments`}>
+                            {isPaymentsExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                          </span>
+                        )}
+                      </div>
                     </td>
 
                     {/* Due Date with Custom DatePicker */}
-                    <td className={`${styles.sheetTd} ${styles.sheetDateCell} p-1 ${isRowPaid ? 'bg-emerald-100/90' : ''}`}>
+                    <td
+                      onClick={(e) => e.stopPropagation()}
+                      className={`${styles.sheetTd} ${styles.sheetDateCell} p-1 ${isRowPaid ? 'bg-emerald-100/90' : ''}`}
+                    >
                       <DatePicker
                         value={row.dueDate}
                         onChange={(d) => handleCellChange(idx, 'dueDate', d)}
@@ -1397,96 +2625,185 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                         onEnter={() => focusNextGridCell(`${idx}:place`)}
                         onNavigate={(direction) => navigateGridCell(`${idx}:place`, direction)}
                         registerRef={registerGridCell(`${idx}:place`)}
-                        className={`w-full h-full px-2.5 py-2.5 bg-transparent focus:bg-white focus:outline-2 focus:outline-[#701A35] uppercase ${
-                          isRowPaid ? 'text-emerald-950 font-bold' : 'text-slate-800'
-                        }`}
-                      />
-                    </td>
-
-                    {/* Dep Name */}
-                    <td className={`${styles.sheetTd} p-0 ${isRowPaid ? 'bg-emerald-100/90' : ''}`}>
-                      <FastGridCellInput
-                        value={row.depName}
-                        onCommit={(value) => handleCellChange(idx, 'depName', String(value))}
-                        onEnter={() => focusNextGridCell(`${idx}:depName`)}
-                        onNavigate={(direction) => navigateGridCell(`${idx}:depName`, direction)}
-                        registerRef={registerGridCell(`${idx}:depName`)}
-                        placeholder="DEP"
-                        className={`w-full h-full px-2.5 py-2.5 bg-transparent focus:bg-white focus:outline-2 focus:outline-[#701A35] uppercase ${
-                          isRowPaid ? 'text-emerald-950 font-black' : 'font-bold text-slate-800'
+                        className={`${styles.gridCellInput} px-2 py-1.5 text-[11px] uppercase ${
+                          isRowPaid ? 'text-emerald-950 font-bold' : ''
                         }`}
                       />
                     </td>
 
                     {/* Amount Due */}
-                    <td className={`${styles.sheetTd} p-0 transition-colors ${
-                      isOverCapital
-                        ? 'bg-rose-200 text-rose-950 font-black'
-                        : isRowPaid
-                        ? 'bg-emerald-200/90 text-emerald-950 font-black'
-                        : 'bg-amber-50/50'
-                    }`}>
+                    <td
+                      title={formatAmountWordsTooltip(row.amountDue, 'Amount Due')}
+                      className={`${styles.sheetTd} p-0 transition-colors ${
+                        isRowPaid
+                          ? 'bg-emerald-200/90 text-emerald-950 font-black'
+                          : 'bg-amber-50/40'
+                      }`}
+                    >
                       <FastGridCellInput
                         value={row.amountDue}
                         numeric
+                        title={formatAmountWordsTooltip(row.amountDue, 'Amount Due')}
+                        onLiveDraft={(val) => liveEditsRef.current.set(`${idx}:amountDue`, { rowIdx: idx, field: 'amountDue', val })}
                         onCommit={(value) => handleCellChange(idx, 'amountDue', Number(value) || 0)}
                         onEnter={() => focusNextGridCell(`${idx}:amountDue`)}
                         onNavigate={(direction) => navigateGridCell(`${idx}:amountDue`, direction)}
                         registerRef={registerGridCell(`${idx}:amountDue`)}
-                        className={`w-full h-full px-2.5 py-2 text-right bg-transparent focus:bg-white focus:outline-2 ${
-                          isOverCapital
-                            ? 'text-rose-900 font-black focus:outline-rose-600'
-                            : isRowPaid
-                            ? 'text-emerald-950 font-black focus:outline-emerald-600'
-                            : 'text-slate-900 font-bold focus:outline-amber-600'
+                        className={`${styles.gridCellInput} px-2 py-2 text-right font-bold ${
+                          isRowPaid ? 'text-emerald-950 font-black' : ''
                         }`}
                       />
                     </td>
 
-                    {/* Status Dropdown */}
-                    <td className={`${styles.sheetTd} p-0.5 text-center ${isRowPaid ? 'bg-emerald-100/90' : ''}`}>
+                    {/* Total Paid Amount (₹) */}
+                    <td
+                      title={formatAmountWordsTooltip(effectivePaid, 'Total Paid')}
+                      className={`${styles.sheetTd} p-0 transition-colors ${
+                        isRowPaid ? 'bg-emerald-200/80 text-emerald-950 font-black' : styles.paidCellTd
+                      }`}
+                    >
+                      <FastGridCellInput
+                        value={effectivePaid}
+                        numeric
+                        placeholder="0"
+                        title={formatAmountWordsTooltip(effectivePaid, 'Total Paid')}
+                        onLiveDraft={(val) => liveEditsRef.current.set(`${idx}:paidAmount`, { rowIdx: idx, field: 'paidAmount', val })}
+                        onCommit={(value) => handleCellChange(idx, 'paidAmount', Number(value) || 0)}
+                        onEnter={() => focusNextGridCell(`${idx}:paidAmount`)}
+                        onNavigate={(direction) => navigateGridCell(`${idx}:paidAmount`, direction)}
+                        registerRef={registerGridCell(`${idx}:paidAmount`)}
+                        className={`${styles.gridCellInput} px-2 py-2 text-right font-bold ${
+                          isRowPaid ? 'text-emerald-950 font-black' : ''
+                        }`}
+                      />
+                    </td>
+
+                    {/* Dedicated Balance Due (₹) Column */}
+                    <td
+                      title={
+                        isOverPaidMismatch
+                          ? `Amount Mismatch: Paid exceeds Due by ₹${(effectivePaid - Number(row.amountDue)).toLocaleString('en-IN')}`
+                          : rowBalanceDue > 0
+                          ? formatAmountWordsTooltip(rowBalanceDue, 'Balance Due')
+                          : 'Settled (Zero Balance)'
+                      }
+                      className={`${styles.sheetTd} px-2 py-2 text-right font-extrabold tabular-nums whitespace-nowrap ${
+                        isOverPaidMismatch
+                          ? 'bg-rose-500/20 text-rose-700 dark:text-rose-300'
+                          : rowBalanceDue === 0
+                          ? styles.balanceClearedCell
+                          : styles.balanceDueCell
+                      }`}
+                    >
+                      {isOverPaidMismatch
+                        ? `Mismatch`
+                        : rowBalanceDue === 0
+                        ? '₹0 ✓'
+                        : `₹${rowBalanceDue.toLocaleString('en-IN')}`}
+                    </td>
+
+                    {/* + Add Pay (₹) — Adds incremental part-payment onto Paid (₹) */}
+                    <td
+                      className={`${styles.sheetTd} p-0 transition-colors ${
+                        isRowPaid ? 'bg-emerald-100/60 text-emerald-700' : styles.addPayCellTd
+                      }`}
+                    >
+                      {isRowPaid ? (
+                        <div className="px-1.5 py-2 text-center text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300 select-none">
+                          Settled
+                        </div>
+                      ) : (
+                        <FastGridCellInput
+                          value={row.addPayAmount}
+                          numeric
+                          placeholder={qDraft.amount > 0 ? `₹${qDraft.amount.toLocaleString('en-IN')}` : isRowPartial ? '+ Add' : ''}
+                          title={qDraft.amount > 0 ? `Select Date & Mode in Breakdown to confirm ₹${qDraft.amount.toLocaleString('en-IN')}` : isRowPartial ? `Add next part-payment (Max ₹${rowBalanceDue.toLocaleString('en-IN')})` : 'Enter amount to open Date & Mode selector'}
+                          onLiveDraft={(val) => liveEditsRef.current.set(`${idx}:addPayAmount`, { rowIdx: idx, field: 'addPayAmount', val })}
+                          onCommit={(value) => handleCellChange(idx, 'addPayAmount', Number(value) || 0)}
+                          onEnter={() => focusNextGridCell(`${idx}:addPayAmount`)}
+                          onNavigate={(direction) => navigateGridCell(`${idx}:addPayAmount`, direction)}
+                          registerRef={registerGridCell(`${idx}:addPayAmount`)}
+                          className={`${styles.gridCellInput} px-2 py-2 text-right font-bold`}
+                        />
+                      )}
+                    </td>
+
+                    {/* Status Dropdown (Zero Truncation, Clean Aligned Trigger) */}
+                    <td
+                      onClick={(e) => e.stopPropagation()}
+                      className={`${styles.sheetTd} ${styles.sheetSelectCell} p-1 ${isRowPaid ? 'bg-emerald-100/90' : ''}`}
+                    >
                       <CustomSelect
                         value={normalizeStatus(row.status)}
                         options={ROW_STATUS_OPTIONS}
                         onChange={(val) => handleCellChange(idx, 'status', val)}
                         size="sm"
-                        buttonClassName={`border-none bg-transparent hover:bg-white/80 focus:bg-white text-xs ${
-                          isRowPaid ? 'text-emerald-950 font-black' : 'text-amber-900 font-bold'
+                        noTruncate
+                        buttonClassName={`min-h-[1.78rem] w-full rounded-md border-slate-300 bg-white px-2 text-xs whitespace-nowrap leading-tight ${
+                          isRowPaid
+                            ? 'text-emerald-950 font-black'
+                            : isRowPartial
+                            ? 'text-sky-700 font-bold'
+                            : 'text-amber-900 font-bold'
                         }`}
-                        menuClassName="w-32"
+                        menuClassName="w-36"
                       />
                     </td>
 
-                    {/* Recd Date */}
-                    <td className={`${styles.sheetTd} ${styles.sheetDateCell} p-1 ${isRowPaid ? 'bg-emerald-100/90' : ''}`}>
+                    {/* Recd Date (Mandatory when Paid / Partial) */}
+                    <td
+                      onClick={(e) => e.stopPropagation()}
+                      title={isRecdDateMissing ? 'Received Date is required when a payment is entered' : undefined}
+                      className={`${styles.sheetTd} ${styles.sheetDateCell} ${isRecdDateMissing ? styles.dateRequiredWarn : ''} p-1 ${isRowPaid ? 'bg-emerald-100/90' : ''}`}
+                    >
                       <DatePicker
                         value={row.recdDate}
                         onChange={(d) => handleCellChange(idx, 'recdDate', d)}
                         theme={theme}
                         size="sm"
                         compact={true}
-                        placeholder="—"
+                        placeholder={isRecdDateMissing ? 'Date *' : '—'}
                         className="w-full"
                         buttonClassName={`w-full text-xs ${isRowPaid ? 'bg-emerald-50/90 text-emerald-950 font-bold border-emerald-300' : ''}`}
                       />
                     </td>
 
-                    {/* Payment Through */}
-                    <td className={`${styles.sheetTd} ${styles.sheetSelectCell} p-1 ${isRowPaid ? 'bg-emerald-100/90' : ''}`}>
-                      <CustomSelect
-                        value={row.paymentThrough}
-                        options={paymentThroughOptions}
-                        onChange={(value) => handlePaymentThroughChange(idx, value)}
-                        placeholder="Select"
-                        size="sm"
-                        noTruncate
-                        buttonClassName="h-8 w-full rounded-md border-slate-300 bg-white px-2 text-[11px] text-slate-800"
-                        menuClassName="min-w-[9rem]"
-                      />
+                    {/* Payment Through (+ Inline Cheque No * if CHEQUE selected) */}
+                    <td
+                      onClick={(e) => e.stopPropagation()}
+                      title={isModeMissing ? 'Payment Mode is required' : isChequeMissing ? 'Cheque Number is required' : undefined}
+                      className={`${styles.sheetTd} ${styles.sheetSelectCell} ${isModeMissing ? styles.fieldRequiredWarn : ''} p-1 ${isRowPaid ? 'bg-emerald-100/90' : ''}`}
+                    >
+                      <div className="space-y-1">
+                        <CustomSelect
+                          value={row.paymentThrough}
+                          options={paymentThroughOptions}
+                          onChange={(value) => handlePaymentThroughChange(idx, value)}
+                          placeholder={isModeMissing ? 'Mode *' : 'Select'}
+                          size="sm"
+                          noTruncate
+                          buttonClassName="min-h-8 w-full rounded-md border-slate-300 bg-white px-2 text-[11px] text-slate-800 leading-tight"
+                          menuClassName="min-w-[10rem]"
+                        />
+                        {row.paymentThrough?.trim().toUpperCase() === 'CHEQUE' && (
+                          <div className={`${styles.chequeInputWrap} ${isChequeMissing ? styles.chequeInputWrapWarn : ''}`}>
+                            <span className={styles.chequeInputTag}>Chq</span>
+                            <FastGridCellInput
+                              value={row.chqNo}
+                              placeholder="No *"
+                              onCommit={(v) => handleCellChange(idx, 'chqNo', String(v))}
+                              className={styles.chequeInputField}
+                            />
+                          </div>
+                        )}
+                      </div>
                     </td>
 
                     {/* Payment Date */}
-                    <td className={`${styles.sheetTd} ${styles.sheetDateCell} p-1 ${isRowPaid ? 'bg-emerald-100/90' : ''}`}>
+                    <td
+                      onClick={(e) => e.stopPropagation()}
+                      className={`${styles.sheetTd} ${styles.sheetDateCell} p-1 ${isRowPaid ? 'bg-emerald-100/90' : ''}`}
+                    >
                       <DatePicker
                         value={row.depositDate}
                         onChange={(date) => handleCellChange(idx, 'depositDate', date)}
@@ -1521,10 +2838,13 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                         );
                       }
 
+                      const recvShare = getCompanyShareForPaidAmount(val, row.amountDue, effectivePaid);
+                      const balShare = Math.max(0, val - recvShare);
+
                       return (
                         <td
                           key={col.key}
-                          className={`${styles.sheetTd} p-0 ${
+                          className={`${styles.sheetTd} p-0 align-top ${
                             isRowPaid
                               ? 'bg-emerald-100/90 text-emerald-950 font-bold'
                               : col.isOutside
@@ -1532,43 +2852,93 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                               : 'bg-[#701A35]/5'
                           }`}
                         >
-                          <FastGridCellInput
-                            value={val}
-                            numeric
-                            placeholder="0"
-                            onCommit={(value) => handleCellChange(idx, col.key, Number(value) || 0)}
-                            onEnter={() => focusNextGridCell(`${idx}:${String(col.key)}`)}
-                            onNavigate={(direction) => navigateGridCell(`${idx}:${String(col.key)}`, direction)}
-                            registerRef={registerGridCell(`${idx}:${String(col.key)}`)}
-                            className={`w-full h-full px-2.5 py-2 text-right bg-transparent focus:bg-white focus:outline-2 ${
-                              col.isOutside
-                                ? 'focus:outline-purple-700'
-                                : 'focus:outline-[#701A35]'
-                            } ${
-                              isRowPaid ? 'text-emerald-950 font-bold' : 'text-slate-900 font-semibold'
-                            }`}
-                          />
+                          <div className="flex flex-col">
+                            <FastGridCellInput
+                              value={val}
+                              numeric
+                              placeholder="0"
+                              title={formatAmountWordsTooltip(val, `${col.label} Scheduled`)}
+                              onLiveDraft={(draftVal) => liveEditsRef.current.set(`${idx}:${col.key}`, { rowIdx: idx, field: col.key, val: Number(draftVal) || 0 })}
+                              onCommit={(value) => handleCellChange(idx, col.key, Number(value) || 0)}
+                              onEnter={() => focusNextGridCell(`${idx}:${String(col.key)}`)}
+                              onNavigate={(direction) => navigateGridCell(`${idx}:${String(col.key)}`, direction)}
+                              registerRef={registerGridCell(`${idx}:${String(col.key)}`)}
+                              className={`${styles.gridCellInput} px-2 py-1.5 text-right font-semibold ${
+                                isRowPaid ? 'text-emerald-950 font-bold' : ''
+                              }`}
+                            />
+                            {val > 0 && effectivePaid > 0 && (
+                              <div className={styles.companyExcelSubGrid}>
+                                <span
+                                  title={formatAmountWordsTooltip(recvShare, `${col.label} Received`)}
+                                  className={`${styles.companyExcelLabel} ${styles.companyShareRecv}`}
+                                >
+                                  Recv
+                                </span>
+                                <span
+                                  title={formatAmountWordsTooltip(recvShare, `${col.label} Received`)}
+                                  className={`${styles.companyExcelValue} ${styles.companyShareRecv}`}
+                                >
+                                  ₹{recvShare.toLocaleString('en-IN')}
+                                </span>
+                                {balShare > 0 && (
+                                  <>
+                                    <span
+                                      title={formatAmountWordsTooltip(balShare, `${col.label} Balance`)}
+                                      className={`${styles.companyExcelLabel} ${styles.companyShareBal}`}
+                                    >
+                                      Bal
+                                    </span>
+                                    <span
+                                      title={formatAmountWordsTooltip(balShare, `${col.label} Balance`)}
+                                      className={`${styles.companyExcelValue} ${styles.companyShareBal}`}
+                                    >
+                                      ₹{balShare.toLocaleString('en-IN')}
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+                            )}
+                          </div>
                         </td>
                       );
                     })}
 
-                    {/* Remarks */}
-                    <td className={`${styles.sheetTd} p-0 ${isRowPaid ? 'bg-emerald-100/90' : ''}`}>
-                      <FastGridCellInput
-                        value={row.remarks}
-                        onCommit={(value) => handleCellChange(idx, 'remarks', String(value))}
-                        onEnter={() => focusNextGridCell(`${idx}:remarks`)}
-                        onNavigate={(direction) => navigateGridCell(`${idx}:remarks`, direction)}
-                        registerRef={registerGridCell(`${idx}:remarks`)}
-                        placeholder="Remarks"
-                        className={`w-full h-full px-2.5 py-2 bg-transparent focus:bg-white focus:outline-2 focus:outline-[#701A35] text-xs ${
-                          isRowPaid ? 'text-emerald-950 font-bold placeholder:text-emerald-800/50' : 'text-slate-700 font-sans'
-                        }`}
-                      />
+                    {/* Follow-Up Date (Editable for Pending & Partial EMIs even before payment) */}
+                    <td
+                      onClick={(e) => e.stopPropagation()}
+                      title={
+                        isRowPartial && rowBalanceDue > 0 && !row.followUpDate?.trim()
+                          ? 'Follow-Up Date is required for Partial EMI'
+                          : 'Optional Follow-Up Date for pending / partial collection'
+                      }
+                      className={`${styles.sheetTd} ${styles.sheetDateCell} ${
+                        isRowPartial && rowBalanceDue > 0 && !row.followUpDate?.trim() ? styles.dateRequiredWarn : ''
+                      } p-1 ${isRowPaid ? 'bg-emerald-100/90' : ''}`}
+                    >
+                      {isRowPaid ? (
+                        <div className="px-1.5 py-1.5 text-center text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300 select-none">
+                          Settled
+                        </div>
+                      ) : (
+                        <DatePicker
+                          value={row.followUpDate}
+                          onChange={(d) => handleCellChange(idx, 'followUpDate', d)}
+                          theme={theme}
+                          size="sm"
+                          compact={true}
+                          placeholder={isRowPartial && rowBalanceDue > 0 ? 'Follow-up *' : '—'}
+                          className="w-full"
+                          buttonClassName="w-full text-xs"
+                        />
+                      )}
                     </td>
 
                     {/* Actions */}
-                    <td className={`${styles.sheetTd} px-1.5 py-1 text-center ${isRowPaid ? 'bg-emerald-100/90' : ''}`}>
+                    <td
+                      onClick={(e) => e.stopPropagation()}
+                      className={`${styles.sheetTd} px-1.5 py-1 text-center ${isRowPaid ? 'bg-emerald-100/90' : ''}`}
+                    >
                       <div className="flex items-center justify-center gap-1.5">
                         <button
                           type="button"
@@ -1591,6 +2961,494 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                       </div>
                     </td>
                   </tr>
+                  {canExpandPayments && isPaymentsExpanded && (() => {
+                    const rowCheckedPayments = rowPayments.filter((p) => selectedPaymentIds.has(p.id));
+                    const allRowPaymentsChecked = rowPayments.length > 0 && rowCheckedPayments.length === rowPayments.length;
+                    const activeComps = visibleCompanyColumns.filter(
+                      (c) => activeCompanyKeys.has(c.key) && (Number(row.companyValues[c.key]) || 0) > 0
+                    );
+                    return (
+                    <tr className={styles.receiptDrawerRow}>
+                      {/* Compact tree gutter under # column so breakdown flows cleanly with zero wasted left void */}
+                      <td colSpan={1} className={styles.receiptDrawerIndentCell} />
+                      <td colSpan={totalTableColSpan - 1} className="py-1.5 pr-2 pl-2">
+                        <div className={styles.receiptDrawerCard}>
+                          <div className={styles.receiptDrawerHeader}>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Receipt className="w-4 h-4 text-[#701A35] dark:text-[#EED8A1]" />
+                              <span className="text-xs font-extrabold uppercase tracking-wider text-[#701A35] dark:text-[#EED8A1]">
+                                EMI #{row.seqNo} Part-Payment Breakdown ({rowPayments.length} {rowPayments.length === 1 ? 'Payment' : 'Payments'})
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+                              {rowCheckedPayments.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => requestDeletePaymentEntries(idx, rowCheckedPayments)}
+                                  className={`${styles.bulkBtnDelete} inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-[11px] font-bold cursor-pointer`}
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  <span>Delete Selected ({rowCheckedPayments.length})</span>
+                                </button>
+                              )}
+                              <span
+                                title={formatAmountWordsTooltip(Number(row.amountDue || 0), 'EMI Due')}
+                                className="px-2 py-0.5 rounded bg-slate-500/15 text-slate-700 dark:text-slate-200"
+                              >
+                                EMI Due: ₹{Number(row.amountDue || 0).toLocaleString('en-IN')}
+                              </span>
+                              <span
+                                title={formatAmountWordsTooltip(effectivePaid, 'Total Paid')}
+                                className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                              >
+                                Paid: ₹{effectivePaid.toLocaleString('en-IN')}
+                              </span>
+                              <span
+                                title={rowBalanceDue > 0 ? formatAmountWordsTooltip(rowBalanceDue, 'Balance Due') : 'Settled'}
+                                className={`px-2 py-0.5 rounded ${
+                                rowBalanceDue === 0
+                                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                  : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                              }`}>
+                                Balance Due: ₹{rowBalanceDue.toLocaleString('en-IN')}
+                              </span>
+                              {(isRowPartial || Boolean(row.followUpDate)) && rowBalanceDue > 0 && (
+                                <span
+                                  title={row.followUpDate ? `Scheduled Follow-Up Date: ${row.followUpDate}` : 'Follow-Up Date not set yet'}
+                                  className={`${styles.receiptDrawerFollowUpBadge} ${!row.followUpDate?.trim() ? styles.receiptDrawerFollowUpBadgeMissing : ''}`}
+                                >
+                                  Follow-Up: {row.followUpDate?.trim() || 'Required'}
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => toggleExpandPayments(row.seqNo)}
+                                className="p-1 rounded-md hover:bg-slate-500/20 text-slate-500 dark:text-slate-300 cursor-pointer"
+                                title="Collapse breakdown"
+                                aria-label="Collapse part-payment breakdown"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          {rowPayments.length > 0 && (
+                          <div className={styles.receiptSubTableWrap}>
+                            <table className={styles.receiptSubTable}>
+                              <thead>
+                                <tr>
+                                  <th className="w-9 text-center">
+                                    <input
+                                      type="checkbox"
+                                      aria-label={`Select all payments in EMI ${row.seqNo}`}
+                                      checked={allRowPaymentsChecked}
+                                      onChange={() => toggleSelectAllRowPayments(rowPayments)}
+                                      className={styles.rowCheckbox}
+                                    />
+                                  </th>
+                                  <th className="w-9 text-center">#</th>
+                                  <th className="w-[122px]">Recd Date</th>
+                                  <th className="text-right">Amount Paid (₹)</th>
+                                  <th className="text-right">Running Paid (₹)</th>
+                                  <th className="text-right">Balance After (₹)</th>
+                                  <th className="w-[100px] text-center">Mode</th>
+                                  <th>Ref / Chq</th>
+                                  {activeComps.map((c) => (
+                                    <th key={c.key} className="text-right">
+                                      {c.label}
+                                    </th>
+                                  ))}
+                                  <th>Remarks</th>
+                                  <th className="w-[74px] text-center">Action</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {(() => {
+                                  let runningPaid = 0;
+                                  return rowPayments.map((p, pIdx) => {
+                                    const isEditingRow =
+                                      editingPaymentDraft?.rowIndex === idx && editingPaymentDraft?.paymentId === p.id;
+                                    const pAmt = isEditingRow ? Number(editingPaymentDraft.amount) || 0 : Number(p.amount) || 0;
+                                    runningPaid += pAmt;
+                                    const balAfter = Math.max(0, (Number(row.amountDue) || 0) - runningPaid);
+                                    const isPaySelected = selectedPaymentIds.has(p.id);
+                                    const missingPDate = !p.recdDate?.trim();
+
+                                    if (isEditingRow && editingPaymentDraft) {
+                                      const isEditCheque = editingPaymentDraft.paymentThrough.trim().toUpperCase() === 'CHEQUE';
+                                      return (
+                                        <tr key={p.id || pIdx} className={styles.sheetRowSelected}>
+                                          <td className="text-center">
+                                            <input
+                                              type="checkbox"
+                                              checked={isPaySelected}
+                                              onChange={() => togglePaymentSelection(p.id)}
+                                              className={styles.rowCheckbox}
+                                            />
+                                          </td>
+                                          <td className="text-center font-bold">#{pIdx + 1}</td>
+                                          <td className={styles.sheetDateCell}>
+                                            <DatePicker
+                                              value={editingPaymentDraft.recdDate}
+                                              onChange={(d) => setEditingPaymentDraft((prev) => prev ? { ...prev, recdDate: d } : null)}
+                                              theme={theme}
+                                              size="sm"
+                                              compact
+                                              placeholder="Date *"
+                                              className="w-full"
+                                            />
+                                          </td>
+                                          <td>
+                                            <FastGridCellInput
+                                              value={editingPaymentDraft.amount}
+                                              numeric
+                                              onCommit={(v) => setEditingPaymentDraft((prev) => prev ? { ...prev, amount: Number(v) || 0 } : null)}
+                                              className="w-24 h-8 px-2 rounded-md border border-amber-500/50 bg-white dark:bg-slate-900 text-right font-mono font-bold text-xs"
+                                            />
+                                          </td>
+                                          <td className="text-right font-bold tabular-nums whitespace-nowrap">
+                                            ₹{runningPaid.toLocaleString('en-IN')}
+                                          </td>
+                                          <td className="text-right font-extrabold tabular-nums whitespace-nowrap text-amber-600 dark:text-amber-300">
+                                            ₹{balAfter.toLocaleString('en-IN')}
+                                          </td>
+                                          <td className={styles.sheetSelectCell}>
+                                            <CustomSelect
+                                              value={editingPaymentDraft.paymentThrough}
+                                              options={paymentThroughOptions}
+                                              onChange={(v) => setEditingPaymentDraft((prev) => prev ? { ...prev, paymentThrough: v } : null)}
+                                              placeholder="Mode *"
+                                              size="sm"
+                                              noTruncate
+                                              buttonClassName="h-8 w-full rounded-md border-slate-300 bg-white px-2 text-[11px] text-slate-800 whitespace-nowrap"
+                                              menuClassName="min-w-[9rem]"
+                                            />
+                                          </td>
+                                          <td>
+                                            <input
+                                              type="text"
+                                              value={editingPaymentDraft.chqNo}
+                                              onChange={(e) => setEditingPaymentDraft((prev) => prev ? { ...prev, chqNo: e.target.value } : null)}
+                                              placeholder={isEditCheque ? 'Chq No *' : 'Ref'}
+                                              className={`w-24 h-8 px-2 rounded-md border text-xs bg-white dark:bg-slate-900 ${
+                                                isEditCheque && !editingPaymentDraft.chqNo.trim()
+                                                  ? styles.fieldRequiredWarnInput
+                                                  : 'border-slate-400/40'
+                                              }`}
+                                            />
+                                          </td>
+                                          {activeComps.map((c) => {
+                                            const cDue = Number(row.companyValues[c.key]) || 0;
+                                            const cPay = getCompanyShareForPaidAmount(cDue, row.amountDue, pAmt);
+                                            return (
+                                              <td key={c.key} className="text-right font-semibold tabular-nums whitespace-nowrap">
+                                                ₹{cPay.toLocaleString('en-IN')}
+                                              </td>
+                                            );
+                                          })}
+                                          <td>
+                                            <input
+                                              type="text"
+                                              value={editingPaymentDraft.remarks}
+                                              onChange={(e) => setEditingPaymentDraft((prev) => prev ? { ...prev, remarks: e.target.value } : null)}
+                                              placeholder="Notes"
+                                              className="w-24 h-8 px-2 rounded-md border border-slate-400/40 text-xs bg-white dark:bg-slate-900"
+                                            />
+                                          </td>
+                                          <td className="text-center">
+                                            <div className="inline-flex items-center gap-1">
+                                              <button
+                                                type="button"
+                                                onClick={saveEditPaymentEntry}
+                                                className={`${styles.sheetRowBtn} bg-emerald-600 text-white border-emerald-500 cursor-pointer`}
+                                                title="Save changes"
+                                              >
+                                                <Check className="w-3.5 h-3.5" />
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={() => setEditingPaymentDraft(null)}
+                                                className={`${styles.sheetRowBtn} cursor-pointer`}
+                                                title="Cancel edit"
+                                              >
+                                                <X className="w-3.5 h-3.5" />
+                                              </button>
+                                            </div>
+                                          </td>
+                                        </tr>
+                                      );
+                                    }
+
+                                    return (
+                                      <tr key={p.id || pIdx} className={isPaySelected ? styles.sheetRowSelected : ''}>
+                                        <td className="text-center">
+                                          <input
+                                            type="checkbox"
+                                            aria-label={`Select payment #${pIdx + 1}`}
+                                            checked={isPaySelected}
+                                            onChange={() => togglePaymentSelection(p.id)}
+                                            className={styles.rowCheckbox}
+                                          />
+                                        </td>
+                                        <td className="text-center font-bold text-slate-500 dark:text-slate-400">
+                                          #{pIdx + 1}
+                                        </td>
+                                        <td className={`${styles.sheetDateCell} ${missingPDate ? styles.dateRequiredWarn : ''}`}>
+                                          <DatePicker
+                                            value={p.recdDate}
+                                            onChange={(d) => handleUpdatePaymentDate(idx, p.id, d)}
+                                            theme={theme}
+                                            size="sm"
+                                            compact
+                                            placeholder="Date *"
+                                            className="w-full"
+                                          />
+                                        </td>
+                                        <td
+                                          title={formatAmountWordsTooltip(pAmt, `Payment #${pIdx + 1}`)}
+                                          className="text-right font-extrabold text-emerald-700 dark:text-emerald-300 tabular-nums whitespace-nowrap"
+                                        >
+                                          ₹{pAmt.toLocaleString('en-IN')}
+                                        </td>
+                                        <td
+                                          title={formatAmountWordsTooltip(runningPaid, 'Running Paid')}
+                                          className="text-right font-bold tabular-nums whitespace-nowrap"
+                                        >
+                                          ₹{runningPaid.toLocaleString('en-IN')}
+                                        </td>
+                                        <td
+                                          title={balAfter > 0 ? formatAmountWordsTooltip(balAfter, 'Balance After Payment') : 'Settled'}
+                                          className={`text-right font-extrabold tabular-nums whitespace-nowrap ${
+                                            balAfter === 0 ? 'text-emerald-600 dark:text-emerald-300' : 'text-amber-600 dark:text-amber-300'
+                                          }`}
+                                        >
+                                          ₹{balAfter.toLocaleString('en-IN')}
+                                        </td>
+                                        <td className="text-center">
+                                          {p.paymentThrough ? (
+                                            <span className="inline-flex items-center justify-center px-2 py-0.5 rounded bg-slate-500/15 text-slate-800 dark:text-slate-200 border border-slate-500/20 font-bold text-[10px] uppercase whitespace-nowrap">
+                                              {p.paymentThrough}
+                                            </span>
+                                          ) : '—'}
+                                        </td>
+                                        <td className="whitespace-nowrap">{p.chqNo || '—'}</td>
+                                        {activeComps.map((c) => {
+                                          const cDue = Number(row.companyValues[c.key]) || 0;
+                                          const cPay = getCompanyShareForPaidAmount(cDue, row.amountDue, pAmt);
+                                          return (
+                                            <td
+                                              key={c.key}
+                                              title={formatAmountWordsTooltip(cPay, `${c.label} Share`)}
+                                              className="text-right font-semibold text-slate-700 dark:text-slate-200 tabular-nums whitespace-nowrap"
+                                            >
+                                              ₹{cPay.toLocaleString('en-IN')}
+                                            </td>
+                                          );
+                                        })}
+                                        <td className="max-w-[160px] break-words">{p.remarks || '—'}</td>
+                                        <td className="text-center">
+                                          <div className="inline-flex items-center justify-center gap-1">
+                                            <button
+                                              type="button"
+                                              onClick={() => startEditPaymentEntry(idx, p)}
+                                              className={`${styles.sheetRowBtn} ${styles.sheetRowBtnEdit} cursor-pointer`}
+                                              title="Edit this payment entry"
+                                              aria-label={`Edit payment ${pIdx + 1}`}
+                                            >
+                                              <Pencil className="w-3 h-3" />
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => requestDeletePaymentEntries(idx, [p])}
+                                              className={`${styles.sheetRowBtn} ${styles.sheetRowBtnDelete} cursor-pointer`}
+                                              title="Delete this payment entry (asks confirmation)"
+                                              aria-label={`Remove payment ${pIdx + 1}`}
+                                            >
+                                              <Trash2 className="w-3 h-3" />
+                                            </button>
+                                          </div>
+                                        </td>
+                                      </tr>
+                                    );
+                                  });
+                                })()}
+                              </tbody>
+                              <tfoot>
+                                <tr className={styles.receiptSubTableFoot}>
+                                  <td colSpan={3} className="uppercase text-[10px] tracking-wider">
+                                    Total ({rowPayments.length} {rowPayments.length === 1 ? 'Payment' : 'Payments'})
+                                  </td>
+                                  <td
+                                    title={formatAmountWordsTooltip(effectivePaid, 'Total Paid')}
+                                    className="text-right text-emerald-700 dark:text-emerald-300 tabular-nums whitespace-nowrap"
+                                  >
+                                    ₹{effectivePaid.toLocaleString('en-IN')}
+                                  </td>
+                                  <td className="text-right opacity-45">—</td>
+                                  <td
+                                    title={rowBalanceDue > 0 ? formatAmountWordsTooltip(rowBalanceDue, 'Balance Due') : 'Settled'}
+                                    className={`text-right tabular-nums whitespace-nowrap ${
+                                    rowBalanceDue === 0 ? 'text-emerald-600 dark:text-emerald-300' : 'text-rose-600 dark:text-rose-300'
+                                  }`}>
+                                    ₹{rowBalanceDue.toLocaleString('en-IN')}
+                                  </td>
+                                  <td colSpan={2} />
+                                  {activeComps.map((c) => {
+                                    const cDue = Number(row.companyValues[c.key]) || 0;
+                                    const cTotalPaid = getCompanyShareForPaidAmount(cDue, row.amountDue, effectivePaid);
+                                    return (
+                                      <td
+                                        key={c.key}
+                                        title={formatAmountWordsTooltip(cTotalPaid, `${c.label} Total Paid`)}
+                                        className="text-right text-emerald-700 dark:text-emerald-300 tabular-nums whitespace-nowrap"
+                                      >
+                                        ₹{cTotalPaid.toLocaleString('en-IN')}
+                                      </td>
+                                    );
+                                  })}
+                                  <td colSpan={2} />
+                                </tr>
+                              </tfoot>
+                            </table>
+                          </div>
+                          )}
+
+                          {rowBalanceDue > 0 && (
+                            <div className={styles.quickAddPayBar}>
+                              <div className="w-[132px] shrink-0">
+                                <span className="block text-[9.5px] font-extrabold uppercase text-[#701A35] dark:text-[#EED8A1] mb-1">
+                                  Add Payment (₹)
+                                </span>
+                                <FastGridCellInput
+                                  value={qDraft.amount}
+                                  numeric
+                                  placeholder="Enter amount"
+                                  title={`Remaining balance: ₹${rowBalanceDue.toLocaleString('en-IN')} (${numberToIndianWords(rowBalanceDue)})`}
+                                  onCommit={(v) => setQuickPayDrafts((prev) => ({
+                                    ...prev,
+                                    [row.seqNo]: { ...qDraft, amount: Number(v) || 0 },
+                                  }))}
+                                  className="w-full h-8 px-2.5 rounded-md border border-[#701A35]/35 dark:border-[#EED8A1]/30 bg-white dark:bg-slate-900 text-right font-mono font-bold text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#C5A059]"
+                                />
+                              </div>
+                              <div className={`${styles.sheetDateCell} w-[130px] shrink-0`}>
+                                <span className="block text-[9.5px] font-extrabold uppercase opacity-75 mb-1">
+                                  Recd Date *
+                                </span>
+                                <DatePicker
+                                  value={qDraft.recdDate}
+                                  onChange={(d) => setQuickPayDrafts((prev) => ({
+                                    ...prev,
+                                    [row.seqNo]: { ...qDraft, recdDate: d },
+                                  }))}
+                                  theme={theme}
+                                  size="sm"
+                                  compact
+                                  placeholder="Select date"
+                                  className="w-full"
+                                  buttonClassName="h-8 w-full text-xs"
+                                />
+                              </div>
+                              <div className={`${styles.sheetSelectCell} w-[124px] shrink-0`}>
+                                <span className="block text-[9.5px] font-extrabold uppercase opacity-75 mb-1">
+                                  Payment Mode *
+                                </span>
+                                <CustomSelect
+                                  value={qDraft.paymentThrough}
+                                  options={paymentThroughOptions}
+                                  onChange={(v) => setQuickPayDrafts((prev) => ({
+                                    ...prev,
+                                    [row.seqNo]: { ...qDraft, paymentThrough: v, chqNo: v.toUpperCase() === 'CHEQUE' ? qDraft.chqNo : '' },
+                                  }))}
+                                  placeholder="Select"
+                                  size="sm"
+                                  noTruncate
+                                  buttonClassName="h-8 w-full rounded-md border-slate-300 bg-white px-2 text-[11px] text-slate-800 whitespace-nowrap"
+                                  menuClassName="min-w-[9rem]"
+                                />
+                              </div>
+                              {qDraft.paymentThrough?.trim().toUpperCase() === 'CHEQUE' && (
+                                <div className="w-[120px] shrink-0">
+                                  <span className="block text-[9.5px] font-extrabold uppercase text-amber-600 dark:text-amber-300 mb-1">
+                                    Cheque No *
+                                  </span>
+                                  <input
+                                    type="text"
+                                    value={qDraft.chqNo}
+                                    onChange={(e) => setQuickPayDrafts((prev) => ({
+                                      ...prev,
+                                      [row.seqNo]: { ...qDraft, chqNo: e.target.value },
+                                    }))}
+                                    placeholder="Enter Chq #"
+                                    className="w-full h-8 px-2.5 rounded-md border border-amber-500/60 bg-white dark:bg-slate-900 font-mono text-xs"
+                                  />
+                                </div>
+                              )}
+                              {((isRowPartial && rowBalanceDue > 0 && !(qDraft.amount >= rowBalanceDue)) || (qDraft.amount > 0 && qDraft.amount < rowBalanceDue)) && (
+                                <div className={`${styles.sheetDateCell} w-[132px] shrink-0 ${!(isRowPartial ? row.followUpDate : qDraft.followUpDate)?.trim() ? styles.dateRequiredWarn : ''}`}>
+                                  <span className="block text-[9.5px] font-extrabold uppercase text-[#701A35] dark:text-[#EED8A1] mb-1">
+                                    Follow-Up Date *
+                                  </span>
+                                  <DatePicker
+                                    value={isRowPartial ? row.followUpDate : (qDraft.followUpDate || '')}
+                                    onChange={(d) => {
+                                      setQuickPayDrafts((prev) => ({
+                                        ...prev,
+                                        [row.seqNo]: { ...qDraft, followUpDate: d },
+                                      }));
+                                      if (isRowPartial || effectivePaid > 0) {
+                                        handleCellChange(idx, 'followUpDate', d);
+                                      }
+                                    }}
+                                    theme={theme}
+                                    size="sm"
+                                    compact
+                                    placeholder="Follow-up *"
+                                    className="w-full"
+                                    buttonClassName="h-8 w-full text-xs"
+                                  />
+                                </div>
+                              )}
+                              <div className="w-[190px] sm:w-[210px] shrink-0">
+                                <span className="block text-[9.5px] font-extrabold uppercase opacity-75 mb-1">
+                                  Remarks (Optional)
+                                </span>
+                                <input
+                                  type="text"
+                                  value={qDraft.remarks}
+                                  onChange={(e) => setQuickPayDrafts((prev) => ({
+                                    ...prev,
+                                    [row.seqNo]: { ...qDraft, remarks: e.target.value },
+                                  }))}
+                                  placeholder="Ref / notes"
+                                  className="w-full h-8 px-2.5 rounded-md border border-slate-500/35 bg-white dark:bg-slate-900 text-xs focus:outline-none focus:border-[#C5A059]"
+                                />
+                              </div>
+                              <div className="ml-auto flex items-center gap-2.5 shrink-0">
+                                <span
+                                  title={formatAmountWordsTooltip(rowBalanceDue, 'Remaining Due')}
+                                  className="hidden xl:inline-flex items-center px-2.5 py-1 rounded-lg bg-[#C5A059]/10 border border-[#C5A059]/30 text-[10.5px] font-mono font-bold text-[#701A35] dark:text-[#EED8A1]"
+                                >
+                                  Remaining: ₹{rowBalanceDue.toLocaleString('en-IN')}
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={addingPaymentSeq === row.seqNo}
+                                  onClick={() => handleAddQuickPayment(idx)}
+                                  className={`${styles.addPaymentBtn} h-8 px-4 rounded-xl font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-60 disabled:cursor-not-allowed`}
+                                >
+                                  <Plus className="w-3.5 h-3.5 text-amber-200" />
+                                  <span>{addingPaymentSeq === row.seqNo ? 'Saving...' : 'Add Payment'}</span>
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                    );
+                  })()}
+                  </React.Fragment>
                 );
               })}
             </tbody>
@@ -1598,31 +3456,56 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
             {/* ─── Exact Aligned Footer Totals Row ─── */}
             <tfoot className={`${styles.sheetFooter} font-mono text-xs font-bold text-slate-900 shadow-xs`}>
               <tr>
-                <td colSpan={2} className={`${styles.sheetFooterTd} ${styles.sheetFooterSticky} text-left font-extrabold tracking-wide whitespace-nowrap`}>
+                <td colSpan={3} className={`${styles.sheetFooterTd} ${styles.sheetFooterSticky} text-left font-extrabold tracking-wide whitespace-nowrap`}>
                   TOTAL · {rows.length} {rows.length === 1 ? 'EMI' : 'EMIs'}
                 </td>
-                <td className={styles.sheetFooterTd} />
-                <td className={styles.sheetFooterTd} />
-                <td className={`${styles.sheetFooterTd} text-right font-extrabold whitespace-nowrap tabular-nums ${
-                  isTotalEqualCapital ? styles.sheetFooterAmountOk : styles.sheetFooterAmountErr
+                <td
+                  title={formatAmountWordsTooltip(totalLoanAmount, 'Total Scheduled')}
+                  className={`${styles.sheetFooterTd} text-right font-extrabold whitespace-nowrap tabular-nums ${
+                  !validationError ? styles.sheetFooterAmountOk : styles.sheetFooterAmountErr
                 }`}>
                   ₹{totalLoanAmount.toLocaleString('en-IN')}
                 </td>
-                <td className={`${styles.sheetFooterTd} ${styles.sheetFooterPaid} text-center font-bold whitespace-nowrap`}>
-                  {paidRowsCount} Paid
+                <td
+                  title={formatAmountWordsTooltip(totalPaidAmount, 'Total Collected')}
+                  className={`${styles.sheetFooterTd} ${styles.sheetFooterPaid} text-right font-extrabold whitespace-nowrap tabular-nums`}
+                >
+                  ₹{totalPaidAmount.toLocaleString('en-IN')}
+                </td>
+                <td
+                  title={totalPendingAmount > 0 ? formatAmountWordsTooltip(totalPendingAmount, 'Total Balance Due') : 'Fully Settled'}
+                  className={`${styles.sheetFooterTd} text-right font-extrabold whitespace-nowrap tabular-nums ${
+                  totalPendingAmount === 0 ? 'text-emerald-600 dark:text-emerald-300' : 'text-rose-600 dark:text-rose-300'
+                }`}>
+                  ₹{totalPendingAmount.toLocaleString('en-IN')}
+                </td>
+                <td className={`${styles.sheetFooterTd} text-center text-[10px] font-bold text-slate-400 whitespace-nowrap`}>
+                  —
+                </td>
+                <td className={`${styles.sheetFooterTd} ${styles.sheetFooterPaid} text-center font-bold leading-tight`}>
+                  <div>{paidRowsCount} Full</div>
+                  {partialRowsCount > 0 && (
+                    <div className="text-[10px] opacity-90">{partialRowsCount} Partial</div>
+                  )}
                 </td>
                 <td className={styles.sheetFooterTd} />
                 <td className={styles.sheetFooterTd} />
                 <td className={styles.sheetFooterTd} />
 
-                {/* Dynamic Funding Company Column Totals */}
+                {/* Dynamic Funding Company Column Totals (Matched Excel Sub-Grid Format) */}
                 {visibleCompanyColumns.map((col) => {
                   const isSelected = activeCompanyKeys.has(col.key);
                   const sum = companySums[col.key] || 0;
+                  const collectedSum = rows.reduce((acc, r) => {
+                    const cDue = Number(r.companyValues[col.key]) || 0;
+                    const effPaid = getInstallmentPaidAmount({ status: r.status, amountDue: r.amountDue, paidAmount: r.paidAmount });
+                    return acc + getCompanyShareForPaidAmount(cDue, r.amountDue, effPaid);
+                  }, 0);
+                  const balanceSum = Math.max(0, sum - collectedSum);
                   return (
                     <td
                       key={col.key}
-                      className={`${styles.sheetFooterTd} text-right font-bold transition-colors whitespace-nowrap tabular-nums ${
+                      className={`${styles.sheetFooterTd} ${styles.sheetFooterCompanyTd} font-bold transition-colors whitespace-nowrap tabular-nums ${
                         !isSelected
                           ? 'opacity-50'
                           : col.isOutside
@@ -1630,7 +3513,46 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                           : styles.sheetFooterAsr
                       }`}
                     >
-                      {isSelected ? `₹${sum.toLocaleString('en-IN')}` : '—'}
+                      {isSelected ? (
+                        <div className="flex flex-col">
+                          <div
+                            title={formatAmountWordsTooltip(sum, `${col.label} Scheduled Total`)}
+                            className="px-2 py-1.5 text-right font-extrabold"
+                          >
+                            ₹{sum.toLocaleString('en-IN')}
+                          </div>
+                          {totalPaidAmount > 0 && (
+                            <div className={styles.companyExcelSubGrid}>
+                              <span
+                                title={formatAmountWordsTooltip(collectedSum, `${col.label} Received Total`)}
+                                className={`${styles.companyExcelLabel} ${styles.companyShareRecv}`}
+                              >
+                                Recv
+                              </span>
+                              <span
+                                title={formatAmountWordsTooltip(collectedSum, `${col.label} Received Total`)}
+                                className={`${styles.companyExcelValue} ${styles.companyShareRecv}`}
+                              >
+                                ₹{collectedSum.toLocaleString('en-IN')}
+                              </span>
+                              <span
+                                title={balanceSum > 0 ? formatAmountWordsTooltip(balanceSum, `${col.label} Balance Due`) : 'Settled'}
+                                className={`${styles.companyExcelLabel} ${styles.companyShareBal}`}
+                              >
+                                Bal
+                              </span>
+                              <span
+                                title={balanceSum > 0 ? formatAmountWordsTooltip(balanceSum, `${col.label} Balance Due`) : 'Settled'}
+                                className={`${styles.companyExcelValue} ${styles.companyShareBal}`}
+                              >
+                                {balanceSum === 0 ? '₹0 ✓' : `₹${balanceSum.toLocaleString('en-IN')}`}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="px-2 py-2 text-right">—</div>
+                      )}
                     </td>
                   );
                 })}
@@ -1645,6 +3567,255 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
         </div>
         </div>
       </div>
+
+      {/* ─── Payment Deletion Confirmation Dialog (Executive ASR Theme) ─── */}
+      {pendingDeletePayments && (() => {
+        const removingAmt = pendingDeletePayments.payments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+        const newPaid = Math.max(0, pendingDeletePayments.currentPaid - removingAmt);
+        const newBal = Math.max(0, pendingDeletePayments.amountDue - newPaid);
+        const count = pendingDeletePayments.payments.length;
+        return (
+          <div
+            className={styles.confirmBackdrop}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-payment-title"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setPendingDeletePayments(null);
+            }}
+          >
+            <div className={styles.confirmDialog}>
+              <div className={styles.confirmDialogHeader}>
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className={styles.confirmIconBadge}>
+                    <AlertTriangle className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 id="delete-payment-title" className="text-sm font-extrabold tracking-tight font-serif">
+                      Delete {count === 1 ? 'Payment Entry' : `${count} Payment Entries`}?
+                    </h3>
+                    <p className="text-[11px] opacity-80 font-mono">
+                      EMI #{pendingDeletePayments.rowSeqNo} · Scheduled ₹{pendingDeletePayments.amountDue.toLocaleString('en-IN')}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPendingDeletePayments(null)}
+                  className={styles.confirmCloseBtn}
+                  title="Close popup"
+                  aria-label="Close delete confirmation"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4 text-xs">
+                <div className="rounded-xl border border-[#701A35]/20 dark:border-[#EED8A1]/20 overflow-hidden bg-slate-500/5">
+                  <table className="w-full text-left font-mono text-[11px]">
+                    <thead className="bg-[#701A35]/10 dark:bg-[#251320]/65 border-b border-[#701A35]/15 dark:border-[#EED8A1]/20">
+                      <tr>
+                        <th className="px-3 py-2 font-extrabold">Date</th>
+                        <th className="px-3 py-2 font-extrabold">Mode</th>
+                        <th className="px-3 py-2 text-right font-extrabold">Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {pendingDeletePayments.payments.map((p, idx) => (
+                        <tr key={p.id || idx} className="border-b last:border-b-0 border-slate-400/15">
+                          <td className="px-3 py-2 font-semibold">{p.recdDate || '—'}</td>
+                          <td className="px-3 py-2">
+                            <span className="px-2 py-0.5 rounded bg-[#701A35]/15 dark:bg-[#EED8A1]/12 text-[#701A35] dark:text-[#EED8A1] border border-[#701A35]/20 dark:border-[#EED8A1]/25 font-bold text-[10px] uppercase">
+                              {p.paymentThrough || '—'}
+                            </span>
+                          </td>
+                          <td
+                            title={formatAmountWordsTooltip(Number(p.amount) || 0, 'Deleting Amount')}
+                            className="px-3 py-2 text-right font-extrabold text-rose-500 dark:text-rose-400 tabular-nums"
+                          >
+                            -₹{Number(p.amount || 0).toLocaleString('en-IN')}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 font-mono">
+                  <div
+                    title={formatAmountWordsTooltip(newPaid, 'Updated Total Paid')}
+                    className={`${styles.confirmSummaryCard} border border-emerald-500/40 bg-emerald-500/10`}
+                  >
+                    <span className="block text-[10px] uppercase font-bold opacity-80">Updated Paid</span>
+                    <span className="text-sm font-extrabold text-emerald-600 dark:text-emerald-300 tabular-nums">
+                      ₹{newPaid.toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                  <div
+                    title={newBal > 0 ? formatAmountWordsTooltip(newBal, 'Updated Balance Due') : 'Settled'}
+                    className={`${styles.confirmSummaryCard} border border-[#C5A059]/45 bg-[#C5A059]/10 text-right`}
+                  >
+                    <span className="block text-[10px] uppercase font-bold opacity-80">Updated Balance</span>
+                    <span className="text-sm font-extrabold text-[#B45309] dark:text-[#EED8A1] tabular-nums">
+                      ₹{newBal.toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                </div>
+
+                <p className="text-[11px] opacity-80 leading-relaxed">
+                  Balances and company shares will recalculate immediately and persist to the database right away.
+                </p>
+
+                <div className="flex items-center justify-end gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    disabled={isDeletingPayment}
+                    onClick={() => setPendingDeletePayments(null)}
+                    className={`${styles.bulkBtnClear} px-4 py-2 rounded-xl font-bold text-xs cursor-pointer disabled:opacity-50`}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isDeletingPayment}
+                    onClick={confirmDeletePaymentEntries}
+                    className={`${styles.confirmDeleteBtn} px-4 py-2 rounded-xl font-bold text-xs cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-50`}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>{isDeletingPayment ? 'Deleting...' : 'Confirm Delete'}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* ─── Bulk EMI Action Confirmation Dialog (Mark Cleared / Mark Pending / Delete Selected) ─── */}
+      {pendingBulkAction && (() => {
+        const selectedRowsList = rows.filter((r) => selectedRowSeqs.has(r.seqNo));
+        const selectedTotalDue = selectedRowsList.reduce((s, r) => s + (Number(r.amountDue) || 0), 0);
+        const selectedTotalPaid = selectedRowsList.reduce((s, r) => s + getInstallmentPaidAmount(r), 0);
+        const isDelete = pendingBulkAction === 'Delete';
+        const isCleared = pendingBulkAction === 'Cleared';
+        const count = selectedRowsList.length;
+        const previewSeqs = selectedRowsList.slice(0, 8).map((r) => `#${r.seqNo}`).join(', ');
+        const extraSeqCount = Math.max(0, count - 8);
+
+        return (
+          <div
+            className={styles.confirmBackdrop}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="bulk-action-confirm-title"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setPendingBulkAction(null);
+            }}
+          >
+            <div className={styles.confirmDialog}>
+              <div className={styles.confirmDialogHeader}>
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className={styles.confirmIconBadge}>
+                    {isDelete ? (
+                      <Trash2 className="w-5 h-5" />
+                    ) : isCleared ? (
+                      <CheckCircle2 className="w-5 h-5 text-emerald-500 dark:text-emerald-300" />
+                    ) : (
+                      <RotateCcw className="w-5 h-5 text-amber-500 dark:text-amber-300" />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <h3 id="bulk-action-confirm-title" className="text-sm font-extrabold tracking-tight font-serif">
+                      {isDelete
+                        ? `Delete ${count} Selected ${count === 1 ? 'EMI Row' : 'EMI Rows'}?`
+                        : isCleared
+                        ? `Mark ${count} ${count === 1 ? 'EMI Row' : 'EMI Rows'} Cleared?`
+                        : `Reset ${count} ${count === 1 ? 'EMI Row' : 'EMI Rows'} to Pending?`}
+                    </h3>
+                    <p className="text-[11px] opacity-80 font-mono truncate">
+                      EMIs: {previewSeqs}{extraSeqCount > 0 ? ` +${extraSeqCount} more` : ''}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPendingBulkAction(null)}
+                  className={styles.confirmCloseBtn}
+                  title="Close popup"
+                  aria-label="Close bulk confirmation"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4 text-xs">
+                <div className="grid grid-cols-2 gap-3 font-mono">
+                  <div
+                    title={formatAmountWordsTooltip(selectedTotalDue, 'Selected EMIs Scheduled')}
+                    className={`${styles.confirmSummaryCard} border border-[#C5A059]/45 bg-[#C5A059]/10`}
+                  >
+                    <span className="block text-[10px] uppercase font-bold opacity-80">Selected Scheduled</span>
+                    <span className="text-sm font-extrabold text-[#B45309] dark:text-[#EED8A1] tabular-nums">
+                      ₹{selectedTotalDue.toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                  <div
+                    title={formatAmountWordsTooltip(selectedTotalPaid, 'Selected EMIs Currently Paid')}
+                    className={`${styles.confirmSummaryCard} border border-emerald-500/40 bg-emerald-500/10 text-right`}
+                  >
+                    <span className="block text-[10px] uppercase font-bold opacity-80">Currently Paid</span>
+                    <span className="text-sm font-extrabold text-emerald-600 dark:text-emerald-300 tabular-nums">
+                      ₹{selectedTotalPaid.toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                </div>
+
+                <p className="text-[11px] opacity-85 leading-relaxed">
+                  {isDelete
+                    ? `All ${count} ticked EMI ${count === 1 ? 'row' : 'rows'} and their recorded payments will be removed from this schedule. Click Save & Sync afterwards to apply changes to the database.`
+                    : isCleared
+                    ? `All ${count} ticked EMI ${count === 1 ? 'row' : 'rows'} will be marked Cleared (Paid = Due). Remember to ensure Payment Mode is selected before clicking Save & Sync.`
+                    : `All ${count} ticked EMI ${count === 1 ? 'row' : 'rows'} will be reset to Pending (Paid = ₹0) and their payment entries cleared. Click Save & Sync afterwards to persist.`}
+                </p>
+
+                <div className="flex items-center justify-end gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setPendingBulkAction(null)}
+                    className={`${styles.bulkBtnClear} px-4 py-2 rounded-xl font-bold text-xs cursor-pointer`}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={confirmBulkAction}
+                    className={`${
+                      isDelete ? styles.confirmDeleteBtn : isCleared ? styles.bulkBtnCleared : styles.bulkBtnPending
+                    } px-4 py-2 rounded-xl font-bold text-xs cursor-pointer inline-flex items-center gap-1.5`}
+                  >
+                    {isDelete ? (
+                      <>
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Confirm Delete</span>
+                      </>
+                    ) : isCleared ? (
+                      <>
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>Confirm Mark Cleared</span>
+                      </>
+                    ) : (
+                      <>
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Confirm Mark Pending</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </ModalFrame>
   );
 };

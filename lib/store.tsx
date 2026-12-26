@@ -209,8 +209,8 @@ interface AppContextType {
     installments: {
       dueDate: string;
       amountDue: number;
-      paymentThrough?: string;
-      chqNo?: string;
+      paymentThrough?: string | null;
+      chqNo?: string | null;
       depositDate?: string | null;
       registerCode?: string;
       borrowerCode?: string;
@@ -224,10 +224,22 @@ interface AppContextType {
     updates: {
       status?: string;
       recdDate?: string | null;
+      followUpDate?: string | null;
       amountDue?: number;
+      paidAmount?: number;
+      addPaymentAmount?: number;
+      payments?: {
+        id?: string;
+        amount: number;
+        recdDate: string;
+        paymentThrough?: string | null;
+        chqNo?: string | null;
+        depositDate?: string | null;
+        remarks?: string | null;
+      }[];
       dueDate?: string;
-      paymentThrough?: string;
-      chqNo?: string;
+      paymentThrough?: string | null;
+      chqNo?: string | null;
       depositDate?: string | null;
       registerCode?: string;
       borrowerCode?: string;
@@ -254,8 +266,19 @@ interface AppContextType {
         seqNo: number;
         dueDate: string;
         amountDue: number;
+        paidAmount?: number;
+        payments?: {
+          id?: string;
+          amount: number;
+          recdDate: string;
+          paymentThrough?: string | null;
+          chqNo?: string | null;
+          depositDate?: string | null;
+          remarks?: string | null;
+        }[];
         status: string;
         recdDate?: string | null;
+        followUpDate?: string | null;
         paymentThrough?: string | null;
         chqNo?: string | null;
         depositDate?: string | null;
@@ -588,7 +611,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (chequesRes && chequesRes.success && chequesRes.data) setCheques(chequesRes.data);
       if (dashRes.success && dashRes.data) setDashboardData(dashRes.data);
 
-      loadedDataScopeRef.current = loadAdminData ? 'full' : 'core';
+      const coreLoadedOk =
+        (!canView('customers') || custRes.success) &&
+        (!canView('companies') || compRes.success) &&
+        (!canView('loans') || loansRes.success);
+      if (coreLoadedOk) {
+        loadedDataScopeRef.current = loadAdminData ? 'full' : 'core';
+      }
     } catch (err) {
       console.error('Data load error:', err);
     } finally {
@@ -742,8 +771,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     installments: {
       dueDate: string;
       amountDue: number;
-      paymentThrough?: string;
-      chqNo?: string;
+      paymentThrough?: string | null;
+      chqNo?: string | null;
       depositDate?: string | null;
       registerCode?: string;
       borrowerCode?: string;
@@ -796,10 +825,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     updates: {
       status?: string;
       recdDate?: string | null;
+      followUpDate?: string | null;
       amountDue?: number;
+      paidAmount?: number;
+      addPaymentAmount?: number;
+      payments?: {
+        id?: string;
+        amount: number;
+        recdDate: string;
+        paymentThrough?: string | null;
+        chqNo?: string | null;
+        depositDate?: string | null;
+        remarks?: string | null;
+      }[];
       dueDate?: string;
-      paymentThrough?: string;
-      chqNo?: string;
+      paymentThrough?: string | null;
+      chqNo?: string | null;
       depositDate?: string | null;
       registerCode?: string;
       borrowerCode?: string;
@@ -830,8 +871,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return null;
       }
 
+      if (json.data) {
+        setLoans((prev) =>
+          prev.map((l) =>
+            l.installments.some((inst) => inst.id === installmentId)
+              ? {
+                  ...l,
+                  installments: l.installments.map((inst) =>
+                    inst.id === installmentId ? json.data : inst
+                  ),
+                }
+              : l
+          )
+        );
+      }
       showToast('Installment Updated', 'Repayment schedule and metrics updated.', 'success');
-      refreshAll(false);
+      await refreshAll(false);
       return json.data;
     } catch (err: any) {
       showToast('Error', err.message || 'Failed to update installment', 'error');
@@ -856,8 +911,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         seqNo: number;
         dueDate: string;
         amountDue: number;
+        paidAmount?: number;
+        payments?: {
+          id?: string;
+          amount: number;
+          recdDate: string;
+          paymentThrough?: string | null;
+          chqNo?: string | null;
+          depositDate?: string | null;
+          remarks?: string | null;
+        }[];
         status: string;
         recdDate?: string | null;
+        followUpDate?: string | null;
         paymentThrough?: string | null;
         chqNo?: string | null;
         depositDate?: string | null;
@@ -891,9 +957,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         refreshAll(false);
         return null;
       }
+      const updatedLoan: Loan | null = json.data || (json?.id ? json : null);
+      if (updatedLoan?.id) {
+        setLoans((prev) => prev.map((l) => (l.id === updatedLoan.id ? updatedLoan : l)));
+      }
       showToast('Loan Updated', `Loan ${loanId} and all ${data.installments.length} EMIs successfully updated.`, 'success');
-      refreshAll(false);
-      return json.data;
+      await refreshAll(false);
+      return updatedLoan;
     } catch (err: any) {
       showToast('Error', err.message || 'Failed to update loan', 'error');
       return null;

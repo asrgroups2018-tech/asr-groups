@@ -637,7 +637,7 @@ export const LoansListView: React.FC = () => {
         <div className={`${styles.kpiCard} ${styles.kpiIndigo} min-w-0`}>
           <div className="flex items-center justify-between gap-1.5">
             <span className="text-[10px] font-bold text-indigo-950 uppercase tracking-wider font-mono truncate">
-              Paid / Disbursed
+              Principal Given
             </span>
             <div className="shrink-0 w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center">
               <Banknote className="w-3 h-3 sm:w-3.5 sm:h-3.5" />

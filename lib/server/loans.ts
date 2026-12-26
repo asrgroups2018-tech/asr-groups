@@ -4,12 +4,19 @@ import {
   Loan,
   LoanCompanySplit,
   Installment,
+  InstallmentPayment,
   HistoricalReceiptRow,
   AuditActor,
 } from '@/lib/types';
 import { getCompanies, createCompany, resolveCompany } from './companies';
 import { logAudit } from './administration';
-import { getStatusCategory, isPaidStatus, isBounceStatus } from '@/lib/utils/statusMapping';
+import {
+  deriveInstallmentStatus,
+  getInstallmentPaidAmount,
+  getStatusCategory,
+  isPaidStatus,
+  isBounceStatus,
+} from '@/lib/utils/statusMapping';
 
 let schemaInitialized = false;
 
@@ -76,10 +83,13 @@ export async function getLoans(query?: string, customerId?: string): Promise<Loa
   const installmentSplitCustomerFilter = customerId
     ? ' WHERE ics.installment_id IN (SELECT i.id FROM installments i JOIN loans l ON l.id = i.loan_id WHERE l.customer_id = ?)'
     : '';
+  const installmentPaymentCustomerFilter = customerId
+    ? ' WHERE ip.loan_id IN (SELECT id FROM loans WHERE customer_id = ?)'
+    : '';
 
-  // Keep the related loan data consistent while reducing four remote database
+  // Keep the related loan data consistent while reducing remote database
   // round trips to one read batch (important for hosted Turso deployments).
-  const [loansResult, splitsResult, instResult, instSplitsResult] = await client.batch([
+  const [loansResult, splitsResult, instResult, instSplitsResult, instPaymentsResult] = await client.batch([
     { sql, args },
     {
       sql: `
@@ -92,8 +102,8 @@ export async function getLoans(query?: string, customerId?: string): Promise<Loa
     },
     {
       sql: `
-        SELECT i.id, i.loan_id, i.seq_no, i.due_date, i.amount_due, i.status, i.recd_date,
-               i.chq_no, i.payment_through, i.deposit_date, i.register_code, i.borrower_code,
+        SELECT i.id, i.loan_id, i.seq_no, i.due_date, i.amount_due, i.paid_amount, i.status, i.recd_date,
+               i.follow_up_date, i.chq_no, i.payment_through, i.deposit_date, i.register_code, i.borrower_code,
                i.place, i.dep_name, i.bank, i.remarks, i.created_at
         FROM installments i${installmentCustomerFilter}
         ORDER BY i.seq_no ASC
@@ -105,6 +115,15 @@ export async function getLoans(query?: string, customerId?: string): Promise<Loa
         SELECT ics.installment_id, ics.company_id, ics.amount, comp.short_code as company_code
         FROM installment_company_splits ics
         LEFT JOIN companies comp ON comp.id = ics.company_id${installmentSplitCustomerFilter}
+      `,
+      args: childCustomerArgs,
+    },
+    {
+      sql: `
+        SELECT ip.id, ip.installment_id, ip.loan_id, ip.amount, ip.recd_date,
+               ip.payment_through, ip.chq_no, ip.deposit_date, ip.remarks, ip.created_at
+        FROM installment_payments ip${installmentPaymentCustomerFilter}
+        ORDER BY ip.recd_date ASC, ip.created_at ASC
       `,
       args: childCustomerArgs,
     },
@@ -134,6 +153,24 @@ export async function getLoans(query?: string, customerId?: string): Promise<Loa
     instSplitsMap.get(iid)![code] = Number(r.amount || 0);
   });
 
+  const instPaymentsMap = new Map<string, InstallmentPayment[]>();
+  instPaymentsResult.rows.forEach((r) => {
+    const iid = String(r.installment_id);
+    if (!instPaymentsMap.has(iid)) instPaymentsMap.set(iid, []);
+    instPaymentsMap.get(iid)!.push({
+      id: String(r.id),
+      installmentId: iid,
+      loanId: String(r.loan_id),
+      amount: Number(r.amount || 0),
+      recdDate: String(r.recd_date || ''),
+      paymentThrough: r.payment_through ? String(r.payment_through) : null,
+      chqNo: r.chq_no ? String(r.chq_no) : null,
+      depositDate: r.deposit_date ? String(r.deposit_date) : null,
+      remarks: r.remarks ? String(r.remarks) : null,
+      createdAt: String(r.created_at || ''),
+    });
+  });
+
   const instsByLoan = new Map<string, Installment[]>();
   instResult.rows.forEach((r) => {
     const lid = String(r.loan_id);
@@ -143,6 +180,15 @@ export async function getLoans(query?: string, customerId?: string): Promise<Loa
     const companySplits = instSplitsMap.get(iid) || {};
     const splitSum = Object.values(companySplits).reduce((sum, val) => sum + val, 0);
     const amountDue = Number(r.amount_due || 0);
+    const statusStr = (r.status as string) || 'PENDING';
+    const payments = instPaymentsMap.get(iid) || [];
+    const paymentsSum = payments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+    const rawPaidAmount = payments.length > 0 ? paymentsSum : Number(r.paid_amount || 0);
+    const paidAmount = getInstallmentPaidAmount({
+      status: statusStr,
+      amountDue,
+      paidAmount: rawPaidAmount,
+    });
     const isMismatch = splitSum > 0 && Math.abs(amountDue - splitSum) > 0.01;
 
     instsByLoan.get(lid)!.push({
@@ -151,8 +197,11 @@ export async function getLoans(query?: string, customerId?: string): Promise<Loa
       seqNo: Number(r.seq_no),
       dueDate: String(r.due_date || ''),
       amountDue,
-      status: (r.status as any) || 'PENDING',
+      paidAmount,
+      payments,
+      status: statusStr as any,
       recdDate: r.recd_date ? String(r.recd_date) : null,
+      followUpDate: r.follow_up_date ? String(r.follow_up_date) : null,
       paymentThrough: r.payment_through ? String(r.payment_through) : undefined,
       chqNo: r.chq_no ? String(r.chq_no) : undefined,
       depositDate: r.deposit_date ? String(r.deposit_date) : null,
@@ -178,10 +227,8 @@ export async function getLoans(query?: string, customerId?: string): Promise<Loa
     let nextDueDate: string | undefined;
 
     installments.forEach((ins) => {
-      const st = String(ins.status || '').trim().toUpperCase();
-      if (isPaidStatus(st)) {
-        totalCollected += ins.amountDue;
-      } else if (!nextDueDate && ins.dueDate) {
+      totalCollected += getInstallmentPaidAmount(ins);
+      if (!isPaidStatus(ins.status) && !nextDueDate && ins.dueDate) {
         nextDueDate = ins.dueDate;
       }
     });
@@ -342,15 +389,16 @@ export async function createLoan(data: {
 
     statements.push({
       sql: `INSERT INTO installments (
-        id, loan_id, seq_no, due_date, amount_due, status, recd_date, chq_no, payment_through, deposit_date,
+        id, loan_id, seq_no, due_date, amount_due, paid_amount, status, recd_date, chq_no, payment_through, deposit_date,
         register_code, borrower_code, place, dep_name, remarks, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       args: [
         instId,
         loanId,
         seq + 1,
         inst.dueDate,
         inst.amountDue,
+        0,
         'PENDING',
         null,
         inst.chqNo?.trim() || null,
@@ -400,7 +448,19 @@ export async function updateLoanInstallment(
   updates: {
     status?: string;
     recdDate?: string | null;
+    followUpDate?: string | null;
     amountDue?: number;
+    paidAmount?: number;
+    addPaymentAmount?: number;
+    payments?: {
+      id?: string;
+      amount: number;
+      recdDate: string;
+      paymentThrough?: string | null;
+      chqNo?: string | null;
+      depositDate?: string | null;
+      remarks?: string | null;
+    }[];
     dueDate?: string;
     paymentThrough?: string;
     chqNo?: string;
@@ -418,33 +478,223 @@ export async function updateLoanInstallment(
   const client = getTursoClient();
 
   const instRes = await client.execute({
-    sql: 'SELECT * FROM installments WHERE id = ?',
+    sql: `SELECT i.*, l.status as loan_status
+          FROM installments i
+          JOIN loans l ON l.id = i.loan_id
+          WHERE i.id = ?`,
     args: [installmentId],
   });
   if (instRes.rows.length === 0) return null;
 
+  const existingPaymentsRes = await client.execute({
+    sql: 'SELECT * FROM installment_payments WHERE installment_id = ? ORDER BY recd_date ASC, created_at ASC',
+    args: [installmentId],
+  });
+  const existingPayments = existingPaymentsRes.rows;
+  const existingPaymentsSum = existingPayments.reduce((s, r) => s + Number(r.amount || 0), 0);
+
   const current = instRes.rows[0];
   const statements: any[] = [];
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const nowTs = new Date().toISOString();
 
-  const newStatus = updates.status !== undefined ? updates.status : current.status;
-  const newRecdDate = updates.recdDate !== undefined ? updates.recdDate : current.recd_date;
-  const newAmount = updates.amountDue !== undefined ? updates.amountDue : current.amount_due;
+  const newAmount = updates.amountDue !== undefined ? Math.max(0, Number(updates.amountDue) || 0) : Number(current.amount_due || 0);
+  const prevPaid = Math.max(Number(current.paid_amount || 0), existingPaymentsSum);
+  let newPaidAmount =
+    updates.paidAmount !== undefined
+      ? Math.min(newAmount, Math.max(0, Number(updates.paidAmount) || 0))
+      : prevPaid;
+  let newStatus = updates.status !== undefined ? updates.status : String(current.status || 'Pending');
+
+  const newRecdDate = updates.recdDate !== undefined ? updates.recdDate : (current.recd_date ? String(current.recd_date) : null);
+  let newFollowUpDate = updates.followUpDate !== undefined ? (updates.followUpDate || null) : (current.follow_up_date ? String(current.follow_up_date) : null);
   const newDueDate = updates.dueDate !== undefined ? updates.dueDate : current.due_date;
-  const newPaymentThrough = updates.paymentThrough !== undefined ? updates.paymentThrough : current.payment_through;
-  const newChqNo = updates.chqNo !== undefined ? updates.chqNo : current.chq_no;
-  const newDepositDate = updates.depositDate !== undefined ? updates.depositDate : current.deposit_date;
+  const newPaymentThrough = updates.paymentThrough !== undefined ? updates.paymentThrough : (current.payment_through ? String(current.payment_through) : null);
+  const newChqNo = updates.chqNo !== undefined ? updates.chqNo : (current.chq_no ? String(current.chq_no) : null);
+  const newDepositDate = updates.depositDate !== undefined ? updates.depositDate : (current.deposit_date ? String(current.deposit_date) : null);
   const newRegisterCode = updates.registerCode !== undefined ? updates.registerCode : current.register_code;
   const newBorrowerCode = updates.borrowerCode !== undefined ? updates.borrowerCode : current.borrower_code;
   const newDepName = updates.depName !== undefined ? updates.depName : current.dep_name;
   const newPlace = updates.place !== undefined ? updates.place : current.place;
-  const newRemarks = updates.remarks !== undefined ? updates.remarks : current.remarks;
+  const newRemarks = updates.remarks !== undefined ? updates.remarks : (current.remarks ? String(current.remarks) : null);
+
+  if (Array.isArray(updates.payments)) {
+    statements.push({
+      sql: 'DELETE FROM installment_payments WHERE installment_id = ?',
+      args: [installmentId],
+    });
+    let totalFromList = 0;
+    updates.payments.forEach((p, idx) => {
+      const amt = Math.max(0, Number(p.amount) || 0);
+      if (amt <= 0) return;
+      const allowed = newAmount > 0 ? Math.min(amt, Math.max(0, newAmount - totalFromList)) : amt;
+      if (allowed <= 0) return;
+      totalFromList += allowed;
+      const payId = p.id && !p.id.startsWith('PAY-NEW') ? p.id : `PAY-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`;
+      const payMode = p.paymentThrough || newPaymentThrough || null;
+      const isPayCheque = String(payMode || '').trim().toUpperCase() === 'CHEQUE';
+      const payChq = p.chqNo ? String(p.chqNo).trim() : (!p.paymentThrough && isPayCheque ? newChqNo || null : null);
+      statements.push({
+        sql: `INSERT INTO installment_payments (id, installment_id, loan_id, amount, recd_date, payment_through, chq_no, deposit_date, remarks, created_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        args: [
+          payId,
+          installmentId,
+          String(current.loan_id),
+          allowed,
+          p.recdDate || newRecdDate || todayIso,
+          payMode,
+          payChq,
+          p.depositDate || newDepositDate || null,
+          p.remarks || null,
+          nowTs,
+        ],
+      });
+    });
+    newPaidAmount = totalFromList;
+    newStatus = deriveInstallmentStatus(newAmount, newPaidAmount, newStatus);
+  } else if (updates.addPaymentAmount !== undefined && Number(updates.addPaymentAmount) > 0) {
+    const addAmt = Number(updates.addPaymentAmount) || 0;
+    if (existingPayments.length === 0 && prevPaid > 0) {
+      statements.push({
+        sql: `INSERT INTO installment_payments (id, installment_id, loan_id, amount, recd_date, payment_through, chq_no, deposit_date, remarks, created_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        args: [
+          `PAY-${Date.now()}-0-${Math.random().toString(36).slice(2, 6)}`,
+          installmentId,
+          String(current.loan_id),
+          prevPaid,
+          current.recd_date || todayIso,
+          current.payment_through || null,
+          current.chq_no || null,
+          current.deposit_date || null,
+          current.remarks || null,
+          nowTs,
+        ],
+      });
+    }
+    const cappedAdd = Math.max(0, Math.min(addAmt, Math.max(0, newAmount - prevPaid)));
+    if (cappedAdd > 0) {
+      statements.push({
+        sql: `INSERT INTO installment_payments (id, installment_id, loan_id, amount, recd_date, payment_through, chq_no, deposit_date, remarks, created_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        args: [
+          `PAY-${Date.now()}-1-${Math.random().toString(36).slice(2, 6)}`,
+          installmentId,
+          String(current.loan_id),
+          cappedAdd,
+          newRecdDate || todayIso,
+          newPaymentThrough || null,
+          newChqNo || null,
+          newDepositDate || null,
+          newRemarks || null,
+          nowTs,
+        ],
+      });
+    }
+    newPaidAmount = Math.min(newAmount, prevPaid + cappedAdd);
+    newStatus = deriveInstallmentStatus(newAmount, newPaidAmount, newStatus);
+  } else if (updates.paidAmount !== undefined) {
+    if (newPaidAmount === 0) {
+      statements.push({
+        sql: 'DELETE FROM installment_payments WHERE installment_id = ?',
+        args: [installmentId],
+      });
+    } else if (newPaidAmount > existingPaymentsSum) {
+      if (existingPayments.length === 0 && prevPaid > 0 && newPaidAmount > prevPaid) {
+        statements.push({
+          sql: `INSERT INTO installment_payments (id, installment_id, loan_id, amount, recd_date, payment_through, chq_no, deposit_date, remarks, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          args: [
+            `PAY-${Date.now()}-0-${Math.random().toString(36).slice(2, 6)}`,
+            installmentId,
+            String(current.loan_id),
+            prevPaid,
+            current.recd_date || todayIso,
+            current.payment_through || null,
+            current.chq_no || null,
+            current.deposit_date || null,
+            current.remarks || null,
+            nowTs,
+          ],
+        });
+        statements.push({
+          sql: `INSERT INTO installment_payments (id, installment_id, loan_id, amount, recd_date, payment_through, chq_no, deposit_date, remarks, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          args: [
+            `PAY-${Date.now()}-1-${Math.random().toString(36).slice(2, 6)}`,
+            installmentId,
+            String(current.loan_id),
+            newPaidAmount - prevPaid,
+            newRecdDate || todayIso,
+            newPaymentThrough || null,
+            newChqNo || null,
+            newDepositDate || null,
+            newRemarks || null,
+            nowTs,
+          ],
+        });
+      } else {
+        statements.push({
+          sql: `INSERT INTO installment_payments (id, installment_id, loan_id, amount, recd_date, payment_through, chq_no, deposit_date, remarks, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          args: [
+            `PAY-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            installmentId,
+            String(current.loan_id),
+            newPaidAmount - existingPaymentsSum,
+            newRecdDate || todayIso,
+            newPaymentThrough || null,
+            newChqNo || null,
+            newDepositDate || null,
+            newRemarks || null,
+            nowTs,
+          ],
+        });
+      }
+    }
+    newStatus = deriveInstallmentStatus(newAmount, newPaidAmount, newStatus);
+  } else if (updates.status !== undefined) {
+    if (isPaidStatus(newStatus)) {
+      const remaining = Math.max(0, newAmount - existingPaymentsSum);
+      if (remaining > 0) {
+        statements.push({
+          sql: `INSERT INTO installment_payments (id, installment_id, loan_id, amount, recd_date, payment_through, chq_no, deposit_date, remarks, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          args: [
+            `PAY-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            installmentId,
+            String(current.loan_id),
+            remaining,
+            newRecdDate || todayIso,
+            newPaymentThrough || null,
+            newChqNo || null,
+            newDepositDate || null,
+            newRemarks || null,
+            nowTs,
+          ],
+        });
+      }
+      newPaidAmount = newAmount;
+    } else if (String(newStatus).trim().toUpperCase() === 'PENDING') {
+      newPaidAmount = 0;
+      statements.push({
+        sql: 'DELETE FROM installment_payments WHERE installment_id = ?',
+        args: [installmentId],
+      });
+    }
+  }
+
+  if (isPaidStatus(newStatus) || (newAmount > 0 && newPaidAmount >= newAmount)) {
+    newFollowUpDate = null;
+  }
 
   statements.push({
     sql: `UPDATE installments SET
-      status = ?, recd_date = ?, amount_due = ?, due_date = ?, chq_no = ?, payment_through = ?,
+      status = ?, recd_date = ?, follow_up_date = ?, amount_due = ?, paid_amount = ?, due_date = ?, chq_no = ?, payment_through = ?,
       deposit_date = ?, register_code = ?, borrower_code = ?, dep_name = ?, place = ?, remarks = ?
     WHERE id = ?`,
-    args: [newStatus, newRecdDate, newAmount, newDueDate, newChqNo, newPaymentThrough, newDepositDate, newRegisterCode, newBorrowerCode, newDepName, newPlace, newRemarks, installmentId],
+    args: [newStatus, newRecdDate, newFollowUpDate, newAmount, newPaidAmount, newDueDate, newChqNo, newPaymentThrough, newDepositDate, newRegisterCode, newBorrowerCode, newDepName, newPlace, newRemarks, installmentId],
   });
 
   if (updates.companySplits) {
@@ -515,12 +765,23 @@ export async function updateLoanInstallment(
   // Recalculate parent loan total amount and status
   const loanId = String(current.loan_id);
   const allInstRes = await client.execute({
-    sql: 'SELECT amount_due, status FROM installments WHERE loan_id = ?',
+    sql: 'SELECT amount_due, paid_amount, status FROM installments WHERE loan_id = ?',
     args: [loanId],
   });
   const newTotal = allInstRes.rows.reduce((sum, r) => sum + Number(r.amount_due || 0), 0);
-  const allPaid = allInstRes.rows.length > 0 && allInstRes.rows.every((r) => isPaidStatus(String(r.status || '')));
-  const parentStatus = allPaid ? 'Cleared' : 'Pending';
+  const allPaid =
+    allInstRes.rows.length > 0 &&
+    allInstRes.rows.every((r) => {
+      const due = Number(r.amount_due || 0);
+      const paid = Number(r.paid_amount || 0);
+      return isPaidStatus(String(r.status || '')) || (due > 0 && paid >= due);
+    });
+  const currentLoanStatus = String(current.loan_status || 'Active');
+  const parentStatus = allPaid
+    ? 'Closed'
+    : currentLoanStatus === 'Closed'
+    ? 'Active'
+    : currentLoanStatus || 'Active';
 
   await client.execute({
     sql: 'UPDATE loans SET total_amount = ?, status = ? WHERE id = ?',
@@ -560,8 +821,19 @@ export async function updateFullLoan(
       seqNo: number;
       dueDate: string;
       amountDue: number;
+      paidAmount?: number;
+      payments?: {
+        id?: string;
+        amount: number;
+        recdDate: string;
+        paymentThrough?: string | null;
+        chqNo?: string | null;
+        depositDate?: string | null;
+        remarks?: string | null;
+      }[];
       status: string;
       recdDate?: string | null;
+      followUpDate?: string | null;
       paymentThrough?: string | null;
       chqNo?: string | null;
       depositDate?: string | null;
@@ -610,29 +882,29 @@ export async function updateFullLoan(
     throw new Error('At least one installment row is required.');
   }
 
-  const capitalAmount = currentLoan.totalAmount;
   const newTotalAmount = data.installments.reduce((sum, inst) => sum + (Number(inst.amountDue) || 0), 0);
 
-  // Validation: Loan amount is required and cannot exceed capital
+  // Validation: Loan amount is required (> 0)
   for (const inst of data.installments) {
     const amt = Number(inst.amountDue) || 0;
     if (amt <= 0) {
       throw new Error(`Loan amount is required. Installment #${inst.seqNo || ''} amount must be greater than 0.`);
     }
-    if (amt > capitalAmount) {
-      throw new Error(`Amount cannot exceed capital amount (₹${capitalAmount.toLocaleString('en-IN')}).`);
-    }
   }
 
-  // Validation: Total must stay equal to capital
-  if (Math.abs(newTotalAmount - capitalAmount) > 0.01) {
-    throw new Error(
-      `Total installment amounts (₹${newTotalAmount.toLocaleString('en-IN')}) must equal loan capital amount (₹${capitalAmount.toLocaleString('en-IN')}).`
-    );
-  }
-
-  const allPaid = data.installments.length > 0 && data.installments.every((r) => isPaidStatus(r.status));
-  const finalStatus = data.status || (allPaid ? 'Closed' : 'Active');
+  const allPaid =
+    data.installments.length > 0 &&
+    data.installments.every((r) => {
+      const due = Math.max(0, Number(r.amountDue) || 0);
+      const paid = r.paidAmount !== undefined ? Math.max(0, Number(r.paidAmount) || 0) : (isPaidStatus(r.status) ? due : 0);
+      return isPaidStatus(r.status) || (due > 0 && paid >= due);
+    });
+  const finalStatus =
+    allPaid
+      ? 'Closed'
+      : data.status === 'Closed'
+      ? 'Active'
+      : data.status || 'Active';
   const openingBalance = data.openingBalance !== undefined
     ? Math.max(0, Number(data.openingBalance) || 0)
     : Number(currentLoan.openingBalance || 0);
@@ -706,37 +978,191 @@ export async function updateFullLoan(
     instIdBySeq.push(instId);
   }
 
-  // 5. Delete installments that were removed from the loan SECOND
+  // 5. Delete installments (and their payments) that were removed from the loan
   if (updatedInstIds.length > 0) {
     const placeholders = updatedInstIds.map(() => '?').join(',');
+    statements.push({
+      sql: `DELETE FROM installment_payments WHERE loan_id = ? AND installment_id NOT IN (${placeholders})`,
+      args: [canonicalLoanId, ...updatedInstIds],
+    });
     statements.push({
       sql: `DELETE FROM installments WHERE loan_id = ? AND id NOT IN (${placeholders})`,
       args: [canonicalLoanId, ...updatedInstIds],
     });
   } else {
     statements.push({
+      sql: 'DELETE FROM installment_payments WHERE loan_id = ?',
+      args: [canonicalLoanId],
+    });
+    statements.push({
       sql: 'DELETE FROM installments WHERE loan_id = ?',
       args: [canonicalLoanId],
     });
   }
 
-  // 6. Insert / update retained and new installments using ON CONFLICT DO UPDATE
+  const existingInstMap = new Map(currentLoan.installments.map((ins) => [ins.id, ins]));
+  const nowTimestamp = new Date().toISOString();
+
+  // 6. Insert / update retained and new installments + sync installment_payments
   for (let idx = 0; idx < data.installments.length; idx++) {
     const inst = data.installments[idx];
     const instId = instIdBySeq[idx];
+    const existingInst = existingInstMap.get(instId);
+    const existingPayments = existingInst?.payments || [];
+    const existingPaymentsSum = existingPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+
+    const dueAmt = Math.max(0, Number(inst.amountDue) || 0);
+    let paidAmt =
+      inst.paidAmount !== undefined
+        ? Math.min(dueAmt, Math.max(0, Number(inst.paidAmount) || 0))
+        : isPaidStatus(inst.status)
+        ? dueAmt
+        : 0;
+
+    if (Array.isArray(inst.payments)) {
+      statements.push({
+        sql: 'DELETE FROM installment_payments WHERE installment_id = ?',
+        args: [instId],
+      });
+      let sumList = 0;
+      inst.payments.forEach((p, pIdx) => {
+        const amt = Math.max(0, Number(p.amount) || 0);
+        if (amt <= 0) return;
+        const allowed = dueAmt > 0 ? Math.min(amt, Math.max(0, dueAmt - sumList)) : amt;
+        if (allowed <= 0) return;
+        sumList += allowed;
+        const payId =
+          p.id && !p.id.startsWith('PAY-NEW')
+            ? p.id
+            : `PAY-${Date.now()}-${idx}-${pIdx}-${Math.random().toString(36).slice(2, 6)}`;
+        const payMode = p.paymentThrough || inst.paymentThrough || null;
+        const isPayCheque = String(payMode || '').trim().toUpperCase() === 'CHEQUE';
+        const payChq = p.chqNo ? String(p.chqNo).trim() : (!p.paymentThrough && isPayCheque ? inst.chqNo || null : null);
+        statements.push({
+          sql: `INSERT INTO installment_payments (id, installment_id, loan_id, amount, recd_date, payment_through, chq_no, deposit_date, remarks, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          args: [
+            payId,
+            instId,
+            canonicalLoanId,
+            allowed,
+            p.recdDate || inst.recdDate || now,
+            payMode,
+            payChq,
+            p.depositDate || inst.depositDate || null,
+            p.remarks || null,
+            nowTimestamp,
+          ],
+        });
+      });
+      if (sumList > 0) {
+        paidAmt = Math.min(dueAmt, sumList);
+      } else if (paidAmt > 0) {
+        statements.push({
+          sql: `INSERT INTO installment_payments (id, installment_id, loan_id, amount, recd_date, payment_through, chq_no, deposit_date, remarks, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          args: [
+            `PAY-${Date.now()}-${idx}-0-${Math.random().toString(36).slice(2, 6)}`,
+            instId,
+            canonicalLoanId,
+            paidAmt,
+            inst.recdDate || now,
+            inst.paymentThrough || null,
+            inst.chqNo || null,
+            inst.depositDate || null,
+            inst.remarks || null,
+            nowTimestamp,
+          ],
+        });
+      }
+    } else if (paidAmt === 0) {
+      statements.push({
+        sql: 'DELETE FROM installment_payments WHERE installment_id = ?',
+        args: [instId],
+      });
+    } else if (paidAmt > existingPaymentsSum) {
+      const prevPaid = Math.max(Number(existingInst?.paidAmount || 0), existingPaymentsSum);
+      if (existingPayments.length === 0 && prevPaid > 0 && paidAmt > prevPaid) {
+        statements.push({
+          sql: `INSERT INTO installment_payments (id, installment_id, loan_id, amount, recd_date, payment_through, chq_no, deposit_date, remarks, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          args: [
+            `PAY-${Date.now()}-${idx}-0-${Math.random().toString(36).slice(2, 6)}`,
+            instId,
+            canonicalLoanId,
+            prevPaid,
+            existingInst?.recdDate || inst.recdDate || now,
+            existingInst?.paymentThrough || inst.paymentThrough || null,
+            existingInst?.chqNo || inst.chqNo || null,
+            existingInst?.depositDate || inst.depositDate || null,
+            existingInst?.remarks || null,
+            nowTimestamp,
+          ],
+        });
+        statements.push({
+          sql: `INSERT INTO installment_payments (id, installment_id, loan_id, amount, recd_date, payment_through, chq_no, deposit_date, remarks, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          args: [
+            `PAY-${Date.now()}-${idx}-1-${Math.random().toString(36).slice(2, 6)}`,
+            instId,
+            canonicalLoanId,
+            paidAmt - prevPaid,
+            inst.recdDate || now,
+            inst.paymentThrough || null,
+            inst.chqNo || null,
+            inst.depositDate || null,
+            inst.remarks || null,
+            nowTimestamp,
+          ],
+        });
+      } else {
+        statements.push({
+          sql: `INSERT INTO installment_payments (id, installment_id, loan_id, amount, recd_date, payment_through, chq_no, deposit_date, remarks, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          args: [
+            `PAY-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+            instId,
+            canonicalLoanId,
+            paidAmt - existingPaymentsSum,
+            inst.recdDate || now,
+            inst.paymentThrough || null,
+            inst.chqNo || null,
+            inst.depositDate || null,
+            inst.remarks || null,
+            nowTimestamp,
+          ],
+        });
+      }
+    }
+
+    const derivedRowStatus =
+      inst.paidAmount !== undefined || Array.isArray(inst.payments)
+        ? deriveInstallmentStatus(dueAmt, paidAmt, inst.status)
+        : isPaidStatus(inst.status)
+        ? inst.status
+        : paidAmt > 0 && paidAmt < dueAmt
+        ? 'Partial'
+        : inst.status || 'Pending';
+
+    const instFollowUpDate =
+      !isPaidStatus(derivedRowStatus) && !(dueAmt > 0 && paidAmt >= dueAmt) && inst.followUpDate && inst.followUpDate.trim()
+        ? inst.followUpDate.trim()
+        : null;
 
     statements.push({
       sql: `INSERT INTO installments (
-              id, loan_id, seq_no, due_date, amount_due, status, recd_date, chq_no, payment_through, deposit_date,
+              id, loan_id, seq_no, due_date, amount_due, paid_amount, status, recd_date, follow_up_date, chq_no, payment_through, deposit_date,
               register_code, borrower_code, place, dep_name, bank, remarks, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
               loan_id = excluded.loan_id,
               seq_no = excluded.seq_no,
               due_date = excluded.due_date,
               amount_due = excluded.amount_due,
+              paid_amount = excluded.paid_amount,
               status = excluded.status,
               recd_date = excluded.recd_date,
+              follow_up_date = excluded.follow_up_date,
               chq_no = excluded.chq_no,
               payment_through = excluded.payment_through,
               deposit_date = excluded.deposit_date,
@@ -751,9 +1177,11 @@ export async function updateFullLoan(
         canonicalLoanId,
         inst.seqNo || idx + 1,
         inst.dueDate || '2026-07-01',
-        Number(inst.amountDue) || 0,
-        inst.status || 'Pending',
+        dueAmt,
+        paidAmt,
+        derivedRowStatus,
         inst.recdDate || null,
+        instFollowUpDate,
         inst.chqNo || null,
         inst.paymentThrough || null,
         inst.depositDate || null,
@@ -1467,11 +1895,21 @@ export async function getDashboardStats(customerId?: string) {
       totalInstallments++;
       const st = String(ins.status || '').toUpperCase();
       const amt = Number(ins.amountDue || 0);
+      const collected = getInstallmentPaidAmount(ins);
 
       if (isPaidStatus(st)) {
         onTimeCount++;
         if (ins.recdDate === todayDate) {
-          todayCollections += amt;
+          todayCollections += collected;
+        }
+      } else if (collected > 0) {
+        pendingCount++;
+        if (ins.recdDate === todayDate) {
+          todayCollections += collected;
+        }
+        if (ins.dueDate && ins.dueDate < todayDate) {
+          unpaidPastDueCount++;
+          unpaidPastDueAmount += Math.max(0, amt - collected);
         }
       } else if (isBounceStatus(st)) {
         bouncedCount++;
@@ -1488,7 +1926,7 @@ export async function getDashboardStats(customerId?: string) {
         }
       }
 
-      if (st === 'PENDING' || ins.dueDate === todayDate) {
+      if (st === 'PENDING' || st === 'PARTIAL' || ins.dueDate === todayDate) {
         if (todaysSchedule.length < 10) {
           todaysSchedule.push(ins);
         }
@@ -1534,10 +1972,7 @@ export async function getDashboardStats(customerId?: string) {
       (l.installments || []).forEach((ins) => {
         const insDate = ins.recdDate ? new Date(ins.recdDate) : null;
         if (insDate && !isNaN(insDate.getTime()) && insDate.getFullYear() === yNum && insDate.getMonth() === mIdx) {
-          const st = String(ins.status || '').toUpperCase();
-          if (isPaidStatus(st)) {
-            collected += Number(ins.amountDue || 0);
-          }
+          collected += getInstallmentPaidAmount(ins);
         }
       });
     });

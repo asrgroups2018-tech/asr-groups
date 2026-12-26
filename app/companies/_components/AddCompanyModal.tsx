@@ -384,14 +384,14 @@ export const AddCompanyModal: React.FC<AddCompanyModalProps> = ({ isOpen, onClos
                         </div>
                       </div>
 
-                      <div className={styles.detailFormGrid2}>
+                      <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1.32fr)_minmax(0,1fr)] gap-2.5 items-end">
                         <div className="min-w-0">
                           <label className={styles.compactLabel}>Ownership</label>
-                          <div className="grid grid-cols-2 gap-1.5 h-9 p-1 rounded-[0.625rem] border border-[var(--border-strong)] bg-[var(--surface-muted)]">
+                          <div className="flex items-center gap-1 min-h-9 p-1 rounded-[0.625rem] border border-[var(--border-strong)] bg-[var(--surface-muted)]">
                             <button
                               type="button"
                               onClick={() => setIsOutsideParty(false)}
-                              className={`rounded-md text-[11px] font-bold transition-all cursor-pointer truncate px-1.5 ${
+                              className={`flex-1 h-7 rounded-md text-[10.5px] font-bold transition-all cursor-pointer whitespace-nowrap px-2 ${
                                 !isOutsideParty
                                   ? 'bg-emerald-500/20 text-emerald-600 border border-emerald-500/45 shadow-[0_0_10px_rgba(16,185,129,0.18)]'
                                   : 'text-slate-500 hover:text-slate-900'
@@ -402,7 +402,7 @@ export const AddCompanyModal: React.FC<AddCompanyModalProps> = ({ isOpen, onClos
                             <button
                               type="button"
                               onClick={() => setIsOutsideParty(true)}
-                              className={`rounded-md text-[11px] font-bold transition-all cursor-pointer truncate px-1.5 ${
+                              className={`flex-1 h-7 rounded-md text-[10.5px] font-bold transition-all cursor-pointer whitespace-nowrap px-2 ${
                                 isOutsideParty
                                   ? 'bg-purple-500/20 text-purple-500 border border-purple-400/50 shadow-[0_0_10px_rgba(168,85,247,0.18)]'
                                   : 'text-slate-500 hover:text-slate-900'

@@ -3,7 +3,7 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useApp } from '@/lib/store';
-import { Customer } from '@/lib/types';
+import { Customer, Loan } from '@/lib/types';
 import {
   Users,
   Plus,
@@ -28,9 +28,18 @@ import { ConfirmModal } from '@/components/ui/ConfirmModal';
 import { CustomSelect } from '@/components/ui/CustomSelect';
 import {
   buildCustomerExportFilename,
+  CustomerExcelExportRow,
+  CustomerInstallmentExport,
+  CustomerLoanExport,
   exportCustomersToExcel,
   exportCustomersToPDF,
 } from '@/lib/exportUtils';
+import {
+  getInstallmentPaidAmount,
+  isBounceStatus,
+  isPaidStatus,
+  isPartialStatus,
+} from '@/lib/utils/statusMapping';
 import { formatCustomerPhone } from './customerFields';
 import styles from './CustomersListView.module.css';
 
@@ -47,6 +56,13 @@ function getInitials(name: string): string {
   return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
 }
 
+function matchCustomerLoan(loan: Loan, customer: Customer): boolean {
+  const cid = String(customer.id || '').trim().toLowerCase();
+  const cCode = String(customer.codeNo || '').trim().toLowerCase();
+  const lCid = String(loan.customerId || '').trim().toLowerCase();
+  return Boolean(lCid) && (lCid === cid || (Boolean(cCode) && lCid === cCode));
+}
+
 export const CustomersListView: React.FC = () => {
   const router = useRouter();
   const {
@@ -56,6 +72,49 @@ export const CustomersListView: React.FC = () => {
     isLoading,
     showToast,
   } = useApp();
+
+  const [fallbackLoans, setFallbackLoans] = useState<Loan[]>([]);
+  const effectiveLoans = useMemo(
+    () => (loans.length > 0 ? loans : fallbackLoans),
+    [loans, fallbackLoans]
+  );
+
+  // If the customer list shows active/borrowed loan metrics while context loans are empty,
+  // hydrate customer loans directly so tables and PDF/Excel exports never show 0 loans.
+  useEffect(() => {
+    if (loans.length > 0 || fallbackLoans.length > 0 || customers.length === 0) return;
+    const anyCustomerHasLoans = customers.some(
+      (c) => (c.activeLoansCount || 0) > 0 || (c.totalBorrowed || 0) > 0
+    );
+    if (!anyCustomerHasLoans) return;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch('/api/customers?withLoans=1', { cache: 'no-store' });
+        if (res.ok) {
+          const json = await res.json();
+          if (!cancelled && json.success && Array.isArray(json.loans) && json.loans.length > 0) {
+            setFallbackLoans(json.loans);
+            return;
+          }
+        }
+        const loansRes = await fetch('/api/loans', { cache: 'no-store' });
+        if (loansRes.ok) {
+          const loansJson = await loansRes.json();
+          if (!cancelled && loansJson.success && Array.isArray(loansJson.data) && loansJson.data.length > 0) {
+            setFallbackLoans(loansJson.data);
+          }
+        }
+      } catch {
+        // Non-fatal fallback; export will retry live fetch on demand
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [customers, loans.length, fallbackLoans.length]);
 
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
@@ -74,10 +133,10 @@ export const CustomersListView: React.FC = () => {
   const [sortKey, setSortKey] = useState<CustomerSortKey>('name');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
 
-  // Compute live loan sums & active counts per customer dynamically
+  // Compute live loan sums & active/total counts per customer dynamically
   const enrichedCustomers = useMemo(() => {
     return customers.map((c) => {
-      const custLoans = loans.filter((l) => l.customerId === c.id);
+      const custLoans = effectiveLoans.filter((l) => matchCustomerLoan(l, c));
       const totalBorrowed = custLoans.reduce((sum, l) => sum + (Number(l.totalAmount) || 0), 0);
       const activeCount = custLoans.filter((l) => l.status !== 'Closed').length;
 
@@ -85,9 +144,10 @@ export const CustomersListView: React.FC = () => {
         ...c,
         totalBorrowed: custLoans.length > 0 ? totalBorrowed : (c.totalBorrowed || 0),
         activeLoansCount: custLoans.length > 0 ? activeCount : (c.activeLoansCount || 0),
+        totalLoansCount: custLoans.length > 0 ? custLoans.length : (c.activeLoansCount || 0),
       };
     });
-  }, [customers, loans]);
+  }, [customers, effectiveLoans]);
 
   const totalBorrowedSum = useMemo(
     () => enrichedCustomers.reduce((acc, c) => acc + (c.totalBorrowed || 0), 0),
@@ -262,42 +322,173 @@ export const CustomersListView: React.FC = () => {
   const exportTargets =
     activeSelectedCustomers.length > 0 ? activeSelectedCustomers : filteredAndSorted;
 
-  const buildExportRows = (list: typeof exportTargets) =>
-    list.map((c) => ({
-      id: c.id,
-      codeNo: c.codeNo,
-      name: c.name,
-      place: c.place || 'CHENNAI',
-      phone: formatCustomerPhone(c),
-      address: c.address,
-      aadhaarNumber: c.aadhaarNumber,
-      panNumber: c.panNumber,
-      bankAccountName: c.bankAccountName,
-      bankName: c.bankName,
-      bankBranch: c.bankBranch,
-      bankAccountNumber: c.bankAccountNumber,
-      ifscCode: c.ifscCode,
-      micrCode: c.micrCode,
-      upiId: c.upiId,
-      notes: c.notes,
-      totalBorrowed: c.totalBorrowed || 0,
-      closingBalance: c.closingBalance || 0,
-      activeLoansCount: c.activeLoansCount || 0,
-    }));
+  const buildExportRows = (list: typeof exportTargets, sourceLoans: Loan[]): CustomerExcelExportRow[] => {
+    const todayDt = new Date();
+    todayDt.setHours(0, 0, 0, 0);
+
+    return list.map((c) => {
+      const custLoans = sourceLoans
+        .filter((l) => matchCustomerLoan(l, c))
+        .sort((a, b) => (a.startDate || '').localeCompare(b.startDate || '') || (a.codeNo || a.id).localeCompare(b.codeNo || b.id));
+      let custTotalBorrowed = 0;
+      let custTotalPaid = 0;
+      let custTotalBalance = 0;
+
+      const loanExports: CustomerLoanExport[] = custLoans.map((l) => {
+        const totalAmt = Number(l.totalAmount) || 0;
+        const insts = [...(l.installments || [])].sort((a, b) => (a.seqNo || 0) - (b.seqNo || 0));
+        const companiesLabel =
+          (l.splits || [])
+            .filter((s) => Number(s.splitAmount) > 0 || Number(s.splitPercent) > 0)
+            .map((s) => `${s.companyCode}${s.splitPercent ? ` (${Number(s.splitPercent.toFixed(1))}%)` : ''}`)
+            .join(', ') || '—';
+
+        let loanPaid = 0;
+        let nextDueDate = '—';
+
+        const instExports: CustomerInstallmentExport[] = insts.map((inst) => {
+          const amountDue = Number(inst.amountDue) || 0;
+          const paidAmount = getInstallmentPaidAmount(inst);
+          const balanceDue = Math.max(0, amountDue - paidAmount);
+          const paid = isPaidStatus(inst.status);
+          const partial = isPartialStatus(inst.status) || (!paid && paidAmount > 0 && balanceDue > 0);
+          const parsedDue = inst.dueDate ? new Date(inst.dueDate) : null;
+          const isDuePast = parsedDue && !isNaN(parsedDue.getTime()) && parsedDue < todayDt;
+          const overdue = !paid && (isBounceStatus(inst.status) || Boolean(isDuePast));
+
+          if (!paid && nextDueDate === '—' && inst.dueDate) {
+            nextDueDate = inst.dueDate;
+          }
+
+          loanPaid += paidAmount;
+          const modeStr =
+            inst.paymentThrough?.trim() ||
+            (inst.chqNo ? 'CHEQUE' : inst.remarks?.trim() || (paid ? 'Cleared' : '—'));
+
+          return {
+            loanCode: l.codeNo || l.id,
+            seqNo: inst.seqNo,
+            dueDate: inst.dueDate || '—',
+            amountDue,
+            paidAmount,
+            balanceDue,
+            status: partial ? 'Partial' : overdue && inst.status === 'Pending' ? 'Overdue' : inst.status || 'Pending',
+            recdDate: inst.recdDate || '—',
+            followUpDate: !paid && inst.followUpDate ? inst.followUpDate : '—',
+            paymentMode: modeStr,
+            chqNo: inst.chqNo || '—',
+            isPaid: paid,
+            isPartial: partial,
+            isOverdue: overdue,
+          };
+        });
+
+        if (insts.length === 0 && isPaidStatus(l.status)) {
+          loanPaid = totalAmt;
+        }
+        loanPaid = Math.min(totalAmt, Math.max(0, loanPaid));
+        const loanBal = Math.max(0, totalAmt - loanPaid);
+
+        custTotalBorrowed += totalAmt;
+        custTotalPaid += loanPaid;
+        custTotalBalance += loanBal;
+
+        return {
+          loanId: l.id,
+          codeNo: l.codeNo || l.id,
+          place: l.place || c.place || 'CHENNAI',
+          startDate: l.startDate || '—',
+          frequency: l.frequency || 'Monthly',
+          status: l.status || 'Active',
+          companiesLabel,
+          totalAmount: totalAmt,
+          paidAmount: loanPaid,
+          balanceDue: loanBal,
+          nextDueDate: insts.length === 0 ? (l.startDate || '—') : nextDueDate,
+          installments: instExports,
+        };
+      });
+
+      const resolvedBorrowed = custLoans.length > 0 ? custTotalBorrowed : (c.totalBorrowed || 0);
+      const resolvedBalance = custLoans.length > 0 ? custTotalBalance : resolvedBorrowed;
+
+      return {
+        id: c.id,
+        codeNo: c.codeNo,
+        name: c.name,
+        place: c.place || 'CHENNAI',
+        phone: formatCustomerPhone(c),
+        address: c.address,
+        aadhaarNumber: c.aadhaarNumber,
+        panNumber: c.panNumber,
+        bankAccountName: c.bankAccountName,
+        bankName: c.bankName,
+        bankBranch: c.bankBranch,
+        bankAccountNumber: c.bankAccountNumber,
+        ifscCode: c.ifscCode,
+        micrCode: c.micrCode,
+        upiId: c.upiId,
+        notes: c.notes,
+        totalBorrowed: resolvedBorrowed,
+        totalPaid: custTotalPaid,
+        totalBalanceDue: resolvedBalance,
+        closingBalance: c.closingBalance || 0,
+        activeLoansCount: custLoans.length > 0
+          ? custLoans.filter((l) => l.status !== 'Closed').length
+          : c.activeLoansCount || 0,
+        totalLoansCount: custLoans.length > 0 ? custLoans.length : c.activeLoansCount || 0,
+        loans: loanExports,
+      };
+    });
+  };
 
   const handleExport = async (format: 'excel' | 'pdf') => {
     if (exportFormatActive || exportTargets.length === 0) return;
     const isSelectionExport = activeSelectedCustomers.length > 0;
-    const rows = buildExportRows(exportTargets);
-    const filenamePrefix = buildCustomerExportFilename(rows, isSelectionExport);
-    const subtitleTag = isSelectionExport
-      ? 'Selected Customers'
-      : hasActiveFilters
-        ? 'Filtered Customers'
-        : 'All Customers';
-
     setExportFormatActive(format);
     try {
+      let exportLoanPool = effectiveLoans;
+      const missingLoansForTargets =
+        exportLoanPool.length === 0 ||
+        exportTargets.some(
+          (c) =>
+            ((c.activeLoansCount || 0) > 0 || (c.totalBorrowed || 0) > 0) &&
+            !exportLoanPool.some((l) => matchCustomerLoan(l, c))
+        );
+
+      if (missingLoansForTargets) {
+        try {
+          const custWithLoansRes = await fetch('/api/customers?withLoans=1', { cache: 'no-store' });
+          if (custWithLoansRes.ok) {
+            const custJson = await custWithLoansRes.json();
+            if (custJson.success && Array.isArray(custJson.loans) && custJson.loans.length > 0) {
+              exportLoanPool = custJson.loans;
+              setFallbackLoans(custJson.loans);
+            }
+          }
+          if (exportLoanPool.length === 0) {
+            const loansRes = await fetch('/api/loans', { cache: 'no-store' });
+            if (loansRes.ok) {
+              const loansJson = await loansRes.json();
+              if (loansJson.success && Array.isArray(loansJson.data) && loansJson.data.length > 0) {
+                exportLoanPool = loansJson.data;
+                setFallbackLoans(loansJson.data);
+              }
+            }
+          }
+        } catch {
+          // Proceed cleanly with available loan data
+        }
+      }
+
+      const rows = buildExportRows(exportTargets, exportLoanPool);
+      const filenamePrefix = buildCustomerExportFilename(rows, isSelectionExport);
+      const subtitleTag = isSelectionExport
+        ? 'Selected Customers'
+        : hasActiveFilters
+          ? 'Filtered Customers'
+          : 'All Customers';
+
       if (format === 'excel') {
         await exportCustomersToExcel(rows, filenamePrefix, subtitleTag);
       } else {
@@ -828,8 +1019,11 @@ export const CustomersListView: React.FC = () => {
                     </td>
 
                     <td className={`${styles.excelTd} text-center`}>
-                      <span className="font-mono text-xs px-2.5 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-slate-800 font-bold inline-block tabular-nums">
-                        {c.activeLoansCount || 0}
+                      <span
+                        title={`${c.totalLoansCount} total (${c.activeLoansCount} active)`}
+                        className="font-mono text-xs px-2.5 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-slate-800 font-bold inline-block tabular-nums"
+                      >
+                        {c.totalLoansCount || 0}
                       </span>
                     </td>
 

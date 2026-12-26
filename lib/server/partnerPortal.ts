@@ -1,5 +1,5 @@
 import { PartnerPortalData, PartnerPortalMonth, PartnerPortalTransaction } from '@/lib/types';
-import { isPaidStatus } from '@/lib/utils/statusMapping';
+import { getCompanyShareForPaidAmount, getInstallmentPaidAmount, isPaidStatus } from '@/lib/utils/statusMapping';
 import { initializeSchema } from './schema';
 import { getTursoClient } from './turso';
 
@@ -29,7 +29,7 @@ export async function getPartnerPortalData(companyId: string): Promise<PartnerPo
       args: [companyId],
     },
     {
-      sql: `SELECT i.due_date, i.recd_date, i.status, ics.amount
+      sql: `SELECT i.due_date, i.recd_date, i.status, i.amount_due, i.paid_amount, ics.amount
             FROM installment_company_splits ics
             JOIN installments i ON i.id = ics.installment_id
             WHERE ics.company_id = ?
@@ -76,14 +76,24 @@ export async function getPartnerPortalData(companyId: string): Promise<PartnerPo
     const amount = Number(row.amount || 0);
     const dueDate = String(row.due_date || '');
     const receivedDate = String(row.recd_date || '');
-    const paid = isPaidStatus(String(row.status || ''));
+    const instPaid = getInstallmentPaidAmount({
+      status: String(row.status || ''),
+      amountDue: Number(row.amount_due || 0),
+      paidAmount: Number(row.paid_amount || 0),
+    });
+    const receivedShare = getCompanyShareForPaidAmount(
+      amount,
+      Number(row.amount_due || 0),
+      instPaid
+    );
+    const paid = isPaidStatus(String(row.status || '')) || (amount > 0 && receivedShare >= amount);
     totalScheduledReturn += amount;
-    if (paid) totalReceivedReturn += amount;
+    totalReceivedReturn += receivedShare;
     const scheduledMonth = getMonth(dueDate);
     if (scheduledMonth) scheduledMonth.scheduledReturn += amount;
-    if (paid) {
+    if (receivedShare > 0) {
       const receivedMonth = getMonth(receivedDate || dueDate);
-      if (receivedMonth) receivedMonth.receivedReturn += amount;
+      if (receivedMonth) receivedMonth.receivedReturn += receivedShare;
     }
     transactions.push({
       date: dueDate || receivedDate,
@@ -91,7 +101,7 @@ export async function getPartnerPortalData(companyId: string): Promise<PartnerPo
       receivedDate: receivedDate || undefined,
       category: 'Scheduled return',
       expectedAmount: amount,
-      receivedAmount: paid ? amount : 0,
+      receivedAmount: receivedShare,
       status: paid ? 'Paid' : String(row.status || 'Pending'),
     });
   }

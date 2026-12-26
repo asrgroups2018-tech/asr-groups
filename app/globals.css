@@ -278,6 +278,11 @@ html[data-theme='dark'] [class~='text-red-600'] { color: #FDA4AF !important; }
 html[data-theme='dark'] [class~='text-blue-800'],
 html[data-theme='dark'] [class~='text-blue-700'],
 html[data-theme='dark'] [class~='text-blue-600'],
+html[data-theme='dark'] [class~='text-sky-950'],
+html[data-theme='dark'] [class~='text-sky-900'],
+html[data-theme='dark'] [class~='text-sky-800'],
+html[data-theme='dark'] [class~='text-sky-700'],
+html[data-theme='dark'] [class~='text-sky-600'] { color: #7DD3FC !important; }
 html[data-theme='dark'] [class~='text-indigo-950'],
 html[data-theme='dark'] [class~='text-indigo-800'],
 html[data-theme='dark'] [class~='text-indigo-700'],
@@ -348,6 +353,9 @@ html[data-theme='dark'] [class~='bg-amber-200'],
 html[data-theme='dark'] [class~='bg-orange-50'],
 html[data-theme='dark'] [class~='bg-yellow-50'] { background-color: #3B2D12 !important; }
 html[data-theme='dark'] [class~='bg-emerald-200'] { background-color: #165343 !important; }
+html[data-theme='dark'] [class~='bg-sky-50'],
+html[data-theme='dark'] [class~='bg-sky-100'] { background-color: #112C48 !important; }
+html[data-theme='dark'] [class~='border-sky-300'] { border-color: rgba(56, 189, 248, 0.38) !important; }
 
 /* Opacity variants are separate Tailwind classes, so cover them explicitly. */
 html[data-theme='dark'] [class*='bg-slate-50/'],

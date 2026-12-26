@@ -99,6 +99,102 @@
   transform: translateY(-1px);
 }
 
+.addPaymentBtn {
+  background: linear-gradient(135deg, #842040 0%, #5c142b 100%);
+  color: #fdf6e7;
+  border: 1px solid rgba(238, 216, 161, 0.42);
+  box-shadow:
+    0 4px 14px rgba(112, 26, 53, 0.34),
+    0 0 0 1px rgba(197, 160, 89, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  transition:
+    filter 150ms ease-out,
+    box-shadow 150ms ease-out,
+    border-color 150ms ease-out,
+    transform 100ms ease-out;
+}
+
+.addPaymentBtn:hover {
+  filter: brightness(1.12);
+  border-color: rgba(238, 216, 161, 0.78);
+  box-shadow:
+    0 6px 20px rgba(197, 160, 89, 0.32),
+    0 0 18px rgba(132, 32, 64, 0.55);
+  transform: translateY(-1px);
+}
+
+.addPaymentBtn:active {
+  transform: scale(0.97);
+}
+
+.bulkBtnCleared {
+  background: linear-gradient(135deg, #059669 0%, #047857 100%);
+  color: #ffffff;
+  border: 1px solid rgba(110, 231, 183, 0.4);
+  box-shadow:
+    0 2px 10px rgba(5, 150, 105, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  transition: filter 140ms ease-out, box-shadow 140ms ease-out, transform 100ms ease-out;
+}
+
+.bulkBtnCleared:hover {
+  filter: brightness(1.1);
+  box-shadow: 0 4px 18px rgba(16, 185, 129, 0.42), 0 0 12px rgba(52, 211, 153, 0.35);
+  transform: translateY(-1px);
+}
+
+.bulkBtnPending {
+  background: linear-gradient(135deg, #c5a059 0%, #9a6b24 100%);
+  color: #ffffff;
+  border: 1px solid rgba(253, 230, 138, 0.45);
+  box-shadow:
+    0 2px 10px rgba(197, 160, 89, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  transition: filter 140ms ease-out, box-shadow 140ms ease-out, transform 100ms ease-out;
+}
+
+.bulkBtnPending:hover {
+  filter: brightness(1.09);
+  box-shadow: 0 4px 18px rgba(197, 160, 89, 0.46), 0 0 12px rgba(251, 191, 36, 0.32);
+  transform: translateY(-1px);
+}
+
+.bulkBtnDelete {
+  background: linear-gradient(135deg, #be123c 0%, #701a35 100%);
+  color: #fff1f2;
+  border: 1px solid rgba(253, 164, 175, 0.38);
+  box-shadow:
+    0 2px 10px rgba(190, 18, 60, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  transition: filter 140ms ease-out, box-shadow 140ms ease-out, transform 100ms ease-out;
+}
+
+.bulkBtnDelete:hover {
+  filter: brightness(1.12);
+  border-color: rgba(238, 216, 161, 0.52);
+  box-shadow: 0 4px 18px rgba(225, 29, 72, 0.48), 0 0 14px rgba(197, 160, 89, 0.24);
+  transform: translateY(-1px);
+}
+
+.bulkBtnClear {
+  background: var(--surface);
+  color: var(--foreground);
+  border: 1px solid var(--border-strong);
+  transition: border-color 140ms ease-out, background-color 140ms ease-out, box-shadow 140ms ease-out, transform 100ms ease-out;
+}
+
+.bulkBtnClear:hover {
+  border-color: rgba(197, 160, 89, 0.7);
+  box-shadow: 0 2px 12px rgba(197, 160, 89, 0.22);
+  transform: translateY(-1px);
+}
+
+:global(html[data-theme='dark']) .bulkBtnClear {
+  background: rgba(255, 255, 255, 0.055);
+  border-color: rgba(238, 216, 161, 0.28);
+  color: #eed8a1;
+}
+
 .saveSyncBtn:active:not(:disabled),
 .insertRowBtn:active {
   transform: scale(0.97);
@@ -127,8 +223,8 @@
 .metaGroupBox {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 0.75rem;
-  padding: 0.5rem 0.7rem;
+  border-radius: 0.65rem;
+  padding: 0.42rem 0.6rem;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
@@ -142,13 +238,13 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
-  padding-bottom: 0.35rem;
-  margin-bottom: 0.45rem;
+  gap: 0.45rem;
+  padding-bottom: 0.28rem;
+  margin-bottom: 0.35rem;
   border-bottom: 1px solid var(--border);
-  font-size: 0.625rem;
+  font-size: 0.6rem;
   font-weight: 800;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
   color: #701a35;
 }
@@ -159,15 +255,15 @@
 }
 
 .metaCodePrefixWrap :global(button:not(.app-select-trigger):not(.app-select-option)) {
-  height: 2.25rem;
-  padding-inline: 0.55rem;
-  border-radius: 0.55rem;
+  height: 1.95rem;
+  padding-inline: 0.5rem;
+  border-radius: 0.5rem;
 }
 
 .metaTwoCardsGrid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 0.75rem;
+  gap: 0.55rem;
   align-items: stretch;
 }
 
@@ -241,26 +337,26 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.35rem;
-  min-height: 1.05rem;
-  margin-bottom: 0.3rem;
-  font-size: 0.625rem;
+  gap: 0.3rem;
+  min-height: 0.95rem;
+  margin-bottom: 0.2rem;
+  font-size: 0.6rem;
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.035em;
   color: var(--text-muted);
   white-space: nowrap;
 }
 
 .metaInput {
   width: 100%;
-  height: 2.25rem;
-  padding: 0 0.65rem;
-  border-radius: 0.55rem;
+  height: 1.95rem;
+  padding: 0 0.55rem;
+  border-radius: 0.5rem;
   border: 1px solid var(--border-strong);
   background: var(--surface);
   color: var(--foreground);
-  font-size: 0.75rem;
+  font-size: 0.72rem;
   transition:
     border-color 140ms ease-out,
     box-shadow 140ms ease-out,
@@ -415,55 +511,102 @@
 }
 
 .detailsToggleBtn {
-  padding: 0.3rem 0.6rem;
-  border-radius: 0.5rem;
-  font-size: 0.6875rem;
-  font-weight: 700;
-  border: 1px solid var(--border-strong);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.36rem 0.72rem;
+  border-radius: 0.6rem;
+  font-size: 0.7rem;
+  font-weight: 800;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 85%, #c5a059);
   background: var(--surface);
   color: var(--foreground);
   white-space: nowrap;
-  transition: border-color 140ms ease-out, background-color 140ms ease-out;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+  transition: border-color 140ms ease-out, background-color 140ms ease-out, box-shadow 140ms ease-out, transform 90ms ease-out;
 }
 
 .detailsToggleBtn:hover {
-  border-color: rgba(197, 160, 89, 0.65);
-  background: color-mix(in srgb, var(--gold-primary) 10%, var(--surface));
+  border-color: rgba(197, 160, 89, 0.75);
+  background: color-mix(in srgb, var(--gold-primary) 12%, var(--surface));
+  box-shadow: 0 3px 10px rgba(197, 160, 89, 0.16);
+}
+
+.detailsToggleBtn:active {
+  transform: scale(0.98);
+}
+
+.detailsToggleBtnActive {
+  background: linear-gradient(135deg, #701a35 0%, #5c142b 100%) !important;
+  border-color: #c5a059 !important;
+  color: #eed8a1 !important;
+  box-shadow: 0 3px 10px rgba(112, 26, 53, 0.28);
 }
 
 :global(html[data-theme='dark']) .detailsToggleBtn {
-  background: rgba(255, 255, 255, 0.05);
-  border-color: rgba(255, 255, 255, 0.14);
-  color: #e2e8f0;
+  background: rgba(255, 255, 255, 0.055);
+  border-color: rgba(238, 216, 161, 0.22);
+  color: #f1f5f9;
 }
 
 :global(html[data-theme='dark']) .detailsToggleBtn:hover {
-  border-color: rgba(238, 216, 161, 0.5);
-  background: rgba(238, 216, 161, 0.1);
+  border-color: rgba(238, 216, 161, 0.58);
+  background: rgba(238, 216, 161, 0.12);
+}
+
+.detailsToggleBtnKycActive {
+  background: linear-gradient(135deg, #065f46 0%, #047857 100%) !important;
+  border-color: #34d399 !important;
+  color: #ecfdf5 !important;
+  box-shadow: 0 3px 10px rgba(16, 185, 129, 0.24);
 }
 
 .sheetScroller {
   overflow-x: auto;
+  overflow-y: visible;
   -webkit-overflow-scrolling: touch;
   background: var(--surface);
   scrollbar-width: thin;
-  scrollbar-color: rgba(197, 160, 89, 0.45) transparent;
+  scrollbar-color: rgba(197, 160, 89, 0.6) rgba(15, 23, 42, 0.08);
+}
+
+.sheetScroller::-webkit-scrollbar {
+  height: 9px;
+  width: 9px;
+}
+
+.sheetScroller::-webkit-scrollbar-track {
+  background: color-mix(in srgb, var(--surface-muted) 80%, transparent);
+  border-top: 1px solid var(--border);
+}
+
+.sheetScroller::-webkit-scrollbar-thumb {
+  background: rgba(197, 160, 89, 0.55);
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+.sheetScroller::-webkit-scrollbar-thumb:hover {
+  background: rgba(197, 160, 89, 0.85);
+  background-clip: content-box;
 }
 
 :global(html[data-theme='dark']) .sheetScroller {
   background: #0e131d;
+  scrollbar-color: rgba(238, 216, 161, 0.45) rgba(255, 255, 255, 0.04);
 }
 
 .sheetTable {
   width: 100%;
-  min-width: 1180px;
+  min-width: 1260px;
   border-collapse: separate;
   border-spacing: 0;
   table-layout: fixed;
-  font-size: 0.75rem;
+  font-size: 0.72rem;
 }
 
-@media (min-width: 1200px) {
+@media (min-width: 1340px) {
   .sheetTableFit {
     min-width: 0;
     width: 100%;
@@ -479,14 +622,15 @@
 }
 
 .sheetTh {
-  padding: 0.62rem 0.5rem;
+  background: #ebe5dc;
+  padding: 0.45rem 0.38rem;
   border-bottom: 2px solid var(--border-strong);
   border-right: 1px solid color-mix(in srgb, var(--border-strong) 65%, transparent);
   color: var(--foreground);
   font-weight: 800;
-  font-size: 0.65rem;
+  font-size: 0.625rem;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.03em;
   vertical-align: middle;
 }
 
@@ -495,38 +639,39 @@
 }
 
 :global(html[data-theme='dark']) .sheetTh {
+  background: #1f111b;
   color: #e2e8f0;
   border-bottom-color: rgba(238, 216, 161, 0.28);
   border-right-color: rgba(255, 255, 255, 0.085);
 }
 
 .colAmountTh {
-  background: rgba(197, 160, 89, 0.16);
+  background: #ede1c6;
   color: #78350f;
 }
 
 :global(html[data-theme='dark']) .colAmountTh {
-  background: linear-gradient(180deg, rgba(197, 160, 89, 0.24) 0%, rgba(197, 160, 89, 0.12) 100%);
+  background: linear-gradient(180deg, #342617 0%, #261b12 100%);
   color: #eed8a1 !important;
 }
 
 .colAsrTh {
-  background: rgba(112, 26, 53, 0.1);
+  background: #e9dce0;
   color: #701a35;
 }
 
 :global(html[data-theme='dark']) .colAsrTh {
-  background: linear-gradient(180deg, rgba(112, 26, 53, 0.32) 0%, rgba(112, 26, 53, 0.16) 100%);
+  background: linear-gradient(180deg, #381523 0%, #271019 100%);
   color: #f4b6c9 !important;
 }
 
 .colOutsideTh {
-  background: rgba(79, 70, 229, 0.09);
+  background: #dfe1ef;
   color: #3730a3;
 }
 
 :global(html[data-theme='dark']) .colOutsideTh {
-  background: linear-gradient(180deg, rgba(99, 102, 241, 0.24) 0%, rgba(79, 70, 229, 0.12) 100%);
+  background: linear-gradient(180deg, #212445 0%, #191a32 100%);
   color: #a5b4fc !important;
 }
 
@@ -560,21 +705,39 @@
 
 .sheetDateCell :global(button) {
   width: 100%;
-  height: 2rem;
-  border-radius: 0.45rem;
-  padding-left: 0.35rem;
-  padding-right: 0.35rem;
-  gap: 0.18rem;
+  height: 1.78rem;
+  border-radius: 0.42rem;
+  padding-left: 0.3rem;
+  padding-right: 0.25rem;
+  gap: 0.14rem;
   font-size: 10.5px;
 }
 
 .sheetDateCell :global(button > div) {
-  gap: 0.25rem;
+  gap: 0.18rem;
+  min-width: 0;
+}
+
+.sheetDateCell :global(button > div > span) {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: nowrap;
 }
 
 .sheetDateCell :global(button svg) {
-  width: 0.8rem;
-  height: 0.8rem;
+  width: 0.72rem;
+  height: 0.72rem;
+  flex-shrink: 0;
+}
+
+.dateRequiredWarn :global(button) {
+  border-color: #f59e0b !important;
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.28) !important;
+}
+
+:global(html[data-theme='dark']) .dateRequiredWarn :global(button) {
+  border-color: #fbbf24 !important;
+  box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.26) !important;
 }
 
 :global(html[data-theme='dark']) .sheetDateCell :global(button) {
@@ -593,13 +756,21 @@
   color: #f1f5f9 !important;
 }
 
+.sheetSelectCell :global(button) {
+  min-height: 1.78rem;
+  height: auto;
+  overflow: hidden;
+  padding-top: 0.22rem;
+  padding-bottom: 0.22rem;
+}
+
 .sheetRowBtn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 1.65rem;
-  height: 1.65rem;
-  border-radius: 0.45rem;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 0.42rem;
   border: 1px solid var(--border);
   background: var(--surface-muted);
   color: var(--text-muted);
@@ -654,10 +825,15 @@
 }
 
 .sheetFooterTd {
-  padding: 0.65rem 0.6rem;
+  padding: 0.6rem 0.55rem;
   border-top: 2px solid #701a35;
   border-right: 1px solid color-mix(in srgb, var(--border-strong) 70%, transparent);
   vertical-align: middle;
+}
+
+.sheetFooterCompanyTd {
+  padding: 0 !important;
+  vertical-align: top !important;
 }
 
 .sheetFooterTd:last-child {
@@ -670,9 +846,6 @@
 }
 
 .sheetFooterSticky {
-  position: sticky;
-  left: 0;
-  z-index: 30;
   background: #e5dfc7;
 }
 
@@ -730,3 +903,770 @@
   background: rgba(99, 102, 241, 0.2);
   color: #a5b4fc;
 }
+
+/* ── Paid Amount Column, Grid Cell Focus Fix (Light & Dark), Checkboxes & Over-Capital Notice ── */
+.colPaidTh {
+  background: #dcebf1;
+  color: #0369a1;
+}
+
+:global(html[data-theme='dark']) .colPaidTh {
+  background: linear-gradient(180deg, #122e3f 0%, #102432 100%);
+  color: #7dd3fc !important;
+}
+
+.paidCellTd {
+  background: rgba(14, 165, 233, 0.06);
+}
+
+:global(html[data-theme='dark']) .paidCellTd {
+  background: rgba(14, 165, 233, 0.09);
+}
+
+.gridCellInput {
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  color: var(--foreground);
+  transition: background-color 110ms ease-out, box-shadow 110ms ease-out;
+}
+
+.gridCellInput:focus {
+  outline: none;
+  background: #ffffff !important;
+  color: #0f172a !important;
+  box-shadow: inset 0 0 0 2px #c5a059;
+}
+
+:global(html[data-theme='dark']) .gridCellInput:focus {
+  background: #1d273b !important;
+  color: #f8fafc !important;
+  box-shadow: inset 0 0 0 2px #eed8a1;
+}
+
+.sheetRowPartial {
+  background: rgba(14, 165, 233, 0.08);
+}
+
+:global(html[data-theme='dark']) .sheetRowPartial {
+  background: rgba(14, 165, 233, 0.12);
+}
+
+.sheetRowSelected {
+  background: rgba(197, 160, 89, 0.14) !important;
+}
+
+:global(html[data-theme='dark']) .sheetRowSelected {
+  background: rgba(197, 160, 89, 0.16) !important;
+}
+
+.rowCheckbox {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-grid;
+  place-content: center;
+  width: 13.5px;
+  height: 13.5px;
+  flex-shrink: 0;
+  border-radius: 3.5px;
+  border: 1.5px solid color-mix(in srgb, var(--border-strong) 85%, #94a3b8);
+  background: var(--surface);
+  cursor: pointer;
+  vertical-align: middle;
+  transition: background-color 130ms ease-out, border-color 130ms ease-out;
+}
+
+.rowCheckbox::after {
+  content: '';
+  width: 7px;
+  height: 4px;
+  border-left: 2px solid #ffffff;
+  border-bottom: 2px solid #ffffff;
+  transform: rotate(-45deg) scale(0);
+  margin-top: -1px;
+  transition: transform 100ms ease-out;
+}
+
+.rowCheckbox:checked {
+  background: linear-gradient(135deg, #701a35 0%, #521126 100%);
+  border-color: #c5a059;
+}
+
+.rowCheckbox:checked::after {
+  transform: rotate(-45deg) scale(1);
+}
+
+:global(html[data-theme='dark']) .rowCheckbox {
+  border-color: rgba(238, 216, 161, 0.42);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+:global(html[data-theme='dark']) .rowCheckbox:checked {
+  background: linear-gradient(135deg, #d8b36a 0%, #c5a059 100%);
+  border-color: #eed8a1;
+}
+
+:global(html[data-theme='dark']) .rowCheckbox:checked::after {
+  border-left-color: #160c14;
+  border-bottom-color: #160c14;
+}
+
+.selectionBulkBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.48rem 1rem;
+  background: rgba(197, 160, 89, 0.14);
+  border-bottom: 1px solid rgba(197, 160, 89, 0.38);
+  color: #78350f;
+}
+
+:global(html[data-theme='dark']) .selectionBulkBar {
+  background: rgba(197, 160, 89, 0.12);
+  border-bottom-color: rgba(238, 216, 161, 0.25);
+  color: #fde68a;
+}
+
+.overCapitalBanner {
+  padding: 0.5rem 1rem;
+  background: rgba(245, 158, 11, 0.13);
+  border-bottom: 1px solid rgba(245, 158, 11, 0.42);
+  color: #78350f;
+}
+
+:global(html[data-theme='dark']) .overCapitalBanner {
+  background: rgba(245, 158, 11, 0.14);
+  border-bottom-color: rgba(251, 191, 36, 0.35);
+  color: #fde68a;
+}
+
+/* ── + Pay (Incremental Auto-Receipts), Receipt Drawer & Company Collected Share Meta ── */
+.colAddPayTh {
+  background: #d8ece4;
+  color: #047857;
+}
+
+:global(html[data-theme='dark']) .colAddPayTh {
+  background: linear-gradient(180deg, #133128 0%, #0f251f 100%);
+  color: #6ee7b7 !important;
+}
+
+.addPayCellTd {
+  background: rgba(16, 185, 129, 0.055);
+}
+
+:global(html[data-theme='dark']) .addPayCellTd {
+  background: rgba(16, 185, 129, 0.085);
+}
+
+.receiptDrawerFollowUpBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.125rem 0.5rem;
+  border-radius: 0.25rem;
+  font-weight: 700;
+  background: rgba(197, 160, 89, 0.2);
+  border: 1px solid rgba(197, 160, 89, 0.45);
+  color: #78350f;
+}
+
+:global(html[data-theme='dark']) .receiptDrawerFollowUpBadge {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(251, 191, 36, 0.4);
+  color: #fde68a;
+}
+
+.receiptDrawerFollowUpBadgeMissing {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(245, 158, 11, 0.55);
+  color: #92400e;
+}
+
+:global(html[data-theme='dark']) .receiptDrawerFollowUpBadgeMissing {
+  background: rgba(245, 158, 11, 0.22);
+  border-color: rgba(251, 191, 36, 0.55);
+  color: #fcd34d;
+}
+
+.receiptCountBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.3rem;
+  width: 100%;
+  min-height: 26px;
+  padding: 0.2rem 0.5rem;
+  border-radius: 0.42rem;
+  font-size: 10px;
+  font-weight: 800;
+  border: 1px solid rgba(14, 165, 233, 0.4);
+  background: rgba(14, 165, 233, 0.12);
+  color: #0369a1;
+  cursor: pointer;
+  transition: background-color 140ms ease-out, border-color 140ms ease-out, box-shadow 140ms ease-out;
+}
+
+.receiptCountBtn:hover {
+  background: rgba(14, 165, 233, 0.22);
+  border-color: rgba(14, 165, 233, 0.68);
+  box-shadow: 0 2px 8px rgba(14, 165, 233, 0.2);
+}
+
+:global(html[data-theme='dark']) .receiptCountBtn {
+  background: rgba(14, 165, 233, 0.18);
+  border-color: rgba(56, 189, 248, 0.4);
+  color: #bae6fd;
+}
+
+:global(html[data-theme='dark']) .receiptCountBtn:hover {
+  background: rgba(14, 165, 233, 0.28);
+  border-color: rgba(56, 189, 248, 0.7);
+}
+
+.colBalanceTh {
+  background: #f0dce1;
+  color: #9f1239;
+}
+
+:global(html[data-theme='dark']) .colBalanceTh {
+  background: linear-gradient(180deg, #3a1826 0%, #29131d 100%);
+  color: #fda4af !important;
+}
+
+.balanceDueCell {
+  background: rgba(244, 63, 94, 0.045);
+  color: #be123c;
+}
+
+:global(html[data-theme='dark']) .balanceDueCell {
+  background: rgba(244, 63, 94, 0.075);
+  color: #fda4af;
+}
+
+.balanceClearedCell {
+  background: rgba(16, 185, 129, 0.09);
+  color: #047857;
+}
+
+:global(html[data-theme='dark']) .balanceClearedCell {
+  background: rgba(16, 185, 129, 0.13);
+  color: #6ee7b7;
+}
+
+.receiptDrawerRow td {
+  background: color-mix(in srgb, var(--surface-muted) 88%, #efe9df);
+  border-bottom: 1.5px solid color-mix(in srgb, var(--border-strong) 85%, transparent);
+}
+
+:global(html[data-theme='dark']) .receiptDrawerRow td {
+  background: #0e121c;
+  border-bottom-color: rgba(238, 216, 161, 0.22);
+}
+
+.receiptDrawerIndentCell {
+  background: #f4f1ea !important;
+  border-right: none !important;
+  position: relative;
+  vertical-align: top;
+}
+
+.receiptDrawerIndentCell::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 0;
+  width: calc(50% + 9px);
+  height: 24px;
+  border-left: 2px solid rgba(112, 26, 53, 0.5);
+  border-bottom: 2px solid rgba(112, 26, 53, 0.5);
+  border-bottom-left-radius: 7px;
+  pointer-events: none;
+}
+
+:global(html[data-theme='dark']) .receiptDrawerIndentCell {
+  background: #171019 !important;
+  border-right: none !important;
+}
+
+:global(html[data-theme='dark']) .receiptDrawerIndentCell::after {
+  border-left-color: rgba(238, 216, 161, 0.52);
+  border-bottom-color: rgba(238, 216, 161, 0.52);
+}
+
+.receiptDrawerCard {
+  width: 100%;
+  border-radius: 0.6rem;
+  border: 1px solid rgba(112, 26, 53, 0.28);
+  background: var(--surface);
+  overflow: hidden;
+  box-shadow:
+    0 8px 22px rgba(15, 23, 42, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+:global(html[data-theme='dark']) .receiptDrawerCard {
+  background: #121826;
+  border-color: rgba(238, 216, 161, 0.28);
+  box-shadow:
+    0 12px 28px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(238, 216, 161, 0.06);
+}
+
+.sheetRowBtnEdit:hover {
+  border-color: rgba(56, 189, 248, 0.6);
+  background: rgba(14, 165, 233, 0.15);
+  color: #7dd3fc;
+  box-shadow: 0 0 10px rgba(14, 165, 233, 0.22);
+}
+
+:global(html[data-theme='light']) .sheetRowBtnEdit:hover {
+  color: #0369a1;
+}
+
+.fieldRequiredWarn :global(button),
+.fieldRequiredWarnInput {
+  border-color: #f59e0b !important;
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.28) !important;
+}
+
+:global(html[data-theme='dark']) .fieldRequiredWarn :global(button),
+:global(html[data-theme='dark']) .fieldRequiredWarnInput {
+  border-color: #fbbf24 !important;
+  box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.26) !important;
+}
+
+.chequeInputWrap {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 1.65rem;
+  border-radius: 0.42rem;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 85%, #c5a059);
+  background: var(--surface);
+  overflow: hidden;
+  transition: border-color 140ms ease-out, box-shadow 140ms ease-out, background-color 140ms ease-out;
+}
+
+.chequeInputWrap:focus-within {
+  border-color: #c5a059;
+  box-shadow: 0 0 0 2px rgba(197, 160, 89, 0.22);
+}
+
+:global(html[data-theme='dark']) .chequeInputWrap {
+  background: rgba(255, 255, 255, 0.045);
+  border-color: rgba(238, 216, 161, 0.24);
+}
+
+:global(html[data-theme='dark']) .chequeInputWrap:focus-within {
+  border-color: #eed8a1;
+  background: rgba(238, 216, 161, 0.08);
+  box-shadow: 0 0 0 2px rgba(238, 216, 161, 0.2);
+}
+
+.chequeInputWrapWarn {
+  border-color: #f59e0b !important;
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.22) !important;
+}
+
+.chequeInputTag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: 0 0.32rem;
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: rgba(112, 26, 53, 0.1);
+  color: #701a35;
+  border-right: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  user-select: none;
+  flex-shrink: 0;
+}
+
+:global(html[data-theme='dark']) .chequeInputTag {
+  background: rgba(197, 160, 89, 0.14);
+  color: #eed8a1;
+  border-right-color: rgba(238, 216, 161, 0.18);
+}
+
+.chequeInputField {
+  flex: 1 1 0%;
+  min-width: 0;
+  height: 100%;
+  padding: 0 0.38rem;
+  background: transparent;
+  color: var(--foreground);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.chequeInputField:focus {
+  outline: none;
+}
+
+:global(html[data-theme='dark']) .chequeInputField {
+  color: #f8fafc;
+}
+
+.rowExpandChevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  color: #0369a1;
+  transition: background-color 130ms ease-out;
+}
+
+.rowExpandChevron:hover {
+  background: rgba(14, 165, 233, 0.16);
+}
+
+:global(html[data-theme='dark']) .rowExpandChevron {
+  color: #7dd3fc;
+}
+
+.quickAddPayBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem;
+  padding: 0.52rem 0.75rem;
+  border-top: 1px solid color-mix(in srgb, var(--border-strong) 78%, transparent);
+  background: color-mix(in srgb, var(--surface-subtle) 85%, #f4efe6);
+}
+
+:global(html[data-theme='dark']) .quickAddPayBar {
+  background: linear-gradient(180deg, rgba(37, 19, 32, 0.45) 0%, rgba(18, 24, 38, 0.9) 100%);
+  border-top-color: rgba(238, 216, 161, 0.18);
+}
+
+.receiptDrawerHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.42rem 0.75rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-strong) 75%, transparent);
+  background: #ebe5dc;
+}
+
+:global(html[data-theme='dark']) .receiptDrawerHeader {
+  background: linear-gradient(180deg, #251320 0%, #1c0f19 100%);
+  border-bottom-color: rgba(238, 216, 161, 0.24);
+}
+
+.receiptSubTableWrap {
+  overflow-x: auto;
+  overflow-y: visible;
+}
+
+.receiptSubTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+.receiptSubTable th {
+  padding: 0.38rem 0.55rem;
+  text-align: left;
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  background: #ece6dc;
+  border-bottom: 1px solid var(--border-strong);
+  border-right: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  white-space: nowrap;
+}
+
+.receiptSubTable th:last-child {
+  border-right: none;
+}
+
+.receiptSubTable td {
+  padding: 0.38rem 0.55rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
+  border-right: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  vertical-align: middle;
+}
+
+.receiptSubTable td:last-child {
+  border-right: none;
+}
+
+.receiptSubTable tr:last-child td {
+  border-bottom: none;
+}
+
+:global(html[data-theme='dark']) .receiptSubTable th {
+  background: #1a2132;
+  color: #cbd5e1;
+  border-bottom-color: rgba(255, 255, 255, 0.14);
+  border-right-color: rgba(255, 255, 255, 0.07);
+}
+
+:global(html[data-theme='dark']) .receiptSubTable td {
+  border-bottom-color: rgba(255, 255, 255, 0.07);
+  border-right-color: rgba(255, 255, 255, 0.06);
+}
+
+.receiptSubTableFoot td {
+  padding: 0.38rem 0.55rem;
+  font-weight: 800;
+  background: var(--surface-muted);
+  border-top: 1.5px solid var(--border-strong);
+}
+
+:global(html[data-theme='dark']) .receiptSubTableFoot td {
+  background: rgba(255, 255, 255, 0.05);
+  border-top-color: rgba(238, 216, 161, 0.24);
+}
+
+.companyExcelSubGrid {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  border-top: 1px solid color-mix(in srgb, var(--border-strong) 80%, transparent);
+  font-size: 9.5px;
+  line-height: 1.25;
+  font-weight: 800;
+}
+
+:global(html[data-theme='dark']) .companyExcelSubGrid {
+  border-top-color: rgba(255, 255, 255, 0.12);
+}
+
+.companyExcelLabel {
+  padding: 0.16rem 0.34rem;
+  border-right: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  text-transform: uppercase;
+  font-size: 8px;
+  letter-spacing: 0.025em;
+  text-align: left;
+}
+
+.companyExcelValue {
+  padding: 0.16rem 0.42rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.companyExcelSubGrid > *:nth-last-child(-n+2) {
+  border-bottom: none;
+}
+
+:global(html[data-theme='dark']) .companyExcelLabel {
+  border-right-color: rgba(255, 255, 255, 0.09);
+  border-bottom-color: rgba(255, 255, 255, 0.08);
+}
+
+:global(html[data-theme='dark']) .companyExcelValue {
+  border-bottom-color: rgba(255, 255, 255, 0.08);
+}
+
+.companyShareRecv {
+  background: rgba(16, 185, 129, 0.1);
+  color: #047857;
+}
+
+.companyShareBal {
+  background: rgba(245, 158, 11, 0.1);
+  color: #b45309;
+}
+
+:global(html[data-theme='dark']) .companyShareRecv {
+  background: rgba(16, 185, 129, 0.12);
+  color: #6ee7b7;
+}
+
+:global(html[data-theme='dark']) .companyShareBal {
+  background: rgba(245, 158, 11, 0.11);
+  color: #fcd34d;
+}
+
+/* ── Mobile Responsive Excel Card Grid ── */
+.mobileCard {
+  border-radius: 0.9rem;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  overflow: hidden;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
+}
+
+.mobileCard .receiptSubTable th,
+.mobileCard .receiptSubTable td {
+  padding: 0.32rem 0.38rem;
+  font-size: 10.5px;
+}
+
+:global(html[data-theme='dark']) .mobileCard {
+  background: #111827;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.mobileCardPaid {
+  border-color: rgba(16, 185, 129, 0.45);
+}
+
+.mobileCardPartial {
+  border-color: rgba(14, 165, 233, 0.48);
+}
+
+.confirmBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgba(2, 6, 23, 0.76);
+  backdrop-filter: blur(6px);
+}
+
+.confirmDialog {
+  position: relative;
+  width: 100%;
+  max-width: 28rem;
+  border-radius: 1.05rem;
+  border: 1px solid rgba(112, 26, 53, 0.32);
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow:
+    0 24px 60px rgba(15, 23, 42, 0.28),
+    0 0 36px rgba(197, 160, 89, 0.16);
+  overflow: hidden;
+}
+
+.confirmDialog::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2.5px;
+  background: linear-gradient(90deg, #701a35, #e8c77e, #be123c);
+  z-index: 10;
+}
+
+:global(html[data-theme='dark']) .confirmDialog {
+  background: linear-gradient(165deg, #1b111c 0%, #101522 100%);
+  border-color: rgba(238, 216, 161, 0.32);
+  color: #f8fafc;
+  box-shadow:
+    0 28px 70px rgba(0, 0, 0, 0.72),
+    0 0 42px rgba(197, 160, 89, 0.18),
+    0 0 26px rgba(190, 18, 60, 0.22),
+    inset 0 1px 0 rgba(238, 216, 161, 0.09);
+}
+
+.confirmDialogHeader {
+  padding: 0.95rem 1.15rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  background: linear-gradient(90deg, rgba(112, 26, 53, 0.08) 0%, rgba(197, 160, 89, 0.08) 100%);
+  border-bottom: 1px solid rgba(112, 26, 53, 0.16);
+}
+
+:global(html[data-theme='dark']) .confirmDialogHeader {
+  background: linear-gradient(90deg, rgba(112, 26, 53, 0.38) 0%, rgba(197, 160, 89, 0.12) 100%);
+  border-bottom-color: rgba(238, 216, 161, 0.18);
+}
+
+.confirmIconBadge {
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 0.75rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: rgba(190, 18, 60, 0.12);
+  border: 1px solid rgba(190, 18, 60, 0.32);
+  color: #be123c;
+  box-shadow: 0 0 18px rgba(190, 18, 60, 0.2);
+}
+
+:global(html[data-theme='dark']) .confirmIconBadge {
+  background: linear-gradient(135deg, rgba(190, 18, 60, 0.32) 0%, rgba(112, 26, 53, 0.5) 100%);
+  border-color: rgba(253, 164, 175, 0.42);
+  color: #fda4af;
+  box-shadow: 0 0 22px rgba(225, 29, 72, 0.32);
+}
+
+.confirmCloseBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 0.6rem;
+  border: 1px solid transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background-color 140ms ease-out, border-color 140ms ease-out, color 140ms ease-out, box-shadow 140ms ease-out;
+}
+
+.confirmCloseBtn:hover {
+  background: rgba(197, 160, 89, 0.14);
+  border-color: rgba(197, 160, 89, 0.42);
+  color: #701a35;
+  box-shadow: 0 0 12px rgba(197, 160, 89, 0.2);
+}
+
+:global(html[data-theme='dark']) .confirmCloseBtn:hover {
+  color: #eed8a1;
+  background: rgba(238, 216, 161, 0.12);
+  border-color: rgba(238, 216, 161, 0.38);
+}
+
+.confirmSummaryCard {
+  border-radius: 0.8rem;
+  padding: 0.72rem 0.85rem;
+  transition: transform 140ms ease-out, box-shadow 140ms ease-out;
+}
+
+.confirmSummaryCard:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgba(197, 160, 89, 0.16);
+}
+
+.confirmDeleteBtn {
+  background: linear-gradient(135deg, #be123c 0%, #701a35 100%);
+  color: #ffffff;
+  border: 1px solid rgba(238, 216, 161, 0.36);
+  box-shadow:
+    0 4px 18px rgba(190, 18, 60, 0.38),
+    0 0 0 1px rgba(197, 160, 89, 0.14);
+  transition: filter 140ms ease-out, box-shadow 140ms ease-out, border-color 140ms ease-out, transform 100ms ease-out;
+}
+
+.confirmDeleteBtn:hover {
+  filter: brightness(1.12);
+  border-color: rgba(238, 216, 161, 0.65);
+  box-shadow:
+    0 6px 24px rgba(225, 29, 72, 0.55),
+    0 0 16px rgba(197, 160, 89, 0.28);
+  transform: translateY(-1px);
+}
+
+.confirmDeleteBtn:active {
+  transform: scale(0.97);
+}
+
+

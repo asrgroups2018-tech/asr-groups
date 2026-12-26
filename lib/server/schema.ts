@@ -116,8 +116,10 @@ export const SCHEMA_STATEMENTS = [
     seq_no INTEGER NOT NULL,
     due_date TEXT,
     amount_due REAL NOT NULL,
+    paid_amount REAL NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'Pending',
     recd_date TEXT,
+    follow_up_date TEXT,
     chq_no TEXT,
     payment_through TEXT,
     deposit_date TEXT,
@@ -155,6 +157,22 @@ export const SCHEMA_STATEMENTS = [
   );`,
   `CREATE INDEX IF NOT EXISTS idx_inst_splits_inst ON installment_company_splits(installment_id);`,
   `CREATE INDEX IF NOT EXISTS idx_inst_splits_comp ON installment_company_splits(company_id);`,
+
+  // 6b. Installment Payment History (Part-payment receipts / tranches)
+  `CREATE TABLE IF NOT EXISTS installment_payments (
+    id TEXT PRIMARY KEY,
+    installment_id TEXT NOT NULL REFERENCES installments(id) ON DELETE CASCADE,
+    loan_id TEXT NOT NULL REFERENCES loans(id) ON DELETE CASCADE,
+    amount REAL NOT NULL DEFAULT 0,
+    recd_date TEXT NOT NULL,
+    payment_through TEXT,
+    chq_no TEXT,
+    deposit_date TEXT,
+    remarks TEXT,
+    created_at TEXT NOT NULL
+  );`,
+  `CREATE INDEX IF NOT EXISTS idx_inst_payments_inst ON installment_payments(installment_id);`,
+  `CREATE INDEX IF NOT EXISTS idx_inst_payments_loan ON installment_payments(loan_id);`,
 
   // 7. Roles Table
   `CREATE TABLE IF NOT EXISTS roles (
@@ -526,6 +544,8 @@ export function initializeSchema(client: Client): Promise<void> {
         'ALTER TABLE installments ADD COLUMN deposit_date TEXT',
         'ALTER TABLE installments ADD COLUMN register_code TEXT',
         'ALTER TABLE installments ADD COLUMN borrower_code TEXT',
+        'ALTER TABLE installments ADD COLUMN paid_amount REAL NOT NULL DEFAULT 0',
+        'ALTER TABLE installments ADD COLUMN follow_up_date TEXT',
         'ALTER TABLE manual_receipts ADD COLUMN loan_id TEXT REFERENCES loans(id)',
         'ALTER TABLE companies ADD COLUMN gst_number TEXT',
         'ALTER TABLE companies ADD COLUMN owner_name TEXT',
@@ -552,6 +572,24 @@ export function initializeSchema(client: Client): Promise<void> {
       }
       await client.execute('CREATE INDEX IF NOT EXISTS idx_users_partner_company ON users(partner_company_id)');
       await client.execute('CREATE INDEX IF NOT EXISTS idx_manual_receipts_loan ON manual_receipts(loan_id)');
+
+      // Idempotent table creation for installment part-payment history
+      await client.execute(`
+        CREATE TABLE IF NOT EXISTS installment_payments (
+          id TEXT PRIMARY KEY,
+          installment_id TEXT NOT NULL REFERENCES installments(id) ON DELETE CASCADE,
+          loan_id TEXT NOT NULL REFERENCES loans(id) ON DELETE CASCADE,
+          amount REAL NOT NULL DEFAULT 0,
+          recd_date TEXT NOT NULL,
+          payment_through TEXT,
+          chq_no TEXT,
+          deposit_date TEXT,
+          remarks TEXT,
+          created_at TEXT NOT NULL
+        )
+      `);
+      await client.execute('CREATE INDEX IF NOT EXISTS idx_inst_payments_inst ON installment_payments(installment_id)');
+      await client.execute('CREATE INDEX IF NOT EXISTS idx_inst_payments_loan ON installment_payments(loan_id)');
 
       // This index must be created after the idempotent column migrations
       // above because older databases do not have payment_through yet.

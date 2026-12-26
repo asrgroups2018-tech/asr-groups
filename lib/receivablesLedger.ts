@@ -1,5 +1,5 @@
 import { Loan, ManualReceipt } from '@/lib/types';
-import { isPaidStatus } from '@/lib/utils/statusMapping';
+import { getInstallmentPaidAmount, isPaidStatus } from '@/lib/utils/statusMapping';
 
 export interface ReceivablesLedgerRow {
   id: string;
@@ -84,7 +84,7 @@ export function buildReceivablesLedger(loans: Loan[], asOfDate: string, receipts
       if (installments.length > 0) {
         installments.forEach((installment) => {
           const due = amount(installment.amountDue);
-          const paid = isPaidStatus(installment.status) ? due : 0;
+          const paid = getInstallmentPaidAmount(installment);
           addRow(rows, {
             id: installment.id || `${loan.id}-installment-${installment.seqNo}`,
             date: dateKey(installment.dueDate || installment.recdDate || baseDate),
