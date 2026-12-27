@@ -54,6 +54,15 @@ export async function PUT(
     if (body.openingBalance !== undefined && (!Number.isFinite(Number(body.openingBalance)) || Number(body.openingBalance) < 0)) {
       return NextResponse.json({ error: 'Opening Balance must be a valid non-negative amount.' }, { status: 400 });
     }
+    const normalizedBody = Array.isArray(body.installments)
+      ? {
+          ...body,
+          installments: body.installments.map((inst: any) => ({
+            ...inst,
+            rowType: String(inst?.rowType || '').trim().toUpperCase() === 'PENALTY' ? 'PENALTY' : 'EMI',
+          })),
+        }
+      : body;
     const queued = await queueMutationForApproval({
       actor: auth.user,
       changeType: 'Loan Update',
@@ -62,11 +71,11 @@ export async function PUT(
       entityId: id,
       amount: existing.totalAmount,
       beforePayload: existing,
-      proposedPayload: { loanId: id, updateData: body },
+      proposedPayload: { loanId: id, updateData: normalizedBody },
     });
     if (queued) return queued;
 
-    const updatedLoan = await updateFullLoan(id, body, auth.user);
+    const updatedLoan = await updateFullLoan(id, normalizedBody, auth.user);
     if (!updatedLoan) {
       return NextResponse.json({ error: 'Loan not found or update failed' }, { status: 404 });
     }

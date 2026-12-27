@@ -492,11 +492,14 @@ export interface InstallmentPayment {
   createdAt: string;
 }
 
-// 5. Installment (Individual scheduled EMI)
+export type InstallmentRowType = 'EMI' | 'PENALTY';
+
+// 5. Installment (Individual scheduled EMI or Penalty row)
 export interface Installment {
   id: string; // e.g. "INST-1001"
   loanId: string;
   seqNo: number; // 1, 2, 3...
+  rowType?: InstallmentRowType; // 'EMI' | 'PENALTY'
   dueDate: string; // ISO "YYYY-MM-DD" or formatted date
   amountDue: number; // Total amount customer owes for this installment
   paidAmount?: number; // Partial or full amount collected so far on this installment

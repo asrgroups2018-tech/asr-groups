@@ -59,7 +59,12 @@ export async function POST(req: NextRequest) {
       startDate: body.startDate || new Date().toISOString().slice(0, 10),
       frequency: body.frequency || 'Monthly',
       splits: body.splits || [],
-      installments: body.installments || [],
+      installments: Array.isArray(body.installments)
+        ? body.installments.map((inst: any) => ({
+            ...inst,
+            rowType: String(inst?.rowType || '').trim().toUpperCase() === 'PENALTY' ? 'PENALTY' : 'EMI',
+          }))
+        : [],
     };
     if (!Number.isFinite(proposedPayload.openingBalance) || proposedPayload.openingBalance < 0) {
       return NextResponse.json({ success: false, error: 'Opening Balance must be a valid non-negative amount.' }, { status: 400 });
@@ -88,7 +93,7 @@ export async function POST(req: NextRequest) {
       startDate: body.startDate || new Date().toISOString().slice(0, 10),
       frequency: body.frequency || 'Monthly',
       splits: body.splits || [],
-      installments: body.installments || [],
+      installments: proposedPayload.installments,
     }, auth.user);
 
     return NextResponse.json({ success: true, data: created });

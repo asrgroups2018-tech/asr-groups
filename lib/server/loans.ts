@@ -5,6 +5,7 @@ import {
   LoanCompanySplit,
   Installment,
   InstallmentPayment,
+  InstallmentRowType,
   HistoricalReceiptRow,
   AuditActor,
 } from '@/lib/types';
@@ -33,9 +34,15 @@ async function ensureDbInitialized() {
   const client = getTursoClient();
   try {
     await initializeSchema(client);
-    const customerColumns = await client.execute('PRAGMA table_info(customers)');
+    const [customerColumns, installmentColumns] = await Promise.all([
+      client.execute('PRAGMA table_info(customers)'),
+      client.execute('PRAGMA table_info(installments)'),
+    ]);
     if (!customerColumns.rows.some((row) => String(row.name) === 'closing_balance')) {
       await client.execute('ALTER TABLE customers ADD COLUMN closing_balance REAL NOT NULL DEFAULT 0');
+    }
+    if (!installmentColumns.rows.some((row) => String(row.name) === 'row_type')) {
+      await client.execute("ALTER TABLE installments ADD COLUMN row_type TEXT NOT NULL DEFAULT 'EMI'");
     }
     schemaInitialized = true;
   } catch (err) {
@@ -102,7 +109,7 @@ export async function getLoans(query?: string, customerId?: string): Promise<Loa
     },
     {
       sql: `
-        SELECT i.id, i.loan_id, i.seq_no, i.due_date, i.amount_due, i.paid_amount, i.status, i.recd_date,
+        SELECT i.id, i.loan_id, i.seq_no, i.row_type, i.due_date, i.amount_due, i.paid_amount, i.status, i.recd_date,
                i.follow_up_date, i.chq_no, i.payment_through, i.deposit_date, i.register_code, i.borrower_code,
                i.place, i.dep_name, i.bank, i.remarks, i.created_at
         FROM installments i${installmentCustomerFilter}
@@ -191,10 +198,14 @@ export async function getLoans(query?: string, customerId?: string): Promise<Loa
     });
     const isMismatch = splitSum > 0 && Math.abs(amountDue - splitSum) > 0.01;
 
+    const rowType: InstallmentRowType =
+      String(r.row_type || '').trim().toUpperCase() === 'PENALTY' ? 'PENALTY' : 'EMI';
+
     instsByLoan.get(lid)!.push({
       id: iid,
       loanId: lid,
       seqNo: Number(r.seq_no),
+      rowType,
       dueDate: String(r.due_date || ''),
       amountDue,
       paidAmount,
@@ -329,7 +340,8 @@ export async function createLoan(data: {
   installments: {
     dueDate: string;
     amountDue: number;
-      paymentThrough?: string;
+    rowType?: InstallmentRowType;
+    paymentThrough?: string;
     chqNo?: string;
       depositDate?: string | null;
       registerCode?: string;
@@ -389,13 +401,14 @@ export async function createLoan(data: {
 
     statements.push({
       sql: `INSERT INTO installments (
-        id, loan_id, seq_no, due_date, amount_due, paid_amount, status, recd_date, chq_no, payment_through, deposit_date,
+        id, loan_id, seq_no, row_type, due_date, amount_due, paid_amount, status, recd_date, chq_no, payment_through, deposit_date,
         register_code, borrower_code, place, dep_name, remarks, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       args: [
         instId,
         loanId,
         seq + 1,
+        inst.rowType === 'PENALTY' ? 'PENALTY' : 'EMI',
         inst.dueDate,
         inst.amountDue,
         0,
@@ -462,6 +475,7 @@ export async function updateLoanInstallment(
       remarks?: string | null;
     }[];
     dueDate?: string;
+    rowType?: InstallmentRowType;
     paymentThrough?: string;
     chqNo?: string;
     depositDate?: string | null;
@@ -517,6 +531,10 @@ export async function updateLoanInstallment(
   const newDepName = updates.depName !== undefined ? updates.depName : current.dep_name;
   const newPlace = updates.place !== undefined ? updates.place : current.place;
   const newRemarks = updates.remarks !== undefined ? updates.remarks : (current.remarks ? String(current.remarks) : null);
+  const newRowType: InstallmentRowType =
+    updates.rowType !== undefined
+      ? (updates.rowType === 'PENALTY' ? 'PENALTY' : 'EMI')
+      : (String(current.row_type || '').trim().toUpperCase() === 'PENALTY' ? 'PENALTY' : 'EMI');
 
   if (Array.isArray(updates.payments)) {
     statements.push({
@@ -691,10 +709,10 @@ export async function updateLoanInstallment(
 
   statements.push({
     sql: `UPDATE installments SET
-      status = ?, recd_date = ?, follow_up_date = ?, amount_due = ?, paid_amount = ?, due_date = ?, chq_no = ?, payment_through = ?,
+      status = ?, recd_date = ?, follow_up_date = ?, row_type = ?, amount_due = ?, paid_amount = ?, due_date = ?, chq_no = ?, payment_through = ?,
       deposit_date = ?, register_code = ?, borrower_code = ?, dep_name = ?, place = ?, remarks = ?
     WHERE id = ?`,
-    args: [newStatus, newRecdDate, newFollowUpDate, newAmount, newPaidAmount, newDueDate, newChqNo, newPaymentThrough, newDepositDate, newRegisterCode, newBorrowerCode, newDepName, newPlace, newRemarks, installmentId],
+    args: [newStatus, newRecdDate, newFollowUpDate, newRowType, newAmount, newPaidAmount, newDueDate, newChqNo, newPaymentThrough, newDepositDate, newRegisterCode, newBorrowerCode, newDepName, newPlace, newRemarks, installmentId],
   });
 
   if (updates.companySplits) {
@@ -819,6 +837,7 @@ export async function updateFullLoan(
     installments: {
       id?: string;
       seqNo: number;
+      rowType?: InstallmentRowType;
       dueDate: string;
       amountDue: number;
       paidAmount?: number;
@@ -1151,12 +1170,13 @@ export async function updateFullLoan(
 
     statements.push({
       sql: `INSERT INTO installments (
-              id, loan_id, seq_no, due_date, amount_due, paid_amount, status, recd_date, follow_up_date, chq_no, payment_through, deposit_date,
+              id, loan_id, seq_no, row_type, due_date, amount_due, paid_amount, status, recd_date, follow_up_date, chq_no, payment_through, deposit_date,
               register_code, borrower_code, place, dep_name, bank, remarks, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
               loan_id = excluded.loan_id,
               seq_no = excluded.seq_no,
+              row_type = excluded.row_type,
               due_date = excluded.due_date,
               amount_due = excluded.amount_due,
               paid_amount = excluded.paid_amount,
@@ -1176,6 +1196,7 @@ export async function updateFullLoan(
         instId,
         canonicalLoanId,
         inst.seqNo || idx + 1,
+        inst.rowType === 'PENALTY' ? 'PENALTY' : 'EMI',
         inst.dueDate || '2026-07-01',
         dueAmt,
         paidAmt,
@@ -1219,8 +1240,10 @@ export async function updateFullLoan(
     }
   }
 
+  const totalCompanyAllocated = Array.from(companyTotals.values()).reduce((sum, amt) => sum + amt, 0);
+
   for (const [compId, compAmt] of companyTotals.entries()) {
-    const splitPercent = newTotalAmount > 0 ? Number(((compAmt / newTotalAmount) * 100).toFixed(2)) : 0;
+    const splitPercent = totalCompanyAllocated > 0 ? Number(((compAmt / totalCompanyAllocated) * 100).toFixed(2)) : 0;
     statements.push({
       sql: `INSERT INTO loan_company_splits (id, loan_id, company_id, split_percent, split_amount)
             VALUES (?, ?, ?, ?, ?)`,

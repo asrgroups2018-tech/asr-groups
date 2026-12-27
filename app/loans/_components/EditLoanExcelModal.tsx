@@ -6,7 +6,7 @@ import React, { useState, useMemo, useEffect, useRef } from 'react';
 import styles from './EditLoanExcelModal.module.css';
 import { useApp } from '@/lib/store';
 import { useTheme } from '@/components/providers/ThemeProvider';
-import { Loan, AppStatus, LoanStatus, RepaymentFrequency, InstallmentPayment } from '@/lib/types';
+import { Loan, AppStatus, LoanStatus, RepaymentFrequency, InstallmentPayment, InstallmentRowType } from '@/lib/types';
 import {
   deriveInstallmentStatus,
   getCompanyShareForPaidAmount,
@@ -52,6 +52,8 @@ interface EditLoanExcelModalProps {
 interface EditableInstallmentRow {
   id?: string;
   seqNo: number;
+  rowType: InstallmentRowType;
+  splitCompanies: boolean;
   dueDate: string;
   amountDue: number;
   paidAmount: number;
@@ -410,6 +412,7 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
     currentPaid: number;
   } | null>(null);
   const [pendingBulkAction, setPendingBulkAction] = useState<'Cleared' | 'Pending' | 'Delete' | null>(null);
+  const [pendingDeleteRowIdx, setPendingDeleteRowIdx] = useState<number | null>(null);
   const [isDeletingPayment, setIsDeletingPayment] = useState(false);
   const [addingPaymentSeq, setAddingPaymentSeq] = useState<number | null>(null);
   const prevLoanIdRef = useRef<string | null>(null);
@@ -427,9 +430,13 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
     return customers.find((c) => c.name.trim().toLowerCase() === cleanName) || null;
   }, [customers, loan]);
 
-  // Capital limit for the current loan
+  // Capital limit excludes already-saved Penalty rows so late penalties never trigger false Capital Mismatch
   const capitalAmount = useMemo(() => {
-    return loan ? Number(loan.totalAmount || 0) : 0;
+    if (!loan) return 0;
+    const savedPenaltySum = (loan.installments || [])
+      .filter((inst) => inst.rowType === 'PENALTY')
+      .reduce((sum, inst) => sum + (Number(inst.amountDue) || 0), 0);
+    return Math.max(0, Number(loan.totalAmount || 0) - savedPenaltySum);
   }, [loan]);
 
   // Initialize rows when loan changes
@@ -493,6 +500,11 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
       return {
         id: inst.id,
         seqNo: inst.seqNo || idx + 1,
+        rowType: inst.rowType === 'PENALTY' ? 'PENALTY' : 'EMI',
+        splitCompanies:
+          inst.rowType === 'PENALTY'
+            ? Object.values(companyValues).some((v) => Number(v) > 0)
+            : true,
         dueDate: formatToIso(inst.dueDate) || '2026-07-01',
         amountDue: dueAmt,
         paidAmount: computedPaid,
@@ -522,6 +534,7 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
     setEditingPaymentDraft(null);
     setPendingDeletePayments(null);
     setPendingBulkAction(null);
+    setPendingDeleteRowIdx(null);
     if (isDifferentLoan) {
       setSelectedRowSeqs(new Set());
       setExpandedPaymentSeqs(new Set());
@@ -530,10 +543,24 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
     liveEditsRef.current.clear();
   }, [loan]);
 
-  // Live totals (includes partial collections accurately)
-  const totalLoanAmount = useMemo(() => {
-    return rows.reduce((sum, r) => sum + (Number(r.amountDue) || 0), 0);
+  // Live totals: keep Scheduled EMI Principal separate from Late Penalty Charges so Capital stays exact
+  const scheduledEmiAmount = useMemo(() => {
+    return rows.reduce((sum, r) => sum + (r.rowType === 'PENALTY' ? 0 : (Number(r.amountDue) || 0)), 0);
   }, [rows]);
+
+  const totalPenaltyAmount = useMemo(() => {
+    return rows.reduce((sum, r) => sum + (r.rowType === 'PENALTY' ? (Number(r.amountDue) || 0) : 0), 0);
+  }, [rows]);
+
+  const penaltyRowsCount = useMemo(() => {
+    return rows.filter((r) => r.rowType === 'PENALTY').length;
+  }, [rows]);
+
+  const emiRowsCount = useMemo(() => {
+    return rows.length - penaltyRowsCount;
+  }, [rows.length, penaltyRowsCount]);
+
+  const totalLoanAmount = scheduledEmiAmount + totalPenaltyAmount;
 
   const totalPaidAmount = useMemo(() => {
     return rows.reduce(
@@ -636,6 +663,7 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
           keys.push(`${rowIndex}:${String(column.key)}`);
         }
       });
+      keys.push(`${rowIndex}:remarks`);
       return keys;
     });
   }, [rows.length, visibleCompanyColumns, activeCompanyKeys]);
@@ -699,36 +727,43 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
 
   const hasAnyMismatches = rowMismatches.some((m) => m.isMismatch || m.isOverPaidMismatch);
 
-  // Capital limit & required validations (allow intentional excess with clear notification)
+  // Capital limit & required validations (penalties sit cleanly above capital without causing false mismatch)
   const overCapitalAmount = useMemo(() => {
-    return totalLoanAmount > capitalAmount ? totalLoanAmount - capitalAmount : 0;
-  }, [totalLoanAmount, capitalAmount]);
+    return scheduledEmiAmount > capitalAmount ? scheduledEmiAmount - capitalAmount : 0;
+  }, [scheduledEmiAmount, capitalAmount]);
 
   const hasEmptyOrZeroAmount = useMemo(() => {
     return rows.some((r) => !r.amountDue || Number(r.amountDue) <= 0);
   }, [rows]);
 
-  const isUnderCapital = totalLoanAmount < capitalAmount - 0.01;
-  const isTotalEqualCapital = Math.abs(totalLoanAmount - capitalAmount) < 0.01;
+  const penaltyMissingRemarksRow = useMemo(() => {
+    return rows.find((r) => r.rowType === 'PENALTY' && !r.remarks?.trim());
+  }, [rows]);
 
-  // Blocking validation error (zero amounts, over-paid mismatch, under-capital gap, or split mismatches)
+  const isUnderCapital = scheduledEmiAmount < capitalAmount - 0.01;
+  const isTotalEqualCapital = Math.abs(scheduledEmiAmount - capitalAmount) < 0.01;
+
+  // Blocking validation error (zero amounts, missing penalty reason, over-paid mismatch, under-capital gap, or split mismatches)
   const validationError = useMemo(() => {
     if (hasEmptyOrZeroAmount) {
-      return 'Loan amount is required. Installment amount cannot be empty or zero.';
+      return 'Amount is required. EMI / Penalty amount cannot be empty or zero.';
+    }
+    if (penaltyMissingRemarksRow) {
+      return `Remarks are required for Penalty Row #${penaltyMissingRemarksRow.seqNo} (explain why penalty was charged).`;
     }
     const overPaidRow = rowMismatches.find((m) => m.isOverPaidMismatch);
     if (overPaidRow) {
-      return `Amount Mismatch on EMI #${overPaidRow.seqNo}: Paid (₹${overPaidRow.paidVal.toLocaleString('en-IN')}) exceeds Amount Due (₹${overPaidRow.amt.toLocaleString('en-IN')}).`;
+      return `Amount Mismatch on #${overPaidRow.seqNo}: Paid (₹${overPaidRow.paidVal.toLocaleString('en-IN')}) exceeds Amount Due (₹${overPaidRow.amt.toLocaleString('en-IN')}).`;
     }
     if (isUnderCapital) {
-      const diff = capitalAmount - totalLoanAmount;
-      return `Total installments (₹${totalLoanAmount.toLocaleString('en-IN')}) are ₹${Math.abs(diff).toLocaleString('en-IN')} below capital limit (₹${capitalAmount.toLocaleString('en-IN')}).`;
+      const diff = capitalAmount - scheduledEmiAmount;
+      return `Scheduled EMIs (₹${scheduledEmiAmount.toLocaleString('en-IN')}) are ₹${Math.abs(diff).toLocaleString('en-IN')} below capital limit (₹${capitalAmount.toLocaleString('en-IN')}).`;
     }
     if (rowMismatches.some((m) => m.isMismatch)) {
-      return 'Some individual row company splits do not sum to their installment amount.';
+      return 'Some individual row company splits do not sum to their row amount.';
     }
     return null;
-  }, [hasEmptyOrZeroAmount, isUnderCapital, rowMismatches, capitalAmount, totalLoanAmount]);
+  }, [hasEmptyOrZeroAmount, penaltyMissingRemarksRow, isUnderCapital, rowMismatches, capitalAmount, scheduledEmiAmount]);
 
   const isSaveDisabled = Boolean(validationError) || isSaving;
 
@@ -784,26 +819,20 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
     return ratios;
   }, [loan, activeCompanyKeys]);
 
-  // Distribute splits helper based on established loan ratio
-  const distributeSplits = (amt: number, row: EditableInstallmentRow) => {
+  // Calculate exact company split values map for any EMI or Penalty amount
+  const computeSplitsMap = (amt: number): Record<string, number> => {
     const nextCompanyValues: Record<string, number> = {};
     activeCompanyKeys.forEach((key) => {
       nextCompanyValues[key] = 0;
     });
 
-    if (amt <= 0) {
-      row.companyValues = nextCompanyValues;
-      return row;
-    }
+    if (amt <= 0) return nextCompanyValues;
 
     const entries = Object.entries(loanSplitRatios).filter(
       ([k, ratio]) => (ratio || 0) > 0 && activeCompanyKeys.has(k)
     );
 
-    if (entries.length === 0) {
-      row.companyValues = nextCompanyValues;
-      return row;
-    }
+    if (entries.length === 0) return nextCompanyValues;
 
     const totalRatio = entries.reduce((sum, [_, r]) => sum + r, 0);
     let allocated = 0;
@@ -819,7 +848,12 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
       }
     });
 
-    row.companyValues = nextCompanyValues;
+    return nextCompanyValues;
+  };
+
+  // Distribute splits helper based on established loan ratio
+  const distributeSplits = (amt: number, row: EditableInstallmentRow) => {
+    row.companyValues = computeSplitsMap(amt);
     return row;
   };
 
@@ -860,12 +894,84 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
         status: derivedStatus,
       };
 
-      if (newAmt <= 0) {
+      if (newAmt <= 0 || (updatedRow.rowType === 'PENALTY' && !updatedRow.splitCompanies)) {
         updatedRow.companyValues = Object.fromEntries(Array.from(activeCompanyKeys).map((key) => [key, 0]));
       } else {
         distributeSplits(newAmt, updatedRow);
       }
       return updatedRow;
+    }
+
+    if (field === 'rowMode') {
+      const mode = String(val);
+      if (mode === 'PENALTY_NO_SPLIT') {
+        return {
+          ...currentRow,
+          rowType: 'PENALTY',
+          splitCompanies: false,
+          companyValues: Object.fromEntries(Array.from(activeCompanyKeys).map((key) => [key, 0])),
+        };
+      }
+      if (mode === 'PENALTY_SPLIT') {
+        const splitPenaltyRow: EditableInstallmentRow = {
+          ...currentRow,
+          rowType: 'PENALTY',
+          splitCompanies: true,
+        };
+        if (splitPenaltyRow.amountDue > 0) {
+          distributeSplits(splitPenaltyRow.amountDue, splitPenaltyRow);
+        }
+        return splitPenaltyRow;
+      }
+      const revertedRow: EditableInstallmentRow = {
+        ...currentRow,
+        rowType: 'EMI',
+        splitCompanies: true,
+      };
+      if (revertedRow.amountDue > 0) {
+        distributeSplits(revertedRow.amountDue, revertedRow);
+      }
+      return revertedRow;
+    }
+
+    if (field === 'rowType') {
+      const nextType: InstallmentRowType = String(val) === 'PENALTY' ? 'PENALTY' : 'EMI';
+      if (nextType === 'PENALTY') {
+        return {
+          ...currentRow,
+          rowType: 'PENALTY',
+          splitCompanies: false,
+          companyValues: Object.fromEntries(Array.from(activeCompanyKeys).map((key) => [key, 0])),
+        };
+      }
+      const revertedRow: EditableInstallmentRow = {
+        ...currentRow,
+        rowType: 'EMI',
+        splitCompanies: true,
+      };
+      if (revertedRow.amountDue > 0) {
+        distributeSplits(revertedRow.amountDue, revertedRow);
+      }
+      return revertedRow;
+    }
+
+    if (field === 'splitCompanies') {
+      const shouldSplit = val === 'YES' || val === 1 || String(val).toLowerCase() === 'true';
+      if (!shouldSplit) {
+        return {
+          ...currentRow,
+          splitCompanies: false,
+          companyValues: Object.fromEntries(Array.from(activeCompanyKeys).map((key) => [key, 0])),
+        };
+      }
+      const splitRow: EditableInstallmentRow = {
+        ...currentRow,
+        splitCompanies: true,
+      };
+      if (splitRow.amountDue > 0) {
+        distributeSplits(splitRow.amountDue, splitRow);
+      }
+      return splitRow;
     }
 
     if (field === 'addPayAmount') {
@@ -995,9 +1101,13 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
     }
 
     if (activeCompanyKeys.has(field)) {
+      const nextCompanyAmt = Number(val) || 0;
+      const nextCompanyValues = { ...currentRow.companyValues, [field]: nextCompanyAmt };
+      const hasAnySplit = Object.values(nextCompanyValues).some((v) => Number(v) > 0);
       return {
         ...currentRow,
-        companyValues: { ...currentRow.companyValues, [field]: Number(val) || 0 },
+        splitCompanies: currentRow.rowType === 'PENALTY' ? hasAnySplit : currentRow.splitCompanies,
+        companyValues: nextCompanyValues,
       };
     }
 
@@ -1480,9 +1590,9 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
     });
   };
 
-  // Auto-balance remaining difference to capital
+  // Auto-balance remaining difference to capital (ignores Penalty rows)
   const handleAutoBalanceRemainder = () => {
-    const diff = capitalAmount - totalLoanAmount;
+    const diff = capitalAmount - scheduledEmiAmount;
     if (diff <= 0) return;
 
     const nextSeq = rows.length + 1;
@@ -1491,6 +1601,8 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
     const autoRow: EditableInstallmentRow = {
       id: `INST-NEW-BAL-${Date.now()}-${nextSeq}`,
       seqNo: nextSeq,
+      rowType: 'EMI',
+      splitCompanies: true,
       dueDate: lastDate,
       amountDue: diff,
       paidAmount: 0,
@@ -1519,22 +1631,20 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
     );
   };
 
-  // Add new EMI row
-  const handleAddRow = () => {
+  // Insert new row directly inside the spreadsheet (no popup; select Regular EMI or Penalty inline)
+  const handleInsertRow = () => {
+    const todayIso = new Date().toISOString().slice(0, 10);
     const nextSeq = rows.length + 1;
-    let nextDate = '2026-07-01';
-    if (rows.length > 0) {
-      const lastDate = rows[rows.length - 1].dueDate;
-      nextDate = lastDate || '2026-07-01';
-    }
-
-    const remaining = Math.max(0, capitalAmount - totalLoanAmount);
-    const defaultAmt = remaining > 0 ? remaining : rows.length > 0 ? rows[0].amountDue : 50000;
+    const lastDate = rows.length > 0 ? rows[rows.length - 1].dueDate : todayIso;
+    const emiRemainder = Math.max(0, capitalAmount - scheduledEmiAmount);
+    const defaultAmt = emiRemainder > 0 ? emiRemainder : 0;
 
     const newRow: EditableInstallmentRow = {
       id: `INST-NEW-${Date.now()}-${nextSeq}`,
       seqNo: nextSeq,
-      dueDate: nextDate,
+      rowType: 'EMI',
+      splitCompanies: true,
+      dueDate: lastDate || todayIso,
       amountDue: defaultAmt,
       paidAmount: 0,
       addPayAmount: 0,
@@ -1555,19 +1665,47 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
 
     distributeSplits(defaultAmt, newRow);
     setRows((prev) => [...prev, newRow]);
+    showToast(
+      'Row Inserted',
+      `Inserted Row #${nextSeq}. Choose Type (Regular EMI or Penalty), enter Due (₹), and mention Remarks.`,
+      'info'
+    );
+    requestAnimationFrame(() => {
+      const targetCell = gridCellRefs.current.get(`${rows.length}:amountDue`);
+      targetCell?.focus();
+      targetCell?.select();
+    });
   };
 
-  // Delete row
-  const handleDeleteRow = (index: number) => {
+  // Delete row (always asks confirmation popup before deleting)
+  const requestDeleteSingleRow = (index: number) => {
     if (rows.length <= 1) {
       showToast('Action Blocked', 'A loan must have at least one installment.', 'warning');
       return;
     }
+    setPendingDeleteRowIdx(index);
+  };
+
+  const confirmDeleteSingleRow = () => {
+    if (pendingDeleteRowIdx === null) return;
+    if (rows.length <= 1) {
+      setPendingDeleteRowIdx(null);
+      return;
+    }
+    const deletedRow = rows[pendingDeleteRowIdx];
     setRows((prev) => {
-      const next = prev.filter((_, i) => i !== index);
+      const next = prev.filter((_, i) => i !== pendingDeleteRowIdx);
       return next.map((r, i) => ({ ...r, seqNo: i + 1 }));
     });
     setSelectedRowSeqs(new Set());
+    setPendingDeleteRowIdx(null);
+    if (deletedRow) {
+      showToast(
+        deletedRow.rowType === 'PENALTY' ? 'Penalty Row Removed' : 'Row Removed',
+        `Removed ${deletedRow.rowType === 'PENALTY' ? 'Penalty' : 'EMI'} #${deletedRow.seqNo} (₹${Number(deletedRow.amountDue || 0).toLocaleString('en-IN')}). Click Save & Sync to persist.`,
+        'info'
+      );
+    }
   };
 
   // Tick Box Selection & Bulk Actions
@@ -1676,6 +1814,10 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
   const handleAutoBalanceRow = (index: number) => {
     const row = rows[index];
     if (!row) return;
+    if (row.rowType === 'PENALTY' && !row.splitCompanies) {
+      showToast('No Split Enabled', `Penalty Row #${row.seqNo} is set to No Company Split. Choose Split: Yes if you want company splits.`, 'info');
+      return;
+    }
     const amt = Number(row.amountDue) || 0;
     if (amt <= 0) return;
 
@@ -1814,9 +1956,19 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
     setRows(rowsToSave);
 
     // Re-validate using flushed rows
+    const flushedEmiTotal = rowsToSave.reduce((s, r) => s + (r.rowType === 'PENALTY' ? 0 : (Number(r.amountDue) || 0)), 0);
     const flushedTotal = rowsToSave.reduce((s, r) => s + (Number(r.amountDue) || 0), 0);
     if (rowsToSave.some((r) => !r.amountDue || Number(r.amountDue) <= 0)) {
-      showToast('Validation Error', 'Loan amount is required. Installment amount cannot be empty or zero.', 'warning');
+      showToast('Validation Error', 'Amount is required. EMI / Penalty amount cannot be empty or zero.', 'warning');
+      return;
+    }
+    const missingPenaltyRemark = rowsToSave.find((r) => r.rowType === 'PENALTY' && !r.remarks?.trim());
+    if (missingPenaltyRemark) {
+      showToast(
+        'Remarks Required',
+        `Please enter Remarks on Penalty Row #${missingPenaltyRemark.seqNo} explaining why the penalty was added.`,
+        'warning'
+      );
       return;
     }
     for (const r of rowsToSave) {
@@ -1825,17 +1977,17 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
       if (dueAmt > 0 && paidVal > dueAmt + 0.01) {
         showToast(
           'Amount Mismatch',
-          `EMI #${r.seqNo}: Paid (₹${paidVal.toLocaleString('en-IN')}) exceeds Amount Due (₹${dueAmt.toLocaleString('en-IN')}).`,
+          `#${r.seqNo}: Paid (₹${paidVal.toLocaleString('en-IN')}) exceeds Amount Due (₹${dueAmt.toLocaleString('en-IN')}).`,
           'error'
         );
         return;
       }
     }
-    if (flushedTotal < capitalAmount - 0.01) {
-      const diff = capitalAmount - flushedTotal;
+    if (flushedEmiTotal < capitalAmount - 0.01) {
+      const diff = capitalAmount - flushedEmiTotal;
       showToast(
         'Validation Error',
-        `Total installments (₹${flushedTotal.toLocaleString('en-IN')}) are ₹${Math.abs(diff).toLocaleString('en-IN')} below capital limit (₹${capitalAmount.toLocaleString('en-IN')}).`,
+        `Scheduled EMIs (₹${flushedEmiTotal.toLocaleString('en-IN')}) are ₹${Math.abs(diff).toLocaleString('en-IN')} below capital limit (₹${capitalAmount.toLocaleString('en-IN')}).`,
         'warning'
       );
       return;
@@ -1908,6 +2060,7 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
         return {
           id: r.id && !r.id.startsWith('INST-NEW') ? r.id : undefined,
           seqNo: Number(r.seqNo),
+          rowType: (r.rowType === 'PENALTY' ? 'PENALTY' : 'EMI') as InstallmentRowType,
           dueDate: r.dueDate,
           amountDue: Number(r.amountDue) || 0,
           paidAmount: Number(r.paidAmount) || 0,
@@ -1948,15 +2101,15 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
       setIsSaving(false);
 
       if (result) {
-        if (flushedTotal > capitalAmount) {
-          const excess = flushedTotal - capitalAmount;
+        if (flushedEmiTotal > capitalAmount) {
+          const excess = flushedEmiTotal - capitalAmount;
           showToast(
             'Extra Capital Saved',
-            `Loan updated to ₹${flushedTotal.toLocaleString('en-IN')} (+₹${excess.toLocaleString('en-IN')} above prior ₹${capitalAmount.toLocaleString('en-IN')} capital).`,
+            `Loan updated to ₹${flushedTotal.toLocaleString('en-IN')} (+₹${excess.toLocaleString('en-IN')} extra above prior ₹${capitalAmount.toLocaleString('en-IN')} capital).`,
             'info'
           );
         } else {
-          showToast('Saved Successfully', 'Loan edits, payment entries, and company shares synced to database.', 'success');
+          showToast('Saved Successfully', 'Loan edits, penalties, remarks, payments, and company shares synced to database.', 'success');
         }
         onClose();
       }
@@ -1968,7 +2121,8 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
 
   if (!isOpen || !loan) return null;
 
-  const remainingDiff = capitalAmount - totalLoanAmount;
+  const remainingDiff = capitalAmount - scheduledEmiAmount;
+  const hasNewInsertedRows = rows.some((r) => !r.id || r.id.startsWith('INST-NEW'));
 
   return (
     <ModalFrame onClose={onClose} dismissible={!(isSaving)} className="fixed inset-0 z-50 flex items-center justify-center p-1.5 sm:p-4 bg-black/80 backdrop-blur-xs animate-in fade-in duration-150">
@@ -2001,12 +2155,32 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
 
               <div className="flex items-center gap-1.5 flex-wrap mt-1.5">
                 <span
-                  title={formatAmountWordsTooltip(capitalAmount, 'Loan Capital')}
+                  title={formatAmountWordsTooltip(scheduledEmiAmount, 'Loan Capital (EMIs)')}
                   className="font-mono text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded-md bg-amber-100 text-amber-950 border border-amber-300 flex items-center gap-1 shrink-0 shadow-2xs"
                 >
                   <span className="text-amber-800">Capital:</span>
-                  <MoneyDisplay amount={capitalAmount} size="xs" amountClassName="text-amber-950 font-bold" />
+                  <MoneyDisplay amount={scheduledEmiAmount} size="xs" amountClassName="text-amber-950 font-bold" />
                 </span>
+
+                {totalPenaltyAmount > 0 && (
+                  <span
+                    title={formatAmountWordsTooltip(totalPenaltyAmount, 'Late Penalty Charges')}
+                    className={`${styles.headerPenaltyBadge} font-mono text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded-md flex items-center gap-1 shrink-0`}
+                  >
+                    <span className="text-amber-700 dark:text-amber-300">+ Penalty ({penaltyRowsCount}):</span>
+                    <MoneyDisplay amount={totalPenaltyAmount} size="xs" amountClassName="text-amber-950 dark:text-amber-100 font-bold" />
+                  </span>
+                )}
+
+                {totalPenaltyAmount > 0 && (
+                  <span
+                    title={formatAmountWordsTooltip(totalLoanAmount, 'Total Collectible (Capital + Penalty)')}
+                    className="font-mono text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-900 border border-slate-300 flex items-center gap-1 shrink-0 shadow-2xs"
+                  >
+                    <span className="text-slate-600">Total:</span>
+                    <MoneyDisplay amount={totalLoanAmount} size="xs" amountClassName="text-slate-900 font-bold" />
+                  </span>
+                )}
 
                 {totalPaidAmount > 0 && (
                   <span
@@ -2045,7 +2219,7 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
               </div>
 
               <p className="text-[10px] sm:text-[11px] text-slate-500 font-mono mt-1 hidden lg:block">
-                Capital Limit: ₹{capitalAmount.toLocaleString('en-IN')} ({numberToIndianWords(capitalAmount)}) • Paid: ₹{totalPaidAmount.toLocaleString('en-IN')} ({paidRowsCount} Full{partialRowsCount > 0 ? `, ${partialRowsCount} Partial` : ''}) • Pending: ₹{totalPendingAmount.toLocaleString('en-IN')} ({pendingRowsCount} EMIs) • Atomic Sync
+                Capital Limit: ₹{capitalAmount.toLocaleString('en-IN')} ({numberToIndianWords(capitalAmount)}){totalPenaltyAmount > 0 ? ` • Penalty: ₹${totalPenaltyAmount.toLocaleString('en-IN')}` : ''} • Paid: ₹{totalPaidAmount.toLocaleString('en-IN')} ({paidRowsCount} Full{partialRowsCount > 0 ? `, ${partialRowsCount} Partial` : ''}) • Pending: ₹{totalPendingAmount.toLocaleString('en-IN')} ({pendingRowsCount} Rows) • Atomic Sync
               </p>
             </div>
           </div>
@@ -2053,7 +2227,7 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
           <div className="grid grid-cols-2 md:flex items-center gap-2 shrink-0 w-full md:w-auto">
             <button
               type="button"
-              onClick={handleAddRow}
+              onClick={handleInsertRow}
               className={`${styles.insertRowBtn} px-3 sm:px-3.5 py-2 text-xs font-bold rounded-xl shadow-2xs flex items-center justify-center gap-1.5 cursor-pointer btn-press whitespace-nowrap`}
             >
               <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#C5A059]" />
@@ -2082,13 +2256,13 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
           </div>
         </div>
 
-        {/* ─── Over-Capital Notification Banner (When Extra Capital Above Initial Limit Is Added) ─── */}
+        {/* ─── Over-Capital Notification Banner (When Extra Principal/EMI Above Initial Capital Limit Is Added) ─── */}
         {!validationError && overCapitalAmount > 0 && (
           <div className={`${styles.overCapitalBanner} text-xs font-bold font-mono flex items-center justify-between flex-wrap gap-2 shrink-0 animate-in fade-in duration-100`}>
             <div className="flex items-center gap-2 flex-wrap">
               <Info className="w-4 h-4 text-amber-500 shrink-0" />
               <span>
-                Over-Capital Notice: Installments total ₹{totalLoanAmount.toLocaleString('en-IN')} (+₹{overCapitalAmount.toLocaleString('en-IN')} extra above ₹{capitalAmount.toLocaleString('en-IN')} loan capital).
+                Over-Capital Notice: Scheduled EMIs total ₹{scheduledEmiAmount.toLocaleString('en-IN')} (+₹{overCapitalAmount.toLocaleString('en-IN')} extra above ₹{capitalAmount.toLocaleString('en-IN')} loan capital).
               </span>
             </div>
             <span className="text-[10px] uppercase px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/40">
@@ -2231,7 +2405,7 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                 ))}
               </div>
               <span className="text-[11px] font-mono text-slate-500 font-bold shrink-0">
-                {rows.length} {rows.length === 1 ? 'EMI' : 'EMIs'}
+                {emiRowsCount} {emiRowsCount === 1 ? 'EMI' : 'EMIs'}{penaltyRowsCount > 0 ? ` + ${penaltyRowsCount} Penalty` : ''}
               </span>
             </div>
           </div>
@@ -2479,7 +2653,7 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
             {/* Table Header */}
             <thead className="font-mono shadow-2xs">
               <tr className={styles.sheetTheadRow}>
-                <th className={`${styles.sheetTh} ${styles.sheetStickySeqTh} w-[56px] text-center`}>
+                <th className={`${styles.sheetTh} ${styles.sheetStickySeqTh} ${penaltyRowsCount > 0 ? 'w-[104px]' : 'w-[56px]'} text-center`}>
                   <div className="inline-flex items-center justify-center gap-1">
                     <input
                       type="checkbox"
@@ -2491,6 +2665,9 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                     <span>#</span>
                   </div>
                 </th>
+                {hasNewInsertedRows && (
+                  <th className={`${styles.sheetTh} w-[168px] text-center`}>Row Type</th>
+                )}
                 <th className={`${styles.sheetTh} w-[112px]`}>Due Date</th>
                 <th className={`${styles.sheetTh} w-[78px]`}>Place</th>
                 <th className={`${styles.sheetTh} ${styles.colAmountTh} w-[74px] text-right font-bold`}>Due (₹)</th>
@@ -2525,6 +2702,7 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                 })}
 
                 <th className={`${styles.sheetTh} w-[112px]`}>Follow-Up Date</th>
+                <th className={`${styles.sheetTh} w-[156px]`}>Remarks</th>
                 <th className={`${styles.sheetTh} w-[56px] text-center`}>Action</th>
               </tr>
             </thead>
@@ -2533,6 +2711,7 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
             <tbody className="font-mono text-xs">
               {rows.map((row, idx) => {
                 const validation = rowMismatches[idx] || { isMismatch: false, isOverPaidMismatch: false, overPaidDiff: 0 };
+                const isPenaltyRow = row.rowType === 'PENALTY';
                 const isRowPaid = isStatusPaid(row.status);
                 const isRowPartial = isPartialStatus(row.status);
                 const isRowSelected = selectedRowSeqs.has(row.seqNo);
@@ -2554,7 +2733,9 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                 const isRecdDateMissing = rowHasPayment && !row.recdDate?.trim();
                 const isModeMissing = rowHasPayment && !row.paymentThrough?.trim();
                 const isChequeMissing = row.paymentThrough?.trim().toUpperCase() === 'CHEQUE' && !row.chqNo?.trim();
-                const totalTableColSpan = 13 + visibleCompanyColumns.length;
+                const isPenaltyRemarkMissing = isPenaltyRow && !row.remarks?.trim();
+                const totalTableColSpan = (hasNewInsertedRows ? 15 : 14) + visibleCompanyColumns.length;
+                const isNewInsertedRow = !row.id || row.id.startsWith('INST-NEW');
 
                 return (
                   <React.Fragment key={row.id || row.seqNo}>
@@ -2562,7 +2743,7 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                     onClick={() => {
                       if (canExpandPayments) toggleExpandPayments(row.seqNo);
                     }}
-                    title={canExpandPayments ? `Click row to ${isPaymentsExpanded ? 'hide' : 'view / edit'} part-payments for EMI #${row.seqNo}` : undefined}
+                    title={canExpandPayments ? `Click row to ${isPaymentsExpanded ? 'hide' : 'view / edit'} part-payments for #${row.seqNo}` : undefined}
                     className={`transition-colors ${canExpandPayments ? 'cursor-pointer' : ''} ${
                       isRowSelected
                         ? styles.sheetRowSelected
@@ -2570,6 +2751,8 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                         ? 'bg-rose-50/80 dark:bg-rose-950/30'
                         : isRowPaid
                         ? 'bg-emerald-100/90 hover:bg-emerald-200/80 font-bold'
+                        : isPenaltyRow
+                        ? styles.sheetRowPenalty
                         : isRowPartial
                         ? styles.sheetRowPartial
                         : validation.isMismatch
@@ -2579,11 +2762,11 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                         : 'bg-[#FAF9F6]'
                     } hover:bg-amber-50/40`}
                   >
-                    {/* Tick Box + S.No + Expand Chevron ONLY for Partial / Recorded Payments */}
+                    {/* Tick Box + S.No + Inline Penalty Indicator + Expand Chevron */}
                     <td className={`${styles.sheetTd} p-0 text-center font-bold sticky left-0 z-10 ${
                       isRowPaid ? 'bg-emerald-200/90 text-emerald-950 font-black' : 'bg-[#F4F1EA] text-slate-500'
                     }`}>
-                      <div className="py-1.5 px-1 flex items-center justify-center gap-0.5 whitespace-nowrap">
+                      <div className="py-1.5 px-1.5 flex items-center justify-center gap-1 whitespace-nowrap">
                         <input
                           type="checkbox"
                           aria-label={`Select row ${row.seqNo}`}
@@ -2593,6 +2776,14 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                           className={styles.rowCheckbox}
                         />
                         <span className="text-[11px] tabular-nums">{row.seqNo}</span>
+                        {isPenaltyRow && (
+                          <span
+                            className={styles.penaltyRowPill}
+                            title={row.splitCompanies ? 'Late Penalty (Split across companies)' : 'Late Penalty (No company split)'}
+                          >
+                            Penalty
+                          </span>
+                        )}
                         {canExpandPayments && (
                           <span className={styles.rowExpandChevron} title={`${rowPayments.length} Payments`}>
                             {isPaymentsExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
@@ -2600,6 +2791,44 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                         )}
                       </div>
                     </td>
+
+                    {/* Dynamic Row Type & Split Mode Column (Shown ONLY while inserting unsaved rows; disappears after Save & Sync) */}
+                    {hasNewInsertedRows && (
+                      <td
+                        onClick={(e) => e.stopPropagation()}
+                        className={`${styles.sheetTd} ${styles.sheetSelectCell} ${isNewInsertedRow && isPenaltyRow ? styles.penaltySelectActive : ''} p-1 ${isRowPaid ? 'bg-emerald-100/90' : ''}`}
+                      >
+                        {isNewInsertedRow ? (
+                          <CustomSelect
+                            value={
+                              !isPenaltyRow
+                                ? 'EMI'
+                                : row.splitCompanies
+                                ? 'PENALTY_SPLIT'
+                                : 'PENALTY_NO_SPLIT'
+                            }
+                            options={[
+                              { value: 'EMI', label: 'Regular EMI' },
+                              { value: 'PENALTY_NO_SPLIT', label: 'Penalty · No Split' },
+                              { value: 'PENALTY_SPLIT', label: 'Penalty · Split' },
+                            ]}
+                            onChange={(val) => handleCellChange(idx, 'rowMode', val)}
+                            size="sm"
+                            noTruncate
+                            buttonClassName="min-h-[1.78rem] w-full rounded-md border-slate-300 bg-white px-2 text-[11px] whitespace-nowrap leading-tight font-bold text-slate-800"
+                            menuClassName="min-w-[196px] w-max whitespace-nowrap"
+                          />
+                        ) : (
+                          <div className="flex items-center justify-center">
+                            {isPenaltyRow ? (
+                              <span className={styles.penaltyRowPill}>Penalty</span>
+                            ) : (
+                              <span className={styles.savedRowTypeChip}>EMI</span>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                    )}
 
                     {/* Due Date with Custom DatePicker */}
                     <td
@@ -2633,10 +2862,12 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
 
                     {/* Amount Due */}
                     <td
-                      title={formatAmountWordsTooltip(row.amountDue, 'Amount Due')}
+                      title={formatAmountWordsTooltip(row.amountDue, isPenaltyRow ? 'Penalty Due' : 'Amount Due')}
                       className={`${styles.sheetTd} p-0 transition-colors ${
                         isRowPaid
                           ? 'bg-emerald-200/90 text-emerald-950 font-black'
+                          : isPenaltyRow
+                          ? styles.penaltyDueCell
                           : 'bg-amber-50/40'
                       }`}
                     >
@@ -2856,14 +3087,20 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                             <FastGridCellInput
                               value={val}
                               numeric
-                              placeholder="0"
-                              title={formatAmountWordsTooltip(val, `${col.label} Scheduled`)}
+                              placeholder={isPenaltyRow && !row.splitCompanies ? 'No Split' : '0'}
+                              title={
+                                isPenaltyRow && !row.splitCompanies && val === 0
+                                  ? `${col.label}: No share allocated on this Penalty`
+                                  : formatAmountWordsTooltip(val, `${col.label} Scheduled`)
+                              }
                               onLiveDraft={(draftVal) => liveEditsRef.current.set(`${idx}:${col.key}`, { rowIdx: idx, field: col.key, val: Number(draftVal) || 0 })}
                               onCommit={(value) => handleCellChange(idx, col.key, Number(value) || 0)}
                               onEnter={() => focusNextGridCell(`${idx}:${String(col.key)}`)}
                               onNavigate={(direction) => navigateGridCell(`${idx}:${String(col.key)}`, direction)}
                               registerRef={registerGridCell(`${idx}:${String(col.key)}`)}
                               className={`${styles.gridCellInput} px-2 py-1.5 text-right font-semibold ${
+                                isPenaltyRow && !row.splitCompanies && val === 0 ? styles.companyNoSplitInput : ''
+                              } ${
                                 isRowPaid ? 'text-emerald-950 font-bold' : ''
                               }`}
                             />
@@ -2934,6 +3171,26 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                       )}
                     </td>
 
+                    {/* Remarks (Mandatory on Penalty rows; editable across all rows & saved in DB) */}
+                    <td
+                      onClick={(e) => e.stopPropagation()}
+                      title={isPenaltyRemarkMissing ? 'Remarks are required on Penalty rows to document the reason' : (row.remarks || 'Enter remarks / reason')}
+                      className={`${styles.sheetTd} p-0 ${isPenaltyRemarkMissing ? styles.fieldRequiredWarn : ''} ${isRowPaid ? 'bg-emerald-100/90' : ''}`}
+                    >
+                      <FastGridCellInput
+                        value={row.remarks}
+                        placeholder={isPenaltyRow ? 'Reason *' : 'Remarks...'}
+                        onLiveDraft={(val) => liveEditsRef.current.set(`${idx}:remarks`, { rowIdx: idx, field: 'remarks', val })}
+                        onCommit={(value) => handleCellChange(idx, 'remarks', String(value))}
+                        onEnter={() => focusNextGridCell(`${idx}:remarks`)}
+                        onNavigate={(direction) => navigateGridCell(`${idx}:remarks`, direction)}
+                        registerRef={registerGridCell(`${idx}:remarks`)}
+                        className={`${styles.gridCellInput} px-2 py-1.5 text-[11px] ${
+                          isRowPaid ? 'text-emerald-950 font-bold' : ''
+                        }`}
+                      />
+                    </td>
+
                     {/* Actions */}
                     <td
                       onClick={(e) => e.stopPropagation()}
@@ -2951,9 +3208,9 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleDeleteRow(idx)}
+                          onClick={() => requestDeleteSingleRow(idx)}
                           className={`${styles.sheetRowBtn} ${styles.sheetRowBtnDelete} cursor-pointer`}
-                          title="Delete row"
+                          title="Delete row (asks confirmation)"
                           aria-label={`Delete row ${row.seqNo}`}
                         >
                           <Trash2 className="w-3 h-3" />
@@ -2977,7 +3234,7 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                             <div className="flex flex-wrap items-center gap-2">
                               <Receipt className="w-4 h-4 text-[#701A35] dark:text-[#EED8A1]" />
                               <span className="text-xs font-extrabold uppercase tracking-wider text-[#701A35] dark:text-[#EED8A1]">
-                                EMI #{row.seqNo} Part-Payment Breakdown ({rowPayments.length} {rowPayments.length === 1 ? 'Payment' : 'Payments'})
+                                {isPenaltyRow ? 'Penalty' : 'EMI'} #{row.seqNo} Part-Payment Breakdown ({rowPayments.length} {rowPayments.length === 1 ? 'Payment' : 'Payments'})
                               </span>
                             </div>
                             <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
@@ -3456,8 +3713,8 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
             {/* ─── Exact Aligned Footer Totals Row ─── */}
             <tfoot className={`${styles.sheetFooter} font-mono text-xs font-bold text-slate-900 shadow-xs`}>
               <tr>
-                <td colSpan={3} className={`${styles.sheetFooterTd} ${styles.sheetFooterSticky} text-left font-extrabold tracking-wide whitespace-nowrap`}>
-                  TOTAL · {rows.length} {rows.length === 1 ? 'EMI' : 'EMIs'}
+                <td colSpan={hasNewInsertedRows ? 4 : 3} className={`${styles.sheetFooterTd} ${styles.sheetFooterSticky} text-left font-extrabold tracking-wide whitespace-nowrap`}>
+                  TOTAL · {emiRowsCount} {emiRowsCount === 1 ? 'EMI' : 'EMIs'}{penaltyRowsCount > 0 ? ` + ${penaltyRowsCount} Penalty` : ''}
                 </td>
                 <td
                   title={formatAmountWordsTooltip(totalLoanAmount, 'Total Scheduled')}
@@ -3558,6 +3815,7 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                 })}
 
                 <td className={styles.sheetFooterTd} />
+                <td className={styles.sheetFooterTd} />
                 <td className={`${styles.sheetFooterTd} text-center text-[10px] font-bold tracking-wider uppercase text-emerald-500`}>
                   {isTotalEqualCapital ? 'Ready' : 'Check'}
                 </td>
@@ -3567,6 +3825,194 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
         </div>
         </div>
       </div>
+
+      {/* ─── Single Row Deletion Confirmation Dialog (Detailed Excel Table Format) ─── */}
+      {pendingDeleteRowIdx !== null && rows[pendingDeleteRowIdx] && (() => {
+        const targetRow = rows[pendingDeleteRowIdx];
+        const isPenalty = targetRow.rowType === 'PENALTY';
+        const rowPaid = getInstallmentPaidAmount({
+          status: targetRow.status,
+          amountDue: targetRow.amountDue,
+          paidAmount: targetRow.paidAmount,
+        });
+        const rowBal = Math.max(0, (Number(targetRow.amountDue) || 0) - rowPaid);
+        const activeSplitCols = visibleCompanyColumns.filter(
+          (col) => activeCompanyKeys.has(col.key) && (Number(targetRow.companyValues[col.key]) || 0) > 0
+        );
+        const remainingEmiAfter = scheduledEmiAmount - (isPenalty ? 0 : (Number(targetRow.amountDue) || 0));
+        const remainingPenaltyAfter = totalPenaltyAmount - (isPenalty ? (Number(targetRow.amountDue) || 0) : 0);
+
+        return (
+          <div
+            className={styles.confirmBackdrop}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-row-title"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setPendingDeleteRowIdx(null);
+            }}
+          >
+            <div className={`${styles.confirmDialog} ${styles.confirmDialogWide}`}>
+              <div className={styles.confirmDialogHeader}>
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className={styles.confirmIconBadge}>
+                    <Trash2 className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h3 id="delete-row-title" className="text-sm font-extrabold tracking-tight font-serif">
+                        Confirm Delete Row #{targetRow.seqNo}
+                      </h3>
+                      <span className={isPenalty ? styles.penaltyTypeBadge : 'px-2 py-0.5 rounded bg-slate-500/15 text-[9.5px] font-mono font-bold uppercase border border-slate-400/30'}>
+                        {isPenalty ? 'Penalty' : 'Regular EMI'}
+                      </span>
+                    </div>
+                    <p className="text-[11px] opacity-80 font-mono truncate">
+                      Review complete row details before removing from {loan.codeNo || loan.id}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPendingDeleteRowIdx(null)}
+                  className={styles.confirmCloseBtn}
+                  title="Close popup"
+                  aria-label="Close delete row confirmation"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-4 sm:p-5 space-y-3.5 text-xs">
+                {/* Table 1: Schedule, Status, Mode & Remarks Details */}
+                <div className="rounded-xl border border-[#701A35]/20 dark:border-[#EED8A1]/20 overflow-x-auto bg-slate-500/5">
+                  <table className="w-full text-left font-mono text-[11px] border-collapse">
+                    <thead className="bg-[#701A35]/10 dark:bg-[#251320]/75 border-b border-[#701A35]/15 dark:border-[#EED8A1]/20">
+                      <tr>
+                        <th className="px-3 py-2 font-extrabold border-r border-slate-400/15"># / Type</th>
+                        <th className="px-3 py-2 font-extrabold border-r border-slate-400/15">Due Date</th>
+                        <th className="px-3 py-2 font-extrabold border-r border-slate-400/15">Place</th>
+                        <th className="px-3 py-2 font-extrabold border-r border-slate-400/15">Status</th>
+                        <th className="px-3 py-2 font-extrabold border-r border-slate-400/15">Mode / Recd</th>
+                        <th className="px-3 py-2 font-extrabold">Remarks</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td className="px-3 py-2.5 font-bold border-r border-slate-400/15 whitespace-nowrap">
+                          #{targetRow.seqNo} · {isPenalty ? 'Penalty' : 'EMI'}
+                        </td>
+                        <td className="px-3 py-2.5 font-semibold border-r border-slate-400/15 whitespace-nowrap">
+                          {targetRow.dueDate || '—'}
+                        </td>
+                        <td className="px-3 py-2.5 border-r border-slate-400/15 whitespace-nowrap">
+                          {targetRow.place || '—'}
+                        </td>
+                        <td className="px-3 py-2.5 border-r border-slate-400/15 whitespace-nowrap">
+                          <span className="px-2 py-0.5 rounded bg-[#701A35]/12 dark:bg-[#EED8A1]/12 font-bold text-[10px] uppercase">
+                            {targetRow.status || 'Pending'}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2.5 border-r border-slate-400/15 whitespace-nowrap">
+                          {[targetRow.paymentThrough, targetRow.recdDate].filter(Boolean).join(' · ') || '—'}
+                        </td>
+                        <td className="px-3 py-2.5 max-w-[180px] break-words">
+                          {targetRow.remarks || '—'}
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Table 2: Amount & Company Share Breakdown */}
+                <div className="rounded-xl border border-[#C5A059]/35 overflow-x-auto bg-slate-500/5">
+                  <table className="w-full text-right font-mono text-[11px] border-collapse">
+                    <thead className="bg-[#C5A059]/12 dark:bg-[#C5A059]/15 border-b border-[#C5A059]/30">
+                      <tr>
+                        <th className="px-3 py-2 font-extrabold border-r border-slate-400/15">Due (₹)</th>
+                        <th className="px-3 py-2 font-extrabold border-r border-slate-400/15">Paid (₹)</th>
+                        <th className="px-3 py-2 font-extrabold border-r border-slate-400/15">Balance (₹)</th>
+                        {activeSplitCols.map((col) => (
+                          <th key={col.key} className="px-3 py-2 font-extrabold border-r last:border-r-0 border-slate-400/15">
+                            {col.label}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td
+                          title={formatAmountWordsTooltip(Number(targetRow.amountDue) || 0, 'Row Due Amount')}
+                          className="px-3 py-2.5 font-extrabold text-[#B45309] dark:text-[#EED8A1] border-r border-slate-400/15 tabular-nums whitespace-nowrap"
+                        >
+                          ₹{Number(targetRow.amountDue || 0).toLocaleString('en-IN')}
+                        </td>
+                        <td
+                          title={formatAmountWordsTooltip(rowPaid, 'Paid Amount')}
+                          className="px-3 py-2.5 font-extrabold text-emerald-600 dark:text-emerald-300 border-r border-slate-400/15 tabular-nums whitespace-nowrap"
+                        >
+                          ₹{rowPaid.toLocaleString('en-IN')}
+                        </td>
+                        <td
+                          title={rowBal > 0 ? formatAmountWordsTooltip(rowBal, 'Pending Balance') : 'Settled'}
+                          className="px-3 py-2.5 font-extrabold text-rose-600 dark:text-rose-300 border-r border-slate-400/15 tabular-nums whitespace-nowrap"
+                        >
+                          ₹{rowBal.toLocaleString('en-IN')}
+                        </td>
+                        {activeSplitCols.map((col) => (
+                          <td key={col.key} className="px-3 py-2.5 font-bold border-r last:border-r-0 border-slate-400/15 tabular-nums whitespace-nowrap">
+                            ₹{Number(targetRow.companyValues[col.key] || 0).toLocaleString('en-IN')}
+                          </td>
+                        ))}
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Impact Summary After Deletion */}
+                <div className="grid grid-cols-2 gap-2.5 font-mono text-[11px]">
+                  <div className="rounded-lg border border-slate-400/25 bg-slate-500/8 px-3 py-2">
+                    <span className="block text-[9.5px] uppercase opacity-75">After Deletion Rows</span>
+                    <strong>{rows.length - 1} Remaining ({isPenalty ? `${emiRowsCount} EMI` : `${Math.max(0, emiRowsCount - 1)} EMI`}{remainingPenaltyAfter > 0 ? ` + Penalty` : ''})</strong>
+                  </div>
+                  <div className="rounded-lg border border-slate-400/25 bg-slate-500/8 px-3 py-2 text-right">
+                    <span className="block text-[9.5px] uppercase opacity-75">New Total Collectible</span>
+                    <strong>₹{(remainingEmiAfter + remainingPenaltyAfter).toLocaleString('en-IN')}</strong>
+                  </div>
+                </div>
+
+                {rowPaid > 0 && (
+                  <p className="rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-[11px] font-semibold text-rose-600 dark:text-rose-300">
+                    Warning: Deleting this row removes ₹{rowPaid.toLocaleString('en-IN')} in recorded payments ({targetRow.payments?.length || 1} entry/entries).
+                  </p>
+                )}
+
+                <p className="text-[11px] opacity-80 leading-relaxed">
+                  Click <strong>Confirm Delete</strong> to remove this row from the sheet, then click <strong>Save &amp; Sync</strong> to save to the database.
+                </p>
+
+                <div className="flex items-center justify-end gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setPendingDeleteRowIdx(null)}
+                    className={`${styles.bulkBtnClear} px-4 py-2 rounded-xl font-bold text-xs cursor-pointer`}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={confirmDeleteSingleRow}
+                    className={`${styles.confirmDeleteBtn} px-4 py-2 rounded-xl font-bold text-xs cursor-pointer inline-flex items-center gap-1.5`}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Confirm Delete</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ─── Payment Deletion Confirmation Dialog (Executive ASR Theme) ─── */}
       {pendingDeletePayments && (() => {

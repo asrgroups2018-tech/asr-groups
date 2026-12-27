@@ -238,6 +238,7 @@ interface AppContextType {
         remarks?: string | null;
       }[];
       dueDate?: string;
+      rowType?: 'EMI' | 'PENALTY';
       paymentThrough?: string | null;
       chqNo?: string | null;
       depositDate?: string | null;
@@ -264,6 +265,7 @@ interface AppContextType {
       installments: {
         id?: string;
         seqNo: number;
+        rowType?: 'EMI' | 'PENALTY';
         dueDate: string;
         amountDue: number;
         paidAmount?: number;
@@ -839,6 +841,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         remarks?: string | null;
       }[];
       dueDate?: string;
+      rowType?: 'EMI' | 'PENALTY';
       paymentThrough?: string | null;
       chqNo?: string | null;
       depositDate?: string | null;
@@ -909,6 +912,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       installments: {
         id?: string;
         seqNo: number;
+        rowType?: 'EMI' | 'PENALTY';
         dueDate: string;
         amountDue: number;
         paidAmount?: number;

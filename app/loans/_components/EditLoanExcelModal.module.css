@@ -756,6 +756,18 @@
   color: #f1f5f9 !important;
 }
 
+.penaltySelectActive :global(button) {
+  background: rgba(245, 158, 11, 0.14) !important;
+  border-color: rgba(217, 119, 6, 0.48) !important;
+  color: #92400e !important;
+}
+
+:global(html[data-theme='dark']) .penaltySelectActive :global(button) {
+  background: linear-gradient(135deg, rgba(180, 83, 9, 0.28) 0%, rgba(112, 26, 53, 0.22) 100%) !important;
+  border-color: rgba(251, 191, 36, 0.5) !important;
+  color: #fde68a !important;
+}
+
 .sheetSelectCell :global(button) {
   min-height: 1.78rem;
   height: auto;
@@ -1551,6 +1563,10 @@
   overflow: hidden;
 }
 
+.confirmDialogWide {
+  max-width: 42rem;
+}
+
 .confirmDialog::before {
   content: '';
   position: absolute;
@@ -1668,5 +1684,149 @@
 .confirmDeleteBtn:active {
   transform: scale(0.97);
 }
+
+/* ── Penalty Row Highlight, Badges & Executive Header Pill ── */
+.headerPenaltyBadge {
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(217, 119, 6, 0.44);
+  color: #92400e;
+  box-shadow: 0 1px 4px rgba(217, 119, 6, 0.12);
+}
+
+:global(html[data-theme='dark']) .headerPenaltyBadge {
+  background: linear-gradient(135deg, rgba(180, 83, 9, 0.28) 0%, rgba(112, 26, 53, 0.24) 100%);
+  border-color: rgba(251, 191, 36, 0.48);
+  color: #fde68a;
+  box-shadow: 0 0 14px rgba(245, 158, 11, 0.16);
+}
+
+.sheetRowPenalty {
+  background: linear-gradient(90deg, rgba(245, 158, 11, 0.1) 0%, rgba(245, 158, 11, 0.03) 100%) !important;
+  box-shadow: inset 3px 0 0 #d97706;
+}
+
+.sheetRowPenalty:hover {
+  background: linear-gradient(90deg, rgba(245, 158, 11, 0.16) 0%, rgba(245, 158, 11, 0.06) 100%) !important;
+}
+
+:global(html[data-theme='dark']) .sheetRowPenalty {
+  background: linear-gradient(90deg, rgba(217, 119, 6, 0.16) 0%, rgba(112, 26, 53, 0.09) 100%) !important;
+  box-shadow: inset 3px 0 0 #f59e0b;
+}
+
+:global(html[data-theme='dark']) .sheetRowPenalty:hover {
+  background: linear-gradient(90deg, rgba(217, 119, 6, 0.22) 0%, rgba(112, 26, 53, 0.14) 100%) !important;
+}
+
+.penaltyDueCell {
+  background: rgba(245, 158, 11, 0.16) !important;
+  color: #b45309 !important;
+}
+
+:global(html[data-theme='dark']) .penaltyDueCell {
+  background: rgba(217, 119, 6, 0.22) !important;
+  color: #fcd34d !important;
+}
+
+.penaltyRowPill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.12rem 0.36rem;
+  border-radius: 0.34rem;
+  font-size: 8px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  background: rgba(245, 158, 11, 0.16);
+  color: #b45309;
+  border: 1px solid rgba(217, 119, 6, 0.45);
+  white-space: nowrap;
+}
+
+:global(html[data-theme='dark']) .penaltyRowPill {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.22) 0%, rgba(180, 83, 9, 0.2) 100%);
+  color: #fcd34d;
+  border-color: rgba(251, 191, 36, 0.45);
+}
+
+.savedRowTypeChip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.16rem 0.48rem;
+  border-radius: 0.38rem;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: #64748b;
+  background: rgba(148, 163, 184, 0.12);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  white-space: nowrap;
+}
+
+:global(html[data-theme='dark']) .savedRowTypeChip {
+  color: #94a3b8;
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.companyNoSplitInput::placeholder {
+  text-align: center;
+  font-style: italic;
+  font-weight: 500;
+  font-size: 10px;
+  opacity: 0.72;
+}
+
+.penaltyTypeBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.1rem 0.34rem;
+  border-radius: 0.35rem;
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.22) 0%, rgba(225, 29, 72, 0.18) 100%);
+  color: #b45309;
+  border: 1px solid rgba(217, 119, 6, 0.48);
+  white-space: nowrap;
+}
+
+:global(html[data-theme='dark']) .penaltyTypeBadge {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.26) 0%, rgba(225, 29, 72, 0.24) 100%);
+  color: #fcd34d;
+  border-color: rgba(251, 191, 36, 0.45);
+}
+
+.insertTypeCard {
+  border-radius: 0.75rem;
+  padding: 0.65rem 0.8rem;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 85%, transparent);
+  background: color-mix(in srgb, var(--surface-muted) 65%, var(--surface));
+  text-align: left;
+  transition: border-color 140ms ease-out, background-color 140ms ease-out, box-shadow 150ms ease-out, transform 120ms ease-out;
+}
+
+.insertTypeCard:hover {
+  border-color: rgba(197, 160, 89, 0.6);
+  transform: translateY(-1px);
+}
+
+.insertTypeCardActive {
+  border-color: #c5a059 !important;
+  background: linear-gradient(135deg, rgba(112, 26, 53, 0.12) 0%, rgba(197, 160, 89, 0.16) 100%) !important;
+  box-shadow: 0 4px 14px rgba(197, 160, 89, 0.2);
+}
+
+:global(html[data-theme='dark']) .insertTypeCardActive {
+  border-color: #eed8a1 !important;
+  background: linear-gradient(135deg, rgba(126, 32, 64, 0.45) 0%, rgba(197, 160, 89, 0.2) 100%) !important;
+  box-shadow: 0 4px 16px rgba(197, 160, 89, 0.24);
+}
+
 
 
