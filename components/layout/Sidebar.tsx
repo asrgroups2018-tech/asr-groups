@@ -24,7 +24,6 @@ import {
   Loader2,
   ShieldAlert,
 } from 'lucide-react';
-import { RoleBadge } from '@/components/ui/RoleBadge';
 import { ThemeToggle } from '@/components/ui/ThemeToggle';
 import { FloatingPopover } from '@/components/ui/FloatingPopover';
 import { ModalFrame } from '@/components/ui/ModalFrame';
@@ -353,16 +352,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpenMobile, onCloseMobile })
                     <p className="truncate text-xs font-bold text-white">{currentActor.name}</p>
                     <p className="truncate text-[10px] text-slate-400 mt-0.5">{currentActor.email}</p>
                   </div>
-                </div>
-                <div className={`${styles.popoverMetaRow} mt-2.5 flex flex-wrap items-center justify-between gap-1.5 rounded-xl px-2 py-1.5`}>
-                  <RoleBadge
-                    roleId={simulatedRoleId}
-                    roleName={activeRoleName}
-                    size="xs"
-                    showId={false}
-                    className={styles.popoverRoleBadge}
-                  />
-                  <span className="font-mono text-[10px] text-slate-400">ID: {currentActor.id}</span>
                 </div>
               </div>
               <div className="pt-2.5">

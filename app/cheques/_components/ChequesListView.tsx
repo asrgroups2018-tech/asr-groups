@@ -2,7 +2,7 @@
 
 import React, { useState, useMemo } from 'react';
 import { useApp } from '@/lib/store';
-import { Cheque, ChequeStatus } from '@/lib/types';
+import { Cheque } from '@/lib/types';
 import {
   Landmark,
   Plus,
@@ -19,9 +19,10 @@ import { DateRangePicker, DateRangeValue } from '@/components/ui/DateRangePicker
 import { ConfirmModal } from '@/components/ui/ConfirmModal';
 import { AddChequeModal } from './AddChequeModal';
 import { DepositConfirmModal } from './DepositConfirmModal';
+import styles from './ChequesListView.module.css';
 
 export const ChequesListView: React.FC = () => {
-  const { cheques, deleteCheque, isLoading } = useApp();
+  const { cheques, deleteCheque } = useApp();
 
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'Pending' | 'Deposited'>('ALL');
   const [dateRange, setDateRange] = useState<DateRangeValue>({
@@ -317,28 +318,29 @@ export const ChequesListView: React.FC = () => {
   );
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-200">
+    <div className={`${styles.chequesPage} space-y-4 sm:space-y-5`}>
       {/* ─── Page Top Banner ─── */}
-      <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-2xl bg-[#701A35] text-[#EED8A1] shadow-sm flex items-center justify-center shrink-0">
+      <div className={`${styles.chequesHeader} relative p-4 sm:px-6 sm:py-5 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3.5`}>
+        <div className={styles.headerAccent} />
+        <div className="relative z-10 flex items-start sm:items-center gap-3 pl-2 min-w-0">
+          <div className={`${styles.headerBadge} w-10 h-10 rounded-xl flex items-center justify-center shrink-0`}>
             <Landmark className="w-6 h-6" />
           </div>
-          <div>
-            <h1 className="text-xl font-bold font-serif text-slate-950 tracking-tight">
-              Cheque Deposits Register
+          <div className="min-w-0">
+            <h1 className="text-lg sm:text-xl font-bold font-serif text-slate-950 tracking-tight">
+              Cheques Register
             </h1>
-            <p className="text-xs text-slate-600 font-medium mt-0.5">
-              Physical instrument logging & presentation tracking before bank deposit
+            <p className="text-xs sm:text-sm text-slate-600 font-medium mt-0.5">
+              Track customer cheque deposits and bank presentation status
             </p>
           </div>
         </div>
 
         {/* Action Button (Single Plus) */}
-        <div className="flex items-center gap-2.5">
+        <div className="relative z-10 flex w-full sm:w-auto items-center gap-2.5">
           <button
             onClick={() => setIsAddModalOpen(true)}
-            className="px-4 py-2.5 rounded-xl bg-[#701A35] text-white hover:bg-[#852040] font-bold text-xs cursor-pointer transition-all shadow-sm flex items-center gap-2 btn-press"
+            className={`${styles.actionBtnPrimary} w-full sm:w-auto justify-center px-4 py-2.5 rounded-xl font-bold text-xs cursor-pointer flex items-center gap-2 btn-press`}
           >
             <Plus className="w-4 h-4" />
             <span>Add Cheque</span>
@@ -347,9 +349,9 @@ export const ChequesListView: React.FC = () => {
       </div>
 
       {/* ─── 4 KPI Summary Cards (All Colored) ─── */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
         {/* Card 1: Total Logged Cheques (Maroon / ASR theme) */}
-        <div className="bg-gradient-to-br from-[#701A35]/12 via-[#FAF8F5] to-white p-3 rounded-xl border-2 border-[#701A35]/30 shadow-sm hover:border-[#701A35]/50 transition-all flex flex-col justify-between">
+        <div className={`${styles.kpiCard} ${styles.kpiMaroon}`}>
           <div className="flex items-center justify-between">
             <span className="text-[10px] font-bold text-[#701A35] font-mono uppercase tracking-wider">
               Total Cheques Logged
@@ -374,7 +376,7 @@ export const ChequesListView: React.FC = () => {
         </div>
 
         {/* Card 2: Pending Cheques (Amber styling) */}
-        <div className="bg-gradient-to-br from-amber-100/90 via-amber-50 to-white p-3 rounded-xl border-2 border-amber-300 shadow-sm hover:border-amber-400 transition-all flex flex-col justify-between">
+        <div className={`${styles.kpiCard} ${styles.kpiAmber}`}>
           <div className="flex items-center justify-between">
             <span className="text-[10px] font-bold text-amber-900 font-mono uppercase tracking-wider">
               Cheque Deposits Pending
@@ -399,7 +401,7 @@ export const ChequesListView: React.FC = () => {
         </div>
 
         {/* Card 3: Deposited Cheques (Emerald styling) */}
-        <div className="bg-gradient-to-br from-emerald-100/90 via-emerald-50 to-white p-3 rounded-xl border-2 border-emerald-300 shadow-sm hover:border-emerald-400 transition-all flex flex-col justify-between">
+        <div className={`${styles.kpiCard} ${styles.kpiEmerald}`}>
           <div className="flex items-center justify-between">
             <span className="text-[10px] font-bold text-emerald-900 font-mono uppercase tracking-wider">
               Deposited In Bank
@@ -424,7 +426,7 @@ export const ChequesListView: React.FC = () => {
         </div>
 
         {/* Card 4: Next Scheduled Deposit (Purple styling) */}
-        <div className="bg-gradient-to-br from-purple-100/90 via-purple-50 to-white p-3 rounded-xl border-2 border-purple-300 shadow-sm hover:border-purple-400 transition-all flex flex-col justify-between">
+        <div className={`${styles.kpiCard} ${styles.kpiPurple}`}>
           <div className="flex items-center justify-between">
             <span className="text-[10px] font-bold text-purple-900 font-mono uppercase tracking-wider">
               Next Scheduled Deposit
@@ -445,11 +447,11 @@ export const ChequesListView: React.FC = () => {
       </div>
 
       {/* ─── Excel-Style Data Table Card ─── */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+      <div className={`${styles.chequesSurface} rounded-2xl overflow-hidden`}>
         {/* Table Filter Bar Header: Status Tabs + DateRangePicker */}
-        <div className="p-4 border-b border-slate-200/80 bg-[#FAF8F5] flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className={`${styles.filterBar} p-3 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3`}>
           {/* Status Filter Buttons */}
-          <div className="flex items-center gap-1.5 bg-slate-200/60 p-1 rounded-xl border border-slate-300/60 flex-wrap">
+          <div className={`${styles.filterGroup} grid grid-cols-3 w-full lg:w-auto`}>
             {[
               { id: 'ALL', label: 'All Cheques', count: stats.totalCount },
               { id: 'Pending', label: 'Pending', count: stats.pendingCount },
@@ -459,19 +461,19 @@ export const ChequesListView: React.FC = () => {
               return (
                 <button
                   key={tab.id}
-                  onClick={() => setStatusFilter(tab.id as any)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold btn-press transition-all cursor-pointer flex items-center gap-1.5 ${
+                  onClick={() => setStatusFilter(tab.id as 'ALL' | 'Pending' | 'Deposited')}
+                  className={`${styles.filterPill} min-w-0 justify-center px-2 sm:px-3 py-2 text-[11px] sm:text-xs font-bold btn-press transition-all cursor-pointer flex items-center gap-1.5 ${
                     isActive
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? styles.filterPillActive
+                      : ''
                   }`}
                 >
                   <span>{tab.label}</span>
                   <span
-                    className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono ${
                       isActive
                         ? 'bg-[#701A35] text-white'
-                        : 'bg-slate-300/80 text-slate-700'
+                        : styles.filterCount
                     }`}
                   >
                     {tab.count}
@@ -482,7 +484,7 @@ export const ChequesListView: React.FC = () => {
           </div>
 
           {/* Date Range Picker Filter */}
-          <div className="flex items-center gap-2">
+          <div className="w-full lg:w-auto min-w-0">
             <DateRangePicker
               value={dateRange}
               onChange={setDateRange}
@@ -492,7 +494,7 @@ export const ChequesListView: React.FC = () => {
         </div>
 
         {/* DataTable */}
-        <div className="min-w-0 [&_table]:table-fixed [&_table]:w-full">
+        <div className={`${styles.tableWrap} min-w-0`}>
           <DataTable
             data={filteredData}
             columns={columns}

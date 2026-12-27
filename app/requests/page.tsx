@@ -4,8 +4,9 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useApp } from '@/lib/store';
 import { AccessRequest } from '@/lib/types';
 import { AppShell } from '@/components/layout/AppShell';
-import { ShieldCheck } from 'lucide-react';
+import { CheckCircle2, Clock3, ClipboardList, ShieldCheck } from 'lucide-react';
 import { RequestsQueueTable } from './_components/RequestsQueueTable';
+import styles from './RequestsPage.module.css';
 
 export default function RequestsPage() {
   const { setActiveMainTab, approvalRequests, fetchApprovalRequests } = useApp();
@@ -33,6 +34,8 @@ export default function RequestsPage() {
   }, [fetchApprovalRequests, loadAccessRequests]);
 
   useEffect(() => {
+    // The initial request synchronizes the local queue with the live API data.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void refreshQueue();
 
     const handleWindowFocus = () => void refreshQueue();
@@ -49,21 +52,21 @@ export default function RequestsPage() {
   const pendingCount = allRequests.filter((r) => r.status === 'Pending').length;
   const approvedCount = allRequests.filter((r) => r.status === 'Approved').length;
   const autoApprovedCount = allRequests.filter((r) => r.status === 'Auto-Approved').length;
-  const rejectedCount = allRequests.filter((r) => r.status === 'Rejected').length;
   return (
     <AppShell>
-      <main className="p-4 sm:p-8 max-w-7xl w-full mx-auto space-y-6">
+      <main className={`${styles.requestsPage} p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto space-y-4 sm:space-y-5`}>
         {/* Top Header Card matching Loans page */}
-        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-[#701A35] text-[#EED8A1] shadow-sm flex items-center justify-center">
+        <div className={`${styles.requestsHeader} relative p-4 sm:px-6 sm:py-5 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3.5`}>
+          <div className={styles.headerAccent} />
+          <div className="relative z-10 flex min-w-0 items-start gap-3 pl-1 sm:items-center">
+            <div className={`${styles.headerBadge} flex h-10 w-10 shrink-0 items-center justify-center rounded-xl`}>
               <ShieldCheck className="w-5 h-5" />
             </div>
-            <div>
-              <h1 className="text-xl font-bold text-slate-950 font-serif">
+            <div className="min-w-0">
+              <h1 className="font-serif text-lg font-bold text-slate-950 sm:text-xl">
                 Requests & Approvals Queue
               </h1>
-              <p className="text-xs text-slate-600 font-medium mt-0.5">
+              <p className="mt-0.5 text-xs font-medium text-slate-600 sm:text-sm">
                 Manage operational review, loan restructuring, split & merge approvals, and audit sign-offs
               </p>
             </div>
@@ -72,11 +75,14 @@ export default function RequestsPage() {
         </div>
 
         {/* 3 High-Impact KPI Badges matching Loans page */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div className="bg-gradient-to-br from-[#701A35]/12 via-[#FAF8F5] to-white p-3 rounded-xl border-2 border-[#701A35]/30 shadow-sm hover:border-[#701A35]/50 transition-all">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 sm:gap-4">
+          <div className={`${styles.metricCard} ${styles.metricMaroon}`}>
+            <div className="flex items-center justify-between gap-2">
             <span className="text-[10px] font-bold text-[#701A35] uppercase tracking-wider font-mono">
               Total Requests Logged
             </span>
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#701A35]/10 text-[#701A35]"><ClipboardList className="h-4 w-4" /></span>
+            </div>
             <div className="mt-1">
               <h3 className="text-[#701A35] font-black text-xl tracking-tight font-mono">
                 {allRequests.length}
@@ -87,10 +93,13 @@ export default function RequestsPage() {
             </span>
           </div>
 
-          <div className="bg-gradient-to-br from-emerald-100/90 via-emerald-50 to-white p-3 rounded-xl border-2 border-emerald-300 shadow-sm hover:border-emerald-400 transition-all">
+          <div className={`${styles.metricCard} ${styles.metricGreen}`}>
+            <div className="flex items-center justify-between gap-2">
             <span className="text-[10px] font-bold text-emerald-900 uppercase tracking-wider font-mono">
               Approved & Authorized
             </span>
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-100 text-emerald-700"><CheckCircle2 className="h-4 w-4" /></span>
+            </div>
             <div className="mt-1">
               <h3 className="text-emerald-700 font-black text-xl tracking-tight font-mono">
                 {approvedCount + autoApprovedCount}
@@ -101,10 +110,13 @@ export default function RequestsPage() {
             </span>
           </div>
 
-          <div className="bg-gradient-to-br from-rose-100/90 via-rose-50 to-white p-3 rounded-xl border-2 border-rose-300 shadow-sm hover:border-rose-400 transition-all">
+          <div className={`${styles.metricCard} ${styles.metricRose}`}>
+            <div className="flex items-center justify-between gap-2">
             <span className="text-[10px] font-bold text-rose-900 uppercase tracking-wider font-mono">
               Pending Review
             </span>
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-rose-100 text-rose-700"><Clock3 className="h-4 w-4" /></span>
+            </div>
             <div className="mt-1">
               <h3 className="text-[#701A35] font-black text-xl tracking-tight font-mono">
                 {pendingCount}

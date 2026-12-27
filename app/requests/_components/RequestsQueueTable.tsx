@@ -17,6 +17,7 @@ import {
 import { RequestDetailsModal } from './RequestDetailsModal';
 import { AccessRequestDetailsModal } from './AccessRequestDetailsModal';
 import { CustomSelect } from '@/components/ui/CustomSelect';
+import styles from '../RequestsPage.module.css';
 
 type QueueRequest = ApprovalRequest & {
   source: 'approval' | 'access';
@@ -236,7 +237,7 @@ export const RequestsQueueTable: React.FC<RequestsQueueTableProps> = ({ accessRe
   return (
     <div className="space-y-4">
       {/* Filters Bar matching Loans page */}
-      <div className="bg-white p-4.5 rounded-2xl border border-slate-200 shadow-sm flex flex-col xl:flex-row xl:items-end justify-between gap-3.5">
+      <div className={`${styles.requestsFilterSurface} bg-white p-4.5 rounded-2xl border border-slate-200 shadow-sm flex flex-col xl:flex-row xl:items-end justify-between gap-3.5`}>
         <div className="flex min-w-0 flex-col sm:flex-row sm:items-end gap-3 flex-1 flex-wrap">
           {/* Change Type Filter Dropdown */}
           <div className="relative w-full min-w-0 sm:w-[220px]">
@@ -299,7 +300,6 @@ export const RequestsQueueTable: React.FC<RequestsQueueTableProps> = ({ accessRe
         exportFileName="asr_approval_requests"
         searchPlaceholder="Search what is requested or who requested it..."
         pageSizeDefault={15}
-        fitViewport
         compact
         emptyStateMessage="No approval requests match the selected filters."
       />

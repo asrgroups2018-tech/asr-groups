@@ -118,6 +118,15 @@ export function toPublicUser(user: User): Omit<User, 'tempPassword'> {
   return publicUser;
 }
 
+async function nextUserId(client: ReturnType<typeof getTursoClient>): Promise<string> {
+  const result = await client.execute("SELECT id FROM users WHERE id LIKE 'USR-%'");
+  const maxSuffix = result.rows.reduce((max, row) => {
+    const match = String(row.id || '').match(/^USR-(\d+)$/i);
+    return match ? Math.max(max, Number(match[1])) : max;
+  }, 1000);
+  return `USR-${maxSuffix + 1}`;
+}
+
 export function mapRoleRow(row: any): Role {
   return {
     id: Number(row.id) as RoleId,
@@ -331,9 +340,7 @@ export async function createUser(user: Omit<User, 'id' | 'createdAt' | 'lastLogi
   await ensureDbInitialized();
   const client = getTursoClient();
 
-  const countRes = await client.execute('SELECT COUNT(*) as count FROM users');
-  const totalCount = Number(countRes.rows[0].count);
-  const newId = `USR-${1000 + totalCount + 1}`;
+  const newId = await nextUserId(client);
   const now = new Date().toISOString().slice(0, 16).replace('T', ' ');
 
   const partnerCompanyId = user.partnerCompanyId?.trim() || undefined;
@@ -379,7 +386,7 @@ export async function createUser(user: Omit<User, 'id' | 'createdAt' | 'lastLogi
 
   const passwordToStore = newUser.tempPassword ? hashPasswordValue(newUser.tempPassword) : null;
 
-  await client.execute({
+  const insertUser = () => client.execute({
     sql: `INSERT INTO users (
       id, name, username, email, phone, temp_password, login_method, avatar, initials,
       assigned_role_ids, primary_role_id, status, department, designation, joined_date,
@@ -414,6 +421,17 @@ export async function createUser(user: Omit<User, 'id' | 'createdAt' | 'lastLogi
       newUser.partnerCompanyId || null,
     ],
   });
+
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await insertUser();
+      break;
+    } catch (error) {
+      const isIdCollision = String(error).includes('UNIQUE constraint failed: users.id');
+      if (!isIdCollision || attempt >= 4) throw error;
+      newUser.id = await nextUserId(client);
+    }
+  }
 
   return newUser;
 }
@@ -469,7 +487,7 @@ export async function updateUser(id: string, updates: Partial<User>): Promise<Us
       updated.name,
       updated.username || null,
       updated.email,
-      updated.phone || null,
+      updated.phone || '',
       passwordToStore,
       updated.loginMethod || 'username',
       updated.avatar || null,

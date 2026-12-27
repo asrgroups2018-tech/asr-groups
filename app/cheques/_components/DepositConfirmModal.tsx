@@ -44,7 +44,7 @@ export const DepositConfirmModal: React.FC<DepositConfirmModalProps> = ({
 
   return (
     <ModalFrame onClose={onClose} dismissible={!(isSubmitting)} className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="bg-white rounded-2xl border border-emerald-200 shadow-2xl max-w-md w-full overflow-hidden flex flex-col motion-modal">
+      <div className="bg-white rounded-2xl border border-emerald-200 shadow-2xl max-h-[calc(100dvh-2rem)] max-w-md w-full overflow-hidden flex flex-col motion-modal">
         {/* Header */}
         <div className="px-6 py-4 border-b border-emerald-100 flex items-center justify-between bg-emerald-50/60">
           <div className="flex items-center gap-3">
@@ -69,7 +69,7 @@ export const DepositConfirmModal: React.FC<DepositConfirmModalProps> = ({
         </div>
 
         {/* Content & Form */}
-        <form onSubmit={handleConfirm} className="p-6 space-y-4 text-xs">
+        <form onSubmit={handleConfirm} className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-4 text-xs">
           {/* Summary Box */}
           <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-2.5">
             <div className="flex justify-between items-center text-xs">
