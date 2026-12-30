@@ -146,25 +146,111 @@ const formatMonth = (value: string) => {
 const pdfMoney = (value: number) => `INR ${Number(value || 0).toLocaleString('en-IN')}`;
 const safeFileName = (value: string) => value.replace(/[^a-z0-9_-]+/gi, '_').replace(/^_+|_+$/g, '').toLowerCase() || 'report';
 
-function formatLoanSplitsLabel(loan?: Loan): string {
+function formatLoanSplitsLabel(loan?: Loan, amountBasis?: number, inst?: Installment): string {
+  const instSplits = inst?.companySplits
+    ? Object.entries(inst.companySplits).filter(([, v]) => Number(v) > 0)
+    : [];
+  if (instSplits.length > 0) {
+    const total = instSplits.reduce((s, [, v]) => s + Number(v || 0), 0);
+    return instSplits
+      .map(([code, val]) => {
+        const amt = Number(val || 0);
+        const pct = total > 0 ? (amt / total) * 100 : 0;
+        return `${code} ${pct.toFixed(pct % 1 === 0 ? 0 : 1)}% (${formatINR(amt)})`;
+      })
+      .join(' · ');
+  }
   const activeSplits = (loan?.splits || []).filter(
     (s) => Number(s.splitPercent) > 0 || Number(s.splitAmount) > 0
   );
   if (activeSplits.length === 0) return '—';
+  const basis = amountBasis !== undefined ? amountBasis : Number(loan?.totalAmount || 0);
   return activeSplits
-    .map((s) => `${s.companyCode} ${Number(s.splitPercent || 0).toFixed(s.splitPercent % 1 === 0 ? 0 : 1)}%`)
+    .map((s) => {
+      const pct = Number(s.splitPercent || 0);
+      const amt = amountBasis !== undefined
+        ? Math.round((basis * pct) / 100)
+        : Number(s.splitAmount || 0);
+      return `${s.companyCode} ${pct.toFixed(pct % 1 === 0 ? 0 : 1)}% (${formatINR(amt)})`;
+    })
     .join(' · ');
 }
 
-function buildLedgerRows(loans: Loan[]): LedgerRow[] {
+function getCompanyScopedRowAmounts(
+  loan: Loan,
+  amountDue: number,
+  amountPaid: number,
+  companyFilter: string,
+  installment?: Installment
+): { amountDue: number; amountPaid: number; balance: number; companySplitsLabel: string } | null {
+  if (!companyFilter || companyFilter === 'ALL') {
+    return {
+      amountDue,
+      amountPaid,
+      balance: Math.max(0, amountDue - amountPaid),
+      companySplitsLabel: formatLoanSplitsLabel(loan, amountDue, installment),
+    };
+  }
+
+  const target = companyFilter.trim().toUpperCase();
+  const instSplits = installment?.companySplits
+    ? Object.entries(installment.companySplits).filter(([, v]) => Number(v) > 0)
+    : [];
+
+  if (instSplits.length > 0) {
+    const matched = instSplits.find(([code]) => code.trim().toUpperCase() === target);
+    if (!matched) return null;
+    const shareDue = Math.round(Number(matched[1] || 0));
+    if (shareDue <= 0) return null;
+    const sharePaid = amountDue > 0 ? Math.min(shareDue, Math.round((amountPaid * shareDue) / amountDue)) : 0;
+    const instTotal = instSplits.reduce((s, [, v]) => s + Number(v || 0), 0);
+    const pct = instTotal > 0 ? (shareDue / instTotal) * 100 : 0;
+    return {
+      amountDue: shareDue,
+      amountPaid: sharePaid,
+      balance: Math.max(0, shareDue - sharePaid),
+      companySplitsLabel: `${matched[0]} ${pct.toFixed(pct % 1 === 0 ? 0 : 1)}% (${formatINR(shareDue)})`,
+    };
+  }
+
+  const loanSplit = (loan.splits || []).find(
+    (s) =>
+      String(s.companyCode || s.companyName || '').trim().toUpperCase() === target &&
+      (Number(s.splitPercent) > 0 || Number(s.splitAmount) > 0)
+  );
+  if (!loanSplit) return null;
+
+  const loanTotal = Number(loan.totalAmount || 0);
+  const ratio =
+    Number(loanSplit.splitPercent || 0) > 0
+      ? Number(loanSplit.splitPercent) / 100
+      : loanTotal > 0
+        ? Number(loanSplit.splitAmount || 0) / loanTotal
+        : 0;
+  if (ratio <= 0) return null;
+
+  const shareDue = Math.round(amountDue * ratio);
+  const sharePaid = Math.min(shareDue, Math.round(amountPaid * ratio));
+  const pct = ratio * 100;
+  const code = (loanSplit.companyCode || loanSplit.companyName || target).trim();
+  return {
+    amountDue: shareDue,
+    amountPaid: sharePaid,
+    balance: Math.max(0, shareDue - sharePaid),
+    companySplitsLabel: `${code} ${pct.toFixed(pct % 1 === 0 ? 0 : 1)}% (${formatINR(shareDue)})`,
+  };
+}
+
+function buildLedgerRows(loans: Loan[], companyFilter = 'ALL'): LedgerRow[] {
   return loans.flatMap((loan) => {
     const installments = loan.installments || [];
-    const splitsLabel = formatLoanSplitsLabel(loan);
     if (!installments.length) {
       const totalAmount = Number(loan.totalAmount || 0);
       const collected = isPaid(loan.status)
         ? totalAmount
         : Math.min(totalAmount, Math.max(0, Number(loan.totalCollected || 0)));
+      const scoped = getCompanyScopedRowAmounts(loan, totalAmount, collected, companyFilter);
+      if (!scoped) return [];
       return [{
         id: loan.id,
         customerId: loan.customerId,
@@ -176,20 +262,24 @@ function buildLedgerRows(loans: Loan[]): LedgerRow[] {
         loanId: loan.id,
         codeNo: loan.codeNo || '',
         sequence: 1,
-        amountDue: totalAmount,
-        amountPaid: collected,
-        balance: Math.max(0, totalAmount - collected),
+        amountDue: scoped.amountDue,
+        amountPaid: scoped.amountPaid,
+        balance: scoped.balance,
         status: String(loan.status || 'Scheduled'),
         reference: '',
-        companySplitsLabel: splitsLabel,
+        companySplitsLabel: scoped.companySplitsLabel,
         depositName: '',
         remarks: 'Loan has no installment schedule.',
       }];
     }
-    return installments.map((installment: Installment, index) => {
-      const amountDue = Number(installment.amountDue || 0);
-      const amountPaid = Math.min(amountDue, Math.max(0, getInstallmentPaidAmount(installment)));
-      const balance = Math.max(0, amountDue - amountPaid);
+    return installments.flatMap((installment: Installment, index) => {
+      const rawDue = Number(installment.amountDue || 0);
+      const rawPaid = Math.min(rawDue, Math.max(0, getInstallmentPaidAmount(installment)));
+      const scoped = getCompanyScopedRowAmounts(loan, rawDue, rawPaid, companyFilter, installment);
+      if (!scoped) return [];
+      const amountDue = scoped.amountDue;
+      const amountPaid = scoped.amountPaid;
+      const balance = scoped.balance;
       const paid = isPaid(installment.status);
       const partial = isPartialStatus(installment.status) || (!paid && amountPaid > 0 && balance > 0);
       const latestPayment = installment.payments?.length
@@ -207,7 +297,7 @@ function buildLedgerRows(loans: Loan[]): LedgerRow[] {
         ? 'Partial'
         : String(installment.status || 'PENDING');
 
-      return {
+      return [{
         id: installment.id || `${loan.id}-${index + 1}`,
         customerId: loan.customerId,
         customerName: loan.customerName,
@@ -223,15 +313,15 @@ function buildLedgerRows(loans: Loan[]): LedgerRow[] {
         balance,
         status: displayStatus,
         reference,
-        companySplitsLabel: splitsLabel,
+        companySplitsLabel: scoped.companySplitsLabel,
         depositName: installment.depName || '',
         remarks: installment.remarks || '',
-      };
+      }];
     });
   });
 }
 
-function makeCustomerReports(rows: LedgerRow[], customers: Customer[], loans: Loan[]): CustomerReport[] {
+function makeCustomerReports(rows: LedgerRow[], customers: Customer[], loans: Loan[], companyFilter = 'ALL'): CustomerReport[] {
   const customerMap = new Map(customers.map((customer) => [customer.id, customer]));
   const loanMap = new Map(loans.map((loan) => [loan.id, loan]));
   const grouped = new Map<string, CustomerReport>();
@@ -283,16 +373,24 @@ function makeCustomerReports(rows: LedgerRow[], customers: Customer[], loans: Lo
         const lPrincipal = lRows.reduce((s, r) => s + r.amountDue, 0);
         const lCollected = lRows.reduce((s, r) => s + r.amountPaid, 0);
         const lBalance = lRows.reduce((s, r) => s + r.balance, 0);
+        const normalizedTarget = companyFilter !== 'ALL' ? companyFilter.trim().toUpperCase() : '';
         const activeSplits = (loanObj?.splits || [])
-          .filter((sp) => Number(sp.splitPercent) > 0 || Number(sp.splitAmount) > 0)
+          .filter((sp) => {
+            if (!(Number(sp.splitPercent) > 0 || Number(sp.splitAmount) > 0)) return false;
+            if (!normalizedTarget) return true;
+            return String(sp.companyCode || sp.companyName || '').trim().toUpperCase() === normalizedTarget;
+          })
           .map((sp) => ({
             companyId: sp.companyId,
             companyCode: sp.companyCode,
             companyName: sp.companyName,
             splitPercent: Number(sp.splitPercent || 0),
-            splitAmount: Number(sp.splitAmount || 0),
+            splitAmount: normalizedTarget ? lPrincipal : Number(sp.splitAmount || 0),
             isOutsideParty: sp.isOutsideParty,
           }));
+        const splitsLabel = normalizedTarget
+          ? activeSplits.map((sp) => `${sp.companyCode} ${Number(sp.splitPercent || 0).toFixed(sp.splitPercent % 1 === 0 ? 0 : 1)}% (${formatINR(sp.splitAmount)})`).join(' · ') || '—'
+          : formatLoanSplitsLabel(loanObj);
         return {
           loanId,
           codeNo: loanObj?.codeNo || lRows[0]?.codeNo || loanId,
@@ -303,7 +401,7 @@ function makeCustomerReports(rows: LedgerRow[], customers: Customer[], loans: Lo
           collected: lCollected,
           balance: lBalance,
           splits: activeSplits,
-          splitsLabel: formatLoanSplitsLabel(loanObj),
+          splitsLabel,
         };
       });
 
@@ -419,8 +517,9 @@ export const ReportsView: React.FC = () => {
     const qs = nextParams.toString();
     router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
   };
-  const { customers, loans, isLoading, showToast } = useApp();
+  const { customers, loans, companies, isLoading, showToast } = useApp();
   const [query, setQuery] = useState('');
+  const [companyFilter, setCompanyFilter] = useState('ALL');
   const [status, setStatus] = useState('All statuses');
   const [month, setMonth] = useState('all');
   const [fromDate, setFromDate] = useState('');
@@ -429,7 +528,36 @@ export const ReportsView: React.FC = () => {
   const [ledgerCustomer, setLedgerCustomer] = useState<CustomerReport | null>(null);
   const selectAllCustomersRef = useRef<HTMLInputElement>(null);
 
-  const allRows = useMemo(() => buildLedgerRows(loans), [loans]);
+  const companyOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    companies.forEach((c) => {
+      const code = (c.shortCode || c.name || '').trim().toUpperCase();
+      if (!code) return;
+      map.set(code, (c.name || code).trim());
+    });
+    loans.forEach((l) => {
+      (l.splits || []).forEach((sp) => {
+        const code = (sp.companyCode || sp.companyName || '').trim().toUpperCase();
+        if (!code || map.has(code)) return;
+        map.set(code, (sp.companyName || code).trim());
+      });
+      (l.installments || []).forEach((inst) => {
+        Object.keys(inst.companySplits || {}).forEach((rawCode) => {
+          const code = rawCode.trim().toUpperCase();
+          if (!code || map.has(code)) return;
+          map.set(code, code);
+        });
+      });
+    });
+    return Array.from(map.entries())
+      .map(([code, name]) => ({
+        code,
+        label: name && name.toUpperCase() !== code ? `${code} · ${name}` : code,
+      }))
+      .sort((a, b) => a.code.localeCompare(b.code));
+  }, [companies, loans]);
+
+  const allRows = useMemo(() => buildLedgerRows(loans, companyFilter), [loans, companyFilter]);
   const months = useMemo(() => Array.from(new Set(allRows.map((row) => dateKey(row.date).slice(0, 7)).filter(Boolean)).values()).sort().reverse(), [allRows]);
   const dateFilteredRows = useMemo(() => {
     const normalized = query.trim().toLowerCase();
@@ -439,7 +567,7 @@ export const ReportsView: React.FC = () => {
       return (!normalized || searchable.includes(normalized)) && (!month || month === 'all' || rowDate.startsWith(month)) && (!fromDate || rowDate >= fromDate) && (!toDate || rowDate <= toDate);
     });
   }, [allRows, fromDate, month, query, toDate]);
-  const allCustomerReports = useMemo(() => makeCustomerReports(dateFilteredRows, customers, loans), [customers, dateFilteredRows, loans]);
+  const allCustomerReports = useMemo(() => makeCustomerReports(dateFilteredRows, customers, loans, companyFilter), [customers, dateFilteredRows, loans, companyFilter]);
   const statusOptions = useMemo(() => Array.from(new Set(allCustomerReports.map((report) => report.status))).sort((a, b) => a.localeCompare(b)), [allCustomerReports]);
   const customerReports = useMemo(() => allCustomerReports.filter((report) => status === 'All statuses' || report.status === status), [allCustomerReports, status]);
   const totals = useMemo(() => customerReports.reduce((summary, report) => ({ principal: summary.principal + report.principal, collected: summary.collected + report.collected, balance: summary.balance + report.balance }), { principal: 0, collected: 0, balance: 0 }), [customerReports]);
@@ -460,7 +588,7 @@ export const ReportsView: React.FC = () => {
 
   const toggleCustomer = (id: string) => setSelectedCustomerIds((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; });
   const toggleAllCustomers = () => setSelectedCustomerIds(allVisibleSelected ? new Set() : new Set(customerReports.map((report) => report.id)));
-  const clearFilters = () => { setQuery(''); setStatus('All statuses'); setMonth('all'); setFromDate(''); setToDate(''); setSelectedCustomerIds(new Set()); };
+  const clearFilters = () => { setQuery(''); setCompanyFilter('ALL'); setStatus('All statuses'); setMonth('all'); setFromDate(''); setToDate(''); setSelectedCustomerIds(new Set()); };
   const setLedger = (report: CustomerReport) => setLedgerCustomer(report);
 
   const exportExcel = async (reports: CustomerReport[], ledgerOnly = false) => {
@@ -1591,6 +1719,12 @@ export const ReportsView: React.FC = () => {
             />
           </div>
           <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-end gap-2.5">
+            <SelectField label="Company" value={companyFilter} onChange={setCompanyFilter}>
+              <option value="ALL">All Companies</option>
+              {companyOptions.map((c) => (
+                <option key={c.code} value={c.code}>{c.label}</option>
+              ))}
+            </SelectField>
             <SelectField label="Month" value={month} onChange={setMonth}>
               <option value="all">All months</option>
               {months.map((value) => (
@@ -1614,7 +1748,7 @@ export const ReportsView: React.FC = () => {
           {statusOptions.map((value) => (
             <StatusChip key={value} label={value} count={allCustomerReports.filter((report) => report.status === value).length} active={status === value} onClick={() => setStatus(value)} />
           ))}
-          {(query || month !== 'all' || fromDate || toDate || status !== 'All statuses') && (
+          {(query || companyFilter !== 'ALL' || month !== 'all' || fromDate || toDate || status !== 'All statuses') && (
             <button type="button" onClick={clearFilters} className="ml-auto inline-flex items-center gap-1.5 text-[11px] font-bold text-[#C5A059] hover:underline cursor-pointer">
               Reset filters
             </button>
@@ -1625,7 +1759,7 @@ export const ReportsView: React.FC = () => {
           <span>
             {isLoading
               ? 'Syncing records…'
-              : `Showing ${customerReports.length} customer${customerReports.length === 1 ? '' : 's'} from ${dateFilteredRows.length} ledger transaction${dateFilteredRows.length === 1 ? '' : 's'}`}
+              : `Showing ${customerReports.length} customer${customerReports.length === 1 ? '' : 's'} from ${dateFilteredRows.length} ledger transaction${dateFilteredRows.length === 1 ? '' : 's'}${companyFilter !== 'ALL' ? ` · Company: ${companyFilter}` : ''}`}
           </span>
           {selectedCustomerIds.size > 0 && (
             <span className="font-bold text-[#C5A059] px-2 py-0.5 rounded-md bg-[#C5A059]/12 border border-[#C5A059]/30">
@@ -1811,14 +1945,13 @@ function CustomerTableRow({ report, index, selected, onToggle, onView }: { repor
   return (
     <tr
       onClick={onView}
-      title="Click row to open KYC, Bank, Splits & Ledger Grid"
       className={`${styles.excelRow} ${selected ? styles.excelRowSelected : ''} cursor-pointer group`}
     >
       <td className={`${styles.excelTd} text-center`} onClick={(e) => e.stopPropagation()}>
         <input type="checkbox" aria-label={`Select ${report.name}`} checked={selected} onChange={onToggle} className={styles.excelCheckbox} />
       </td>
       <td className={`${styles.excelTd} text-center font-mono text-[11px] text-slate-500`}>{index + 1}</td>
-      <td className={styles.excelTd}>
+      <td className={styles.excelTd} title="Click row to open KYC, Bank, Splits & Ledger Grid">
         <div className="flex items-start gap-1.5 min-w-0">
           <ChevronRight className="w-3.5 h-3.5 text-[#C5A059] opacity-65 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all shrink-0 mt-0.5" />
           <div className="min-w-0 flex-1">
@@ -1844,7 +1977,7 @@ function CustomerTableRow({ report, index, selected, onToggle, onView }: { repor
         </span>
       </td>
       <td className={styles.excelTd}>
-        <div className="flex flex-wrap gap-1">
+        <div className="flex flex-wrap gap-1.5">
           {uniqueSplits.length > 0 ? (
             uniqueSplits.map((sp, idx) => (
               <CompanySplitBadge

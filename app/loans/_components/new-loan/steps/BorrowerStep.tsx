@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Users,
   IndianRupee,
@@ -76,21 +76,6 @@ export const BorrowerStep: React.FC<BorrowerStepProps> = ({
   const borrowerInputRef = useRef<HTMLInputElement>(null);
   const listRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [searchDraft, setSearchDraft] = useState(customerSearch);
-  const [newNameDraft, setNewNameDraft] = useState(newCustomerName);
-  const [newPlaceDraft, setNewPlaceDraft] = useState(newCustomerPlace);
-  const [newCodePrefixDraft, setNewCodePrefixDraft] = useState(newCustomerCodePrefix);
-  const [newCodeValueDraft, setNewCodeValueDraft] = useState(newCustomerCodeValue);
-  const [loanCodePrefixDraft, setLoanCodePrefixDraft] = useState(loanCodePrefix);
-  const [loanCodeValueDraft, setLoanCodeValueDraft] = useState(loanCodeValue);
-
-  useEffect(() => {
-    setNewNameDraft(newCustomerName);
-    setNewPlaceDraft(newCustomerPlace);
-    setNewCodePrefixDraft(newCustomerCodePrefix);
-    setNewCodeValueDraft(newCustomerCodeValue);
-    setLoanCodePrefixDraft(loanCodePrefix);
-    setLoanCodeValueDraft(loanCodeValue);
-  }, [newCustomerName, newCustomerPlace, newCustomerCodePrefix, newCustomerCodeValue, loanCodePrefix, loanCodeValue]);
 
   const selectedCustomer = useMemo(
     () => customers.find((c) => c.id === selectedCustomerId),
@@ -135,7 +120,6 @@ export const BorrowerStep: React.FC<BorrowerStepProps> = ({
     setSearchDraft('');
     setIsDropdownOpen(false);
     if (prefillName) {
-      setNewNameDraft(prefillName);
       setNewCustomerName(prefillName);
     }
   };
@@ -151,8 +135,9 @@ export const BorrowerStep: React.FC<BorrowerStepProps> = ({
 
   const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'ArrowDown') {
-      if (!searchTerm) return;
+      if (!searchTerm || selectedCustomerId) return;
       e.preventDefault();
+      e.stopPropagation();
       if (!isDropdownOpen) {
         setIsDropdownOpen(true);
         setActiveIndex(0);
@@ -164,32 +149,46 @@ export const BorrowerStep: React.FC<BorrowerStepProps> = ({
         listRefs.current[next]?.scrollIntoView({ block: 'nearest' });
       }
     } else if (e.key === 'ArrowUp') {
-      if (!searchTerm) return;
+      if (!searchTerm || selectedCustomerId) return;
       e.preventDefault();
+      e.stopPropagation();
       if (isDropdownOpen && visibleMatches.length > 0) {
         const next = (activeIndex - 1 + visibleMatches.length) % visibleMatches.length;
         setActiveIndex(next);
         listRefs.current[next]?.scrollIntoView({ block: 'nearest' });
       }
-    } else if (e.key === 'Enter' && isDropdownOpen && searchTerm && visibleMatches[activeIndex]) {
+    } else if (e.key === 'Enter' && isDropdownOpen && !selectedCustomerId && searchTerm && visibleMatches[activeIndex]) {
       e.preventDefault();
+      e.stopPropagation();
       handleSelectCustomer(visibleMatches[activeIndex]);
     } else if (e.key === 'Escape' && isDropdownOpen) {
       e.preventDefault();
+      e.stopPropagation();
       setIsDropdownOpen(false);
     }
   };
 
   return (
-    <div className="space-y-2.5 sm:space-y-3">
+    <div className="space-y-2.5">
       {/* Borrower Selection / Registration */}
-      <div className={`${styles.nlCard} p-3 sm:p-3.5 rounded-xl space-y-2 sm:space-y-2.5 shadow-sm`}>
+      <div className={`${styles.nlCard} p-3 sm:p-3.5 rounded-xl space-y-2.5 shadow-sm`}>
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <label className={`${styles.nlHeading} text-xs sm:text-sm font-semibold flex items-center gap-2`}>
-            <Users className="w-4 h-4 text-[#C5A059] shrink-0" /> Borrower Name
-          </label>
+          <div className="flex items-center gap-2 min-w-0">
+            <div className={`${styles.nlCodeBadge} w-7 h-7 rounded-lg flex items-center justify-center shrink-0`}>
+              <Users className="w-3.5 h-3.5" />
+            </div>
+            <div>
+              <label className={`${styles.nlHeading} text-xs sm:text-sm font-bold font-serif block leading-tight`}>
+                Borrower Details
+              </label>
+              <span className={`${styles.nlMuted} text-[10px] block`}>
+                {isCreatingNewCustomer ? 'Register a new borrower profile' : 'Search existing borrower or register new'}
+              </span>
+            </div>
+          </div>
           <button
             type="button"
+            data-wizard-skip="true"
             onClick={() => {
               if (isCreatingNewCustomer) {
                 setIsCreatingNewCustomer(false);
@@ -263,21 +262,21 @@ export const BorrowerStep: React.FC<BorrowerStepProps> = ({
 
             {selectedCustomer && (
               <div
-                className={`${styles.nlCardAlt} rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs`}
+                className={`${styles.nlCardHighlight} rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs`}
               >
                 <div className="flex flex-wrap items-center gap-2 min-w-0">
-                  <span className="inline-flex items-center gap-1 font-semibold">
-                    <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                    <span className={styles.nlTextStrong}>{selectedCustomer.name}</span>
+                  <span className="inline-flex items-center gap-1.5 font-semibold">
+                    <Check className={`w-3.5 h-3.5 shrink-0 ${styles.nlEmeraldText}`} />
+                    <span className={`${styles.nlTextStrong} font-serif text-xs sm:text-sm`}>{selectedCustomer.name}</span>
                   </span>
                   {selectedCustomer.place && (
                     <span className={`${styles.nlMuted} inline-flex items-center gap-1 text-[11px]`}>
-                      <MapPin className="w-3 h-3 text-[#C5A059]" />
+                      <MapPin className={`w-3 h-3 ${styles.nlGoldText}`} />
                       {selectedCustomer.place}
                     </span>
                   )}
                   {selectedCustomer.codeNo && (
-                    <span className={`${styles.nlGoldText} font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#C5A059]/12 border border-[#C5A059]/30`}>
+                    <span className={`${styles.nlCodeBadge} font-mono text-[10px] font-bold px-2 py-0.5 rounded`}>
                       {selectedCustomer.codeNo}
                     </span>
                   )}
@@ -285,7 +284,7 @@ export const BorrowerStep: React.FC<BorrowerStepProps> = ({
                 <button
                   type="button"
                   onClick={handleClearSelection}
-                  className={`${styles.nlGoldText} text-[11px] font-semibold hover:underline cursor-pointer`}
+                  className={`${styles.nlPillBtn} px-2 py-0.5 rounded text-[11px] font-mono font-semibold cursor-pointer`}
                 >
                   Change
                 </button>
@@ -383,11 +382,8 @@ export const BorrowerStep: React.FC<BorrowerStepProps> = ({
               <input
                 type="text"
                 placeholder="Enter borrower or business name"
-                value={newNameDraft}
-                onChange={(e) => {
-                  setNewNameDraft(e.target.value);
-                  setNewCustomerName(e.target.value);
-                }}
+                value={newCustomerName}
+                onChange={(e) => setNewCustomerName(e.target.value)}
                 className={`${styles.nlInput} w-full h-10 rounded-lg px-3 py-2 text-xs sm:text-sm`}
               />
             </div>
@@ -398,11 +394,8 @@ export const BorrowerStep: React.FC<BorrowerStepProps> = ({
               <input
                 type="text"
                 placeholder="Enter city or branch place"
-                value={newPlaceDraft}
-                onChange={(e) => {
-                  setNewPlaceDraft(e.target.value);
-                  setNewCustomerPlace(e.target.value);
-                }}
+                value={newCustomerPlace}
+                onChange={(e) => setNewCustomerPlace(e.target.value)}
                 className={`${styles.nlInput} w-full h-10 rounded-lg px-3 py-2 text-xs sm:text-sm`}
               />
             </div>
@@ -411,9 +404,9 @@ export const BorrowerStep: React.FC<BorrowerStepProps> = ({
                 <label className={`${styles.nlText} text-[11px] font-semibold uppercase tracking-wide font-mono`}>
                   Code No <span className={`${styles.nlMuted} font-normal normal-case`}>(Optional)</span>
                 </label>
-                {[newCodePrefixDraft.trim(), newCodeValueDraft.trim()].some(Boolean) ? (
-                  <span className={`${styles.nlGoldText} text-[10px] font-mono px-2 py-0.5 rounded bg-[#C5A059]/15 border border-[#C5A059]/35 font-bold`}>
-                    {[newCodePrefixDraft.trim(), newCodeValueDraft.trim()].filter(Boolean).join('-')}
+                {[newCustomerCodePrefix.trim(), newCustomerCodeValue.trim()].some(Boolean) ? (
+                  <span className={`${styles.nlCodeBadge} text-[10px] font-mono px-2 py-0.5 rounded font-bold`}>
+                    {[newCustomerCodePrefix.trim(), newCustomerCodeValue.trim()].filter(Boolean).join('-')}
                   </span>
                 ) : (
                   <span className={`${styles.nlMuted} text-[10px] font-mono`}>Prefix - Number</span>
@@ -422,21 +415,15 @@ export const BorrowerStep: React.FC<BorrowerStepProps> = ({
               <div className="grid grid-cols-2 gap-2.5">
                 <input
                   type="text"
-                  value={newCodePrefixDraft}
-                  onChange={(e) => {
-                    setNewCodePrefixDraft(e.target.value);
-                    setNewCustomerCodePrefix(e.target.value);
-                  }}
+                  value={newCustomerCodePrefix}
+                  onChange={(e) => setNewCustomerCodePrefix(e.target.value)}
                   placeholder="Code prefix"
                   className={`${styles.nlInput} w-full h-10 rounded-lg px-3 py-2 text-xs sm:text-sm`}
                 />
                 <input
                   type="text"
-                  value={newCodeValueDraft}
-                  onChange={(e) => {
-                    setNewCodeValueDraft(e.target.value);
-                    setNewCustomerCodeValue(e.target.value);
-                  }}
+                  value={newCustomerCodeValue}
+                  onChange={(e) => setNewCustomerCodeValue(e.target.value)}
                   placeholder="Code number"
                   className={`${styles.nlInput} w-full h-10 rounded-lg px-3 py-2 text-xs sm:text-sm`}
                 />
@@ -478,82 +465,80 @@ export const BorrowerStep: React.FC<BorrowerStepProps> = ({
         )}
       </div>
 
-      {/* Existing offline accounts are migrated with only their opening ledger balance. */}
+      {/* Loan Code & Existing Account Balance */}
       {!isCreatingNewCustomer && (
         <div className={`${styles.nlCard} p-3 sm:p-3.5 rounded-xl space-y-2.5 shadow-sm`}>
-          {/* Loan Code for existing borrower */}
-          <div>
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <label className={`${styles.nlHeading} text-xs sm:text-sm font-semibold flex items-center gap-1.5`}>
-                Loan Code No <span className={`${styles.nlMuted} text-[11px] font-normal`}>(Optional)</span>
-              </label>
-              {[loanCodePrefixDraft.trim(), loanCodeValueDraft.trim()].some(Boolean) ? (
-                <span className={`${styles.nlGoldText} text-[10px] font-mono px-2 py-0.5 rounded bg-[#C5A059]/15 border border-[#C5A059]/35 font-bold`}>
-                  {[loanCodePrefixDraft.trim(), loanCodeValueDraft.trim()].filter(Boolean).join('-')}
-                </span>
-              ) : (
-                <span className={`${styles.nlMuted} text-[10px] font-mono`}>Prefix - Number</span>
-              )}
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
+            {/* Loan Code for existing borrower */}
+            <div className="sm:col-span-5 space-y-1.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <label className={`${styles.nlHeading} text-xs font-mono uppercase font-bold`}>
+                  Loan Code <span className={`${styles.nlMuted} normal-case font-normal text-[10px]`}>(Opt.)</span>
+                </label>
+                {[loanCodePrefix.trim(), loanCodeValue.trim()].some(Boolean) ? (
+                  <span className={`${styles.nlCodeBadge} text-[10px] font-mono px-2 py-0.5 rounded font-bold`}>
+                    {[loanCodePrefix.trim(), loanCodeValue.trim()].filter(Boolean).join('-')}
+                  </span>
+                ) : (
+                  <span className={`${styles.nlMuted} text-[10px] font-mono`}>Prefix - No.</span>
+                )}
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={loanCodePrefix}
+                  onChange={(e) => setLoanCodePrefix(e.target.value)}
+                  placeholder="Prefix"
+                  className={`${styles.nlInput} w-full h-10 rounded-lg px-2.5 text-xs sm:text-sm font-mono`}
+                />
+                <input
+                  type="text"
+                  value={loanCodeValue}
+                  onChange={(e) => setLoanCodeValue(e.target.value)}
+                  placeholder="Number"
+                  className={`${styles.nlInput} w-full h-10 rounded-lg px-2.5 text-xs sm:text-sm font-mono`}
+                />
+              </div>
             </div>
-            <div className="grid grid-cols-2 gap-2.5 mt-1.5">
-              <input
-                type="text"
-                value={loanCodePrefixDraft}
-                onChange={(e) => {
-                  setLoanCodePrefixDraft(e.target.value);
-                  setLoanCodePrefix(e.target.value);
-                }}
-                placeholder="Code prefix"
-                className={`${styles.nlInput} w-full h-9 rounded-lg px-3 py-1.5 text-xs sm:text-sm`}
-              />
-              <input
-                type="text"
-                value={loanCodeValueDraft}
-                onChange={(e) => {
-                  setLoanCodeValueDraft(e.target.value);
-                  setLoanCodeValue(e.target.value);
-                }}
-                placeholder="Code number"
-                className={`${styles.nlInput} w-full h-9 rounded-lg px-3 py-1.5 text-xs sm:text-sm`}
-              />
-            </div>
-          </div>
 
-          <div className={`${styles.nlDivider} pt-2.5 space-y-1.5`}>
-            <label className={`${styles.nlHeading} text-xs sm:text-sm font-semibold flex items-center gap-2`}>
-              <IndianRupee className="w-4 h-4 text-[#C5A059] shrink-0" /> Existing Account Opening Balance (₹)
-              <span className={`${styles.nlMuted} text-[11px] font-normal`}>(Optional)</span>
-            </label>
-            <div className="flex flex-col sm:flex-row sm:items-start gap-2.5">
-              <div className="min-w-0 flex-1">
-                <AmountInput
-                  value={openingBalance}
-                  onChange={setOpeningBalance}
-                  placeholder="0"
-                  theme={theme}
-                  size="md"
-                  showWords={true}
-                  deferChange
-                />
+            {/* Existing Account Opening Balance */}
+            <div className="sm:col-span-7 space-y-1.5">
+              <label className={`${styles.nlHeading} text-xs font-mono uppercase font-bold flex items-center gap-1.5`}>
+                <IndianRupee className="w-3.5 h-3.5 text-[#C5A059] shrink-0" />
+                <span>Opening Balance</span>
+                <span className={`${styles.nlMuted} normal-case font-normal text-[10px]`}>(Optional)</span>
+              </label>
+              <div className="flex flex-col sm:flex-row sm:items-start gap-2">
+                <div className="min-w-0 flex-1">
+                  <AmountInput
+                    value={openingBalance}
+                    onChange={setOpeningBalance}
+                    placeholder="0"
+                    theme={theme}
+                    size="md"
+                    showWords={true}
+                    deferChange
+                  />
+                </div>
+                <div className="w-full sm:w-[130px] shrink-0">
+                  <CustomSelect
+                    value={openingBalanceType}
+                    options={[
+                      { value: 'DEBIT', label: 'Debit (Dr)' },
+                      { value: 'CREDIT', label: 'Credit (Cr)' },
+                    ]}
+                    onChange={(val) => setOpeningBalanceType(val as 'DEBIT' | 'CREDIT')}
+                    size="sm"
+                    className="w-full"
+                    buttonClassName={`h-10 ${styles.selectTrigger}`}
+                    menuClassName="w-full min-w-[130px]"
+                  />
+                </div>
               </div>
-              <div className="w-full sm:w-[140px] shrink-0">
-                <CustomSelect
-                  value={openingBalanceType}
-                  options={[
-                    { value: 'DEBIT', label: 'Debit (Dr)' },
-                    { value: 'CREDIT', label: 'Credit (Cr)' },
-                  ]}
-                  onChange={(val) => setOpeningBalanceType(val as 'DEBIT' | 'CREDIT')}
-                  size="sm"
-                  className="w-full"
-                  buttonClassName={`h-[42px] ${styles.selectTrigger}`}
-                  menuClassName="w-full min-w-[130px]"
-                />
-              </div>
+              <p className={`${styles.nlMuted} text-[10px] leading-snug`}>
+                Use opening balance when migrating an existing account.
+              </p>
             </div>
-            <p className={`${styles.nlMuted} text-[11px] leading-snug`}>
-              Interest and new-loan terms are optional when migrating an existing balance.
-            </p>
           </div>
         </div>
       )}

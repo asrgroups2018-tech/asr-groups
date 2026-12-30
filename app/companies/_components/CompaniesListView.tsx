@@ -33,18 +33,11 @@ import { ConfirmModal } from '@/components/ui/ConfirmModal';
 import { InlineOpeningBalanceEditor } from '@/components/ui/InlineOpeningBalanceEditor';
 import {
   buildCompanyExportFilename,
-  CompanyBankExport,
   CompanyExportRow,
-  CompanyFundedLoanExport,
   exportCompaniesToExcel,
   exportCompaniesToPDF,
 } from '@/lib/exportUtils';
-import { getInstallmentCompanyShare } from '@/lib/utils/exportScheduleReport';
-import {
-  getCompanyShareForPaidAmount,
-  getInstallmentPaidAmount,
-  isPaidStatus,
-} from '@/lib/utils/statusMapping';
+import { computeCompanyLoansMetrics, buildCompanyExportRow } from './companyMetrics';
 import styles from './CompaniesListView.module.css';
 
 type CompanySortKey =
@@ -53,6 +46,8 @@ type CompanySortKey =
   | 'ownership'
   | 'openingBalance'
   | 'totalFunded'
+  | 'totalCollected'
+  | 'totalBalanceDue'
   | 'activeLoansCount';
 
 export const CompaniesListView: React.FC = () => {
@@ -84,37 +79,15 @@ export const CompaniesListView: React.FC = () => {
 
   const enrichedCompanies = useMemo(() => {
     return companies.map((c) => {
-      const codeUpper = c.shortCode?.toUpperCase() || '';
-      const nameUpper = c.name?.toUpperCase() || '';
-
-      const matchingLoans = loans.filter((l) =>
-        (l.splits || []).some(
-          (sp) =>
-            sp.companyId === c.id ||
-            (sp.companyCode && sp.companyCode.toUpperCase() === codeUpper) ||
-            (sp.companyName && sp.companyName.toUpperCase() === nameUpper)
-        )
-      );
-
-      const computedLoansCount =
-        matchingLoans.length > 0 ? matchingLoans.length : c.activeLoansCount || 0;
-      const computedTotalFunded =
-        matchingLoans.length > 0
-          ? matchingLoans.reduce((sum, l) => {
-              const sp = (l.splits || []).find(
-                (s) =>
-                  s.companyId === c.id ||
-                  (s.companyCode && s.companyCode.toUpperCase() === codeUpper) ||
-                  (s.companyName && s.companyName.toUpperCase() === nameUpper)
-              );
-              return sum + (sp ? sp.splitAmount : 0);
-            }, 0)
-          : c.totalFunded || 0;
-
+      const m = computeCompanyLoansMetrics(c, loans);
       return {
         ...c,
-        totalFunded: computedTotalFunded > 0 ? computedTotalFunded : c.totalFunded || 0,
-        activeLoansCount: computedLoansCount,
+        totalFunded: m.totalFunded,
+        totalCollected: m.totalCollected,
+        totalBalanceDue: m.totalBalanceDue,
+        activeLoansCount: m.loansCount,
+        liveActiveLoansCount: m.activeLoansCount,
+        liveClosedLoansCount: m.closedLoansCount,
       };
     });
   }, [companies, loans]);
@@ -156,6 +129,10 @@ export const CompaniesListView: React.FC = () => {
         cmp = (a.openingBalance || 0) - (b.openingBalance || 0);
       } else if (sortKey === 'totalFunded') {
         cmp = (a.totalFunded || 0) - (b.totalFunded || 0);
+      } else if (sortKey === 'totalCollected') {
+        cmp = (a.totalCollected || 0) - (b.totalCollected || 0);
+      } else if (sortKey === 'totalBalanceDue') {
+        cmp = (a.totalBalanceDue || 0) - (b.totalBalanceDue || 0);
       } else if (sortKey === 'activeLoansCount') {
         cmp = (a.activeLoansCount || 0) - (b.activeLoansCount || 0);
       }
@@ -168,6 +145,16 @@ export const CompaniesListView: React.FC = () => {
     [enrichedCompanies]
   );
 
+  const totalPortfolioCollected = useMemo(
+    () => enrichedCompanies.reduce((sum, c) => sum + (c.totalCollected || 0), 0),
+    [enrichedCompanies]
+  );
+
+  const totalPortfolioBalance = useMemo(
+    () => enrichedCompanies.reduce((sum, c) => sum + (c.totalBalanceDue || 0), 0),
+    [enrichedCompanies]
+  );
+
   const asrCompanies = useMemo(() => enrichedCompanies.filter((c) => !c.isOutsideParty), [enrichedCompanies]);
   const outsideCompanies = useMemo(() => enrichedCompanies.filter((c) => c.isOutsideParty), [enrichedCompanies]);
 
@@ -175,14 +162,32 @@ export const CompaniesListView: React.FC = () => {
     () => asrCompanies.reduce((sum, c) => sum + (c.totalFunded || 0), 0),
     [asrCompanies]
   );
+  const asrTotalBalance = useMemo(
+    () => asrCompanies.reduce((sum, c) => sum + (c.totalBalanceDue || 0), 0),
+    [asrCompanies]
+  );
 
   const outsideTotalFunded = useMemo(
     () => outsideCompanies.reduce((sum, c) => sum + (c.totalFunded || 0), 0),
     [outsideCompanies]
   );
+  const outsideTotalBalance = useMemo(
+    () => outsideCompanies.reduce((sum, c) => sum + (c.totalBalanceDue || 0), 0),
+    [outsideCompanies]
+  );
 
   const filteredTotalFunded = useMemo(
     () => filteredAndSorted.reduce((sum, c) => sum + (c.totalFunded || 0), 0),
+    [filteredAndSorted]
+  );
+
+  const filteredTotalCollected = useMemo(
+    () => filteredAndSorted.reduce((sum, c) => sum + (c.totalCollected || 0), 0),
+    [filteredAndSorted]
+  );
+
+  const filteredTotalBalance = useMemo(
+    () => filteredAndSorted.reduce((sum, c) => sum + (c.totalBalanceDue || 0), 0),
     [filteredAndSorted]
   );
 
@@ -287,132 +292,7 @@ export const CompaniesListView: React.FC = () => {
   const handleExport = async (format: 'excel' | 'pdf') => {
     if (exportFormatActive || exportTargets.length === 0) return;
     const isSelectionExport = activeSelectedCompanies.length > 0;
-    const exportRows: CompanyExportRow[] = exportTargets.map((c) => {
-      const codeUpper = c.shortCode?.toUpperCase() || '';
-      const nameUpper = c.name?.toUpperCase() || '';
-
-      const matchingLoans = loans.filter((l) =>
-        (l.splits || []).some(
-          (sp) =>
-            sp.companyId === c.id ||
-            (sp.companyCode && sp.companyCode.toUpperCase() === codeUpper) ||
-            (sp.companyName && sp.companyName.toUpperCase() === nameUpper)
-        )
-      );
-
-      let sumCollected = 0;
-      let sumBalance = 0;
-      const fundedLoans: CompanyFundedLoanExport[] = matchingLoans.map((l) => {
-        const sp = (l.splits || []).find(
-          (s) =>
-            s.companyId === c.id ||
-            (s.companyCode && s.companyCode.toUpperCase() === codeUpper) ||
-            (s.companyName && s.companyName.toUpperCase() === nameUpper)
-        );
-        const loanTotalAmount = Number(l.totalAmount) || 0;
-        const companyFundedAmount = Number(sp?.splitAmount) || 0;
-        const splitPercent =
-          sp && sp.splitPercent > 0
-            ? Number(sp.splitPercent.toFixed(2))
-            : loanTotalAmount > 0
-            ? Number(((companyFundedAmount / loanTotalAmount) * 100).toFixed(2))
-            : 0;
-
-        let compCollected = 0;
-        const insts = l.installments || [];
-        if (insts.length > 0) {
-          insts.forEach((inst) => {
-            const share = getInstallmentCompanyShare(l, inst, c.shortCode);
-            const instPaid = getInstallmentPaidAmount(inst);
-            compCollected += getCompanyShareForPaidAmount(
-              share.amount,
-              Number(inst.amountDue || 0),
-              instPaid
-            );
-          });
-        } else if (isPaidStatus(l.status)) {
-          compCollected = companyFundedAmount;
-        }
-        compCollected = Math.min(companyFundedAmount, Math.max(0, compCollected));
-        const compBalance = Math.max(0, companyFundedAmount - compCollected);
-        sumCollected += compCollected;
-        sumBalance += compBalance;
-
-        return {
-          loanId: l.id,
-          codeNo: l.codeNo || l.id,
-          customerName: l.customerName,
-          place: l.place || '—',
-          startDate: l.startDate || '—',
-          status: l.status || 'Active',
-          loanTotalAmount,
-          splitPercent,
-          companyFundedAmount,
-          companyCollectedAmount: compCollected,
-          companyBalanceAmount: compBalance,
-        };
-      });
-
-      const banks: CompanyBankExport[] = [];
-      const hasPrimaryBank = Boolean(
-        c.bankAccountName ||
-          c.bankName ||
-          c.bankBranch ||
-          c.bankAccountNumber ||
-          c.ifscCode ||
-          c.micrCode ||
-          c.upiId
-      );
-      if (hasPrimaryBank) {
-        banks.push({
-          label: 'Primary Bank A/c',
-          bankAccountName: c.bankAccountName || '—',
-          bankName: c.bankName || '',
-          bankBranch: c.bankBranch || '',
-          bankAccountNumber: c.bankAccountNumber || '—',
-          ifscCode: c.ifscCode || '—',
-          micrCode: c.micrCode || '—',
-          upiId: c.upiId || '—',
-        });
-      }
-      (c.extraBankAccounts || []).forEach((eb, ebIdx) => {
-        banks.push({
-          label: eb.label || `Additional Bank #${ebIdx + 1}`,
-          bankAccountName: eb.bankAccountName || '—',
-          bankName: eb.bankName || '',
-          bankBranch: eb.bankBranch || '',
-          bankAccountNumber: eb.bankAccountNumber || '—',
-          ifscCode: eb.ifscCode || '—',
-          micrCode: eb.micrCode || '—',
-          upiId: eb.upiId || '—',
-        });
-      });
-
-      const phoneStr = [c.phoneCountryCode, c.phone].filter(Boolean).join(' ').trim();
-      const totalFunded = Number(c.totalFunded) || 0;
-
-      return {
-        id: c.id,
-        shortCode: c.shortCode,
-        name: c.name,
-        isOutsideParty: Boolean(c.isOutsideParty),
-        openingBalance: Number(c.openingBalance) || 0,
-        openingBalanceType: c.openingBalanceType === 'CREDIT' ? ('CREDIT' as const) : ('DEBIT' as const),
-        totalFunded,
-        totalCollected: sumCollected,
-        totalBalanceDue: matchingLoans.length > 0 ? sumBalance : totalFunded,
-        activeLoansCount: Number(c.activeLoansCount) || 0,
-        ownerName: c.ownerName,
-        phone: phoneStr,
-        address: c.address,
-        gstNumber: c.gstNumber,
-        panNumber: c.panNumber,
-        aadhaarNumber: c.aadhaarNumber,
-        notes: c.notes,
-        banks,
-        fundedLoans,
-      };
-    });
+    const exportRows: CompanyExportRow[] = exportTargets.map((c) => buildCompanyExportRow(c, loans));
 
     const filenamePrefix = buildCompanyExportFilename(exportRows, isSelectionExport);
     const subtitleTag = isSelectionExport
@@ -567,8 +447,9 @@ export const CompaniesListView: React.FC = () => {
               amountClassName="text-[#701A35] font-black text-xl sm:text-2xl leading-none tracking-tight"
             />
           </div>
-          <div className={`${styles.kpiFooter} text-[11px] text-slate-600 font-medium break-words`}>
-            {enrichedCompanies.length} {enrichedCompanies.length === 1 ? 'Company' : 'Companies'} · {asrCompanies.length} ASR + {outsideCompanies.length} Outside
+          <div className={`${styles.kpiFooter} text-[10px] font-mono text-slate-600 font-semibold flex flex-col gap-0.5`}>
+            <span>{enrichedCompanies.length} Entities · {asrCompanies.length} ASR + {outsideCompanies.length} Out</span>
+            <span className="text-emerald-700">Paid: ₹{totalPortfolioCollected.toLocaleString('en-IN')} · <strong className="text-rose-600">Bal: ₹{totalPortfolioBalance.toLocaleString('en-IN')}</strong></span>
           </div>
         </div>
 
@@ -588,9 +469,9 @@ export const CompaniesListView: React.FC = () => {
               amountClassName="text-emerald-700 font-black text-xl sm:text-2xl leading-none tracking-tight"
             />
           </div>
-          <div className={`${styles.kpiFooter} text-[10px] font-mono text-emerald-800 font-bold break-words leading-snug`}>
-            {asrCompanies.length} {asrCompanies.length === 1 ? 'Company' : 'Companies'}
-            {asrCompanies.length > 0 ? ` · ${asrCompanies.map((c) => c.shortCode).join(' · ')}` : ''}
+          <div className={`${styles.kpiFooter} text-[10px] font-mono text-emerald-800 font-bold flex flex-col gap-0.5`}>
+            <span className="break-words">{asrCompanies.length} {asrCompanies.length === 1 ? 'Co.' : 'Cos.'}{asrCompanies.length > 0 ? ` · ${asrCompanies.map((c) => c.shortCode).join(' · ')}` : ''}</span>
+            <span className="text-rose-700">Balance Due: ₹{asrTotalBalance.toLocaleString('en-IN')}</span>
           </div>
         </div>
 
@@ -610,9 +491,9 @@ export const CompaniesListView: React.FC = () => {
               amountClassName="text-purple-700 font-black text-xl sm:text-2xl leading-none tracking-tight"
             />
           </div>
-          <div className={`${styles.kpiFooter} text-[10px] font-mono text-purple-800 font-bold break-words leading-snug`}>
-            {outsideCompanies.length} {outsideCompanies.length === 1 ? 'Entity' : 'Entities'}
-            {outsideCompanies.length > 0 ? ` · ${outsideCompanies.map((c) => c.shortCode).join(' · ')}` : ''}
+          <div className={`${styles.kpiFooter} text-[10px] font-mono text-purple-800 font-bold flex flex-col gap-0.5`}>
+            <span className="break-words">{outsideCompanies.length} {outsideCompanies.length === 1 ? 'Co.' : 'Cos.'}{outsideCompanies.length > 0 ? ` · ${outsideCompanies.map((c) => c.shortCode).join(' · ')}` : ''}</span>
+            <span className="text-rose-700">Balance Due: ₹{outsideTotalBalance.toLocaleString('en-IN')}</span>
           </div>
         </div>
       </div>
@@ -758,14 +639,16 @@ export const CompaniesListView: React.FC = () => {
         <div className={styles.boxGridContainer}>
           <table className={styles.excelTable}>
             <colgroup>
-              <col style={{ width: '4%' }} />
+              <col style={{ width: '3.5%' }} />
+              <col style={{ width: '7.5%' }} />
+              <col style={{ width: '19.5%' }} />
               <col style={{ width: '11%' }} />
-              <col style={{ width: '25%' }} />
-              <col style={{ width: '14%' }} />
-              <col style={{ width: '15%' }} />
-              <col style={{ width: '13%' }} />
-              <col style={{ width: '9%' }} />
-              <col style={{ width: '9%' }} />
+              <col style={{ width: '11.5%' }} />
+              <col style={{ width: '11%' }} />
+              <col style={{ width: '10%' }} />
+              <col style={{ width: '11%' }} />
+              <col style={{ width: '7%' }} />
+              <col style={{ width: '8%' }} />
             </colgroup>
             <thead>
               <tr className={`${styles.excelHeaderRow} text-[10px] font-mono uppercase tracking-wider select-none`}>
@@ -835,8 +718,30 @@ export const CompaniesListView: React.FC = () => {
                   } text-right cursor-pointer`}
                 >
                   <span className="inline-flex items-center justify-end gap-1">
-                    <span>Total Funded (₹)</span>
+                    <span>Funded (₹)</span>
                     {sortKey === 'totalFunded' && (sortDir === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />)}
+                  </span>
+                </th>
+                <th
+                  onClick={() => handleSort('totalCollected')}
+                  className={`${styles.excelTh} ${styles.excelThSortable} ${
+                    sortKey === 'totalCollected' ? styles.excelThActive : ''
+                  } text-right cursor-pointer`}
+                >
+                  <span className="inline-flex items-center justify-end gap-1">
+                    <span>Collected (₹)</span>
+                    {sortKey === 'totalCollected' && (sortDir === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />)}
+                  </span>
+                </th>
+                <th
+                  onClick={() => handleSort('totalBalanceDue')}
+                  className={`${styles.excelTh} ${styles.excelThSortable} ${
+                    sortKey === 'totalBalanceDue' ? styles.excelThActive : ''
+                  } text-right cursor-pointer`}
+                >
+                  <span className="inline-flex items-center justify-end gap-1">
+                    <span>Balance Due</span>
+                    {sortKey === 'totalBalanceDue' && (sortDir === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />)}
                   </span>
                 </th>
                 <th
@@ -846,7 +751,7 @@ export const CompaniesListView: React.FC = () => {
                   } text-center cursor-pointer`}
                 >
                   <span className="inline-flex items-center justify-center gap-1">
-                    <span>Funded Loans</span>
+                    <span>Loans</span>
                     {sortKey === 'activeLoansCount' && (sortDir === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />)}
                   </span>
                 </th>
@@ -932,10 +837,45 @@ export const CompaniesListView: React.FC = () => {
                       />
                     </td>
 
+                    <td className={`${styles.excelTd} text-right font-mono`}>
+                      <MoneyDisplay
+                        amount={c.totalCollected || 0}
+                        size="sm"
+                        amountClassName="text-emerald-600 font-bold block text-right"
+                      />
+                    </td>
+
+                    <td className={`${styles.excelTd} text-right font-mono`}>
+                      {(c.totalBalanceDue || 0) === 0 && (c.totalFunded || 0) > 0 ? (
+                        <span className="font-mono text-xs font-extrabold text-emerald-600 block text-right">
+                          ₹0 ✓
+                        </span>
+                      ) : (
+                        <MoneyDisplay
+                          amount={c.totalBalanceDue || 0}
+                          size="sm"
+                          amountClassName={`${(c.totalBalanceDue || 0) > 0 ? 'text-rose-500' : 'text-emerald-600'} font-bold block text-right`}
+                        />
+                      )}
+                    </td>
+
                     <td className={`${styles.excelTd} text-center`}>
-                      <span className="font-mono text-xs px-2.5 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-slate-800 font-bold inline-block tabular-nums whitespace-nowrap">
-                        {c.activeLoansCount || 0} {c.activeLoansCount === 1 ? 'loan' : 'loans'}
-                      </span>
+                      <div className="inline-flex flex-col items-center gap-0.5">
+                        <span className="font-mono text-xs px-2.5 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-slate-800 font-bold inline-block tabular-nums whitespace-nowrap">
+                          {c.activeLoansCount || 0}
+                        </span>
+                        {(c.activeLoansCount || 0) > 0 && (
+                          <span className={`font-mono text-[9.5px] font-bold whitespace-nowrap ${
+                            c.liveActiveLoansCount === 0 ? 'text-slate-500' : 'text-emerald-600'
+                          }`}>
+                            {c.liveActiveLoansCount === 0
+                              ? 'Closed'
+                              : c.liveClosedLoansCount > 0
+                                ? `${c.liveActiveLoansCount}A · ${c.liveClosedLoansCount}C`
+                                : 'Active'}
+                          </span>
+                        )}
+                      </div>
                     </td>
 
                     <td className={`${styles.excelTd} text-center`} onClick={(e) => e.stopPropagation()}>
@@ -978,6 +918,20 @@ export const CompaniesListView: React.FC = () => {
                     amount={filteredTotalFunded}
                     size="sm"
                     amountClassName="text-[#701A35] font-black block text-right"
+                  />
+                </td>
+                <td className={`${styles.excelTd} text-right text-emerald-600`}>
+                  <MoneyDisplay
+                    amount={filteredTotalCollected}
+                    size="sm"
+                    amountClassName="text-emerald-600 font-black block text-right"
+                  />
+                </td>
+                <td className={`${styles.excelTd} text-right text-rose-500`}>
+                  <MoneyDisplay
+                    amount={filteredTotalBalance}
+                    size="sm"
+                    amountClassName={`${filteredTotalBalance > 0 ? 'text-rose-500' : 'text-emerald-600'} font-black block text-right`}
                   />
                 </td>
                 <td className={`${styles.excelTd} text-center text-[#701A35] tabular-nums`}>

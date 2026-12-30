@@ -53,6 +53,12 @@
   --nl-switch-on-bg: rgba(197, 160, 89, 0.2);
   --nl-switch-on-text: #7c5812;
   --nl-balanced-badge-bg: rgba(15, 23, 42, 0.05);
+  --nl-progress-track: rgba(112, 26, 53, 0.12);
+  --nl-progress-fill: linear-gradient(90deg, #9a6d1f 0%, #c59b45 100%);
+  --nl-code-badge-bg: rgba(197, 160, 89, 0.16);
+  --nl-code-badge-border: rgba(154, 109, 31, 0.35);
+  --nl-asr-bg: rgba(4, 120, 87, 0.1);
+  --nl-outside-bg: rgba(126, 34, 206, 0.1);
 }
 
 :global(html[data-theme='dark']) .wizardShell,
@@ -112,6 +118,12 @@
   --nl-switch-on-bg: rgba(251, 191, 36, 0.18);
   --nl-switch-on-text: #fde68a;
   --nl-balanced-badge-bg: rgba(0, 0, 0, 0.4);
+  --nl-progress-track: rgba(255, 255, 255, 0.12);
+  --nl-progress-fill: linear-gradient(90deg, #c5a059 0%, #f3d78a 100%);
+  --nl-code-badge-bg: rgba(197, 160, 89, 0.16);
+  --nl-code-badge-border: rgba(238, 216, 161, 0.34);
+  --nl-asr-bg: rgba(16, 185, 129, 0.14);
+  --nl-outside-bg: rgba(168, 85, 247, 0.16);
 }
 
 .wizardShell {
@@ -562,4 +574,34 @@
 
 .nlBalancedBadge {
   background: var(--nl-balanced-badge-bg);
+}
+
+.nlProgressTrack {
+  background: var(--nl-progress-track);
+  border: 1px solid var(--nl-border-subtle);
+}
+
+.nlProgressFill {
+  background: var(--nl-progress-fill);
+}
+
+.nlCodeBadge {
+  background: var(--nl-code-badge-bg);
+  border: 1px solid var(--nl-code-badge-border);
+  color: var(--nl-gold-text);
+}
+
+.nlGroupBadgeAsr {
+  background: var(--nl-asr-bg);
+  color: var(--nl-emerald);
+}
+
+.nlGroupBadgeOutside {
+  background: var(--nl-outside-bg);
+  color: var(--nl-purple);
+}
+
+.nlKpiTile {
+  background: var(--nl-card-alt-bg);
+  border: 1px solid var(--nl-border);
 }

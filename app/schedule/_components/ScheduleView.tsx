@@ -248,6 +248,12 @@ function formatDueDateDisplay(dateStr: string | null | undefined): string {
   return `${y}-${m}-${d}`;
 }
 
+interface ScheduleCompanySplitShare {
+  code: string;
+  percent: number;
+  amount: number;
+}
+
 interface ScopedLoanRow {
   loan: Loan;
   derivedStatus: string;
@@ -262,6 +268,7 @@ interface ScopedLoanRow {
   nextDueDate: string;
   isNextDueOverdue: boolean;
   companiesLabel: string;
+  companySplitsSummary: ScheduleCompanySplitShare[];
 }
 
 export function ScheduleView() {
@@ -608,6 +615,15 @@ export function ScheduleView() {
         const pendingAmt = Math.max(0, totalAmt - collectedAmt);
         const derivedStatus = getDerivedLoanStatus(loan);
 
+        const companySplitsSummary: ScheduleCompanySplitShare[] = (loan.splits || [])
+          .filter((s) => Number(s.splitAmount) > 0 || Number(s.splitPercent) > 0)
+          .filter((s) => companyCodeFilter === 'ALL' || normalizeCompanyCode(s.companyCode) === normalizeCompanyCode(companyCodeFilter))
+          .map((s) => ({
+            code: normalizeCompanyCode(s.companyCode),
+            percent: Math.round((Number(s.splitPercent) || 0) * 100) / 100,
+            amount: Math.round(Number(s.splitAmount) || (totalAmt * (Number(s.splitPercent) || 0)) / 100),
+          }));
+
         result.push({
           loan,
           derivedStatus,
@@ -626,6 +642,7 @@ export function ScheduleView() {
               .filter((s) => Number(s.splitAmount) > 0 || Number(s.splitPercent) > 0)
               .map((s) => normalizeCompanyCode(s.companyCode))
               .join(', ') || 'ASR',
+          companySplitsSummary,
         });
         return;
       }
@@ -699,6 +716,30 @@ export function ScheduleView() {
 
       const pct = getLoanCompanySharePct(loan, companyCodeFilter);
 
+      const activeCodes = Array.from(
+        new Set([
+          ...(loan.splits || [])
+            .filter((s) => Number(s.splitAmount) > 0 || Number(s.splitPercent) > 0)
+            .map((s) => normalizeCompanyCode(s.companyCode)),
+          ...statusMatchedInsts.flatMap((inst) =>
+            Object.entries(inst.companySplits || {})
+              .filter(([, v]) => Number(v) > 0)
+              .map(([k]) => normalizeCompanyCode(k)),
+          ),
+        ]),
+      ).filter((c) => companyCodeFilter === 'ALL' || c === normalizeCompanyCode(companyCodeFilter));
+
+      const companySplitsSummary: ScheduleCompanySplitShare[] = activeCodes.map((code) => {
+        const compAmt = statusMatchedInsts.reduce(
+          (acc, inst) => acc + getInstallmentCompanyShare(loan, inst, code).amount,
+          0,
+        );
+        const compPct = scheduledAmount > 0 && compAmt > 0
+          ? Math.round((compAmt / scheduledAmount) * 10000) / 100
+          : getLoanCompanySharePct(loan, code);
+        return { code, percent: compPct, amount: Math.round(compAmt) };
+      }).filter((item) => item.amount > 0 || item.percent > 0);
+
       result.push({
         loan,
         derivedStatus: getDerivedLoanStatus(loan),
@@ -713,6 +754,7 @@ export function ScheduleView() {
         nextDueDate: fallbackDate,
         isNextDueOverdue,
         companiesLabel,
+        companySplitsSummary,
       });
     });
 
@@ -1620,16 +1662,17 @@ export function ScheduleView() {
           <div className={styles.boxGridContainer}>
             <table className={styles.excelTable}>
               <colgroup>
-                <col style={{ width: '38px' }} />
-                <col style={{ width: '52px' }} />
-                <col style={{ width: '23%' }} />
-                <col style={{ width: '11%' }} />
+                <col style={{ width: '3.5%' }} />
+                <col style={{ width: '4.5%' }} />
+                <col style={{ width: '15%' }} />
+                <col style={{ width: '20.5%' }} />
+                <col style={{ width: '8.5%' }} />
+                <col style={{ width: '5.5%' }} />
+                <col style={{ width: '8.5%' }} />
+                <col style={{ width: '9.5%' }} />
+                <col style={{ width: '8%' }} />
+                <col style={{ width: '9.5%' }} />
                 <col style={{ width: '7%' }} />
-                <col style={{ width: '10%' }} />
-                <col style={{ width: '12%' }} />
-                <col style={{ width: '10%' }} />
-                <col style={{ width: '11%' }} />
-                <col style={{ width: '96px' }} />
               </colgroup>
               <thead>
                 <tr className={styles.excelHeaderRow}>
@@ -1643,7 +1686,8 @@ export function ScheduleView() {
                     />
                   </th>
                   <th className={`${styles.excelTh} text-center`}>#</th>
-                  <th className={`${styles.excelTh} text-left`}>Borrower &amp; Syndicate</th>
+                  <th className={`${styles.excelTh} text-left`}>Borrower</th>
+                  <th className={`${styles.excelTh} text-left`}>Company Split</th>
                   <th className={`${styles.excelTh} text-left`}>Status</th>
                   <th className={`${styles.excelTh} text-center`}>EMIs</th>
                   <th className={`${styles.excelTh} text-left`}>Target Due</th>
@@ -1711,20 +1755,30 @@ export function ScheduleView() {
                                 <span className={styles.codePill}>{loan.codeNo}</span>
                               )}
                             </div>
-
-                            <div className={`flex flex-wrap items-center gap-1.5 text-[10px] ${styles.mutedText}`}>
-                              {loan.place && <span>{loan.place}</span>}
-                              <span className={styles.companyInlineTag}>
-                                <Building2 className="w-2.5 h-2.5" />
-                                {row.companiesLabel}
-                              </span>
-                              {activeCompanyObj && row.companySharePct > 0 && (
-                                <span className={`font-mono font-bold ${styles.emeraldText}`}>
-                                  ({row.companySharePct}%)
-                                </span>
-                              )}
-                            </div>
+                            {loan.place && (
+                              <div className={`text-[10px] font-mono ${styles.mutedText}`}>
+                                {loan.place}
+                              </div>
+                            )}
                           </div>
+                        </td>
+
+                        <td className={styles.excelTd}>
+                          {row.companySplitsSummary.length > 0 ? (
+                            <div className={styles.splitMiniList}>
+                              {row.companySplitsSummary.map((cs) => (
+                                <div key={cs.code} className={styles.splitMiniRow}>
+                                  <span className={styles.splitCodeTag}>{cs.code}</span>
+                                  <span className={styles.splitPctCell}>{cs.percent}%</span>
+                                  <span className={styles.splitAmtCell}>₹{cs.amount.toLocaleString('en-IN')}</span>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <span className={`text-[11px] font-mono ${styles.mutedText}`}>
+                              {row.companiesLabel || '—'}
+                            </span>
+                          )}
                         </td>
 
                         <td className={styles.excelTd}>
@@ -1823,7 +1877,7 @@ export function ScheduleView() {
                       {/* Desktop Expanded Inline EMI Sub-Table (Action col 206px prevents overflow) */}
                       {isExpanded && (
                         <tr>
-                          <td colSpan={10} className={styles.subGridOuter}>
+                          <td colSpan={11} className={styles.subGridOuter}>
                             <div className={styles.subGridContainer}>
                               <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
                                 <div className={`flex items-center gap-2 text-xs font-extrabold ${styles.heroTitle}`}>
@@ -1854,12 +1908,12 @@ export function ScheduleView() {
                                     <colgroup>
                                       <col style={{ width: '48px' }} />
                                       <col style={{ width: '92px' }} />
-                                      <col style={{ width: '96px' }} />
+                                      <col style={{ width: '198px' }} />
                                       <col style={{ width: '98px' }} />
                                       <col style={{ width: '112px' }} />
                                       <col />
                                       <col style={{ width: '134px' }} />
-                                      <col style={{ width: '96px' }} />
+                                      <col style={{ width: '88px' }} />
                                     </colgroup>
                                     <thead>
                                       <tr>
@@ -1957,6 +2011,27 @@ export function ScheduleView() {
                                                       ({share.percent}%)
                                                     </span>
                                                   )}
+                                                {!activeCompanyObj && (() => {
+                                                  const breakdown = buildInstallmentCompanyBreakdown(
+                                                    loan,
+                                                    inst,
+                                                    Number(inst.amountDue || 0),
+                                                    instPaid,
+                                                  );
+                                                  const entries = Object.entries(breakdown);
+                                                  if (!entries.length) return null;
+                                                  return (
+                                                    <div className={`${styles.splitMiniList} mt-1.5 text-left`}>
+                                                      {entries.map(([code, b]) => (
+                                                        <div key={code} className={styles.splitMiniRow}>
+                                                          <span className={styles.splitCodeTag}>{code}</span>
+                                                          <span className={styles.splitPctCell}>{Math.round(b.percent * 100) / 100}%</span>
+                                                          <span className={styles.splitAmtCell}>₹{Math.round(b.due).toLocaleString('en-IN')}</span>
+                                                        </div>
+                                                      ))}
+                                                    </div>
+                                                  );
+                                                })()}
                                               </div>
                                             </td>
                                             <td className={`text-right font-mono font-extrabold ${sharePaid > 0 ? styles.gridGreenCell : styles.mutedText}`}>
@@ -2058,7 +2133,7 @@ export function ScheduleView() {
               </tbody>
               <tfoot>
                 <tr>
-                  <td className={styles.excelFootTd} colSpan={4}>
+                  <td className={styles.excelFootTd} colSpan={5}>
                     TOTAL ({stats.facilityCount}{' '}
                     {stats.facilityCount === 1 ? 'FACILITY' : 'FACILITIES'})
                     {activeCompanyObj ? ` · ${activeCompanyObj.code}` : ''}

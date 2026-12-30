@@ -2,7 +2,7 @@
 
 import { ModalFrame } from '@/components/ui/ModalFrame';
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import styles from './NewLoanModal.module.css';
 import { useApp } from '@/lib/store';
 import {
@@ -21,6 +21,11 @@ import { ChequesStep, LoanChequeRow } from './steps/ChequesStep';
 import { ReviewStep } from './steps/ReviewStep';
 import { RepaymentFrequency } from '@/lib/types';
 import { parseDateString, toIsoDate } from '@/components/ui/DatePicker';
+import {
+  allocateExactRupeesByWeights,
+  computeTargetCompanyAmounts,
+  distributeCompanySplitsAcrossRows,
+} from './splitMath';
 
 interface NewLoanModalProps {
   isOpen: boolean;
@@ -34,6 +39,10 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
   const [isCreatingBorrower, setIsCreatingBorrower] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const isSavingRef = React.useRef(false);
+  const wizardShellRef = useRef<HTMLDivElement>(null);
+  const wizardBodyRef = useRef<HTMLDivElement>(null);
+  const wizardFooterRef = useRef<HTMLDivElement>(null);
+  const primaryActionBtnRef = useRef<HTMLButtonElement>(null);
 
   const handleClose = () => {
     if (isSavingRef.current) return;
@@ -77,9 +86,9 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
   const [splitMode, setSplitMode] = useState<'PERCENT' | 'MANUAL'>('PERCENT');
   const [companyPcts, setCompanyPcts] = useState<Record<string, number>>({});
   const [companyManualAmounts, setCompanyManualAmounts] = useState<Record<string, number>>({});
-  // Track whether we've already done the one-time default company seed for this modal session.
-  // Using a ref (not state) so toggling it doesn't cause a re-render loop.
-  const hasSeededCompanies = React.useRef(false);
+  const lastTermsSigRef = React.useRef<string>('');
+  const hasManualScheduleEditsRef = React.useRef(false);
+  const hasManualCellEditsRef = React.useRef(false);
 
   // Step 4: Schedule Rows (Installment-level grid)
   const [scheduleRows, setScheduleRows] = useState<ScheduleStepRow[]>([]);
@@ -125,36 +134,11 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
       setSplitMode('PERCENT');
       setCompanyPcts({});
       setCompanyManualAmounts({});
-      // Reset the seed flag so defaults are applied fresh each time the modal opens
-      hasSeededCompanies.current = false;
+      lastTermsSigRef.current = '';
+      hasManualScheduleEditsRef.current = false;
+      hasManualCellEditsRef.current = false;
     }
   }, [isOpen]);
-
-  // Companies can arrive after the modal has opened. Seed the default split
-  // once per modal session. Using a ref flag prevents re-seeding when the user
-  // manually clears or unchecks companies (which would drop length back to 0).
-  useEffect(() => {
-    if (!isOpen || hasSeededCompanies.current || companies.length === 0) return;
-
-    const activeAsr = companies.filter((c) => !c.isOutsideParty && c.isActive !== false);
-    const ids = activeAsr.slice(0, 3).map((c) => c.id);
-    if (ids.length === 0) return;
-
-    const initialPcts: Record<string, number> = {};
-    if (ids.length === 1) initialPcts[ids[0]] = 100;
-    else if (ids.length === 2) {
-      initialPcts[ids[0]] = 50;
-      initialPcts[ids[1]] = 50;
-    } else {
-      initialPcts[ids[0]] = 50;
-      initialPcts[ids[1]] = 30;
-      initialPcts[ids[2]] = 20;
-    }
-    setSelectedCompanyIds(ids);
-    setCompanyPcts(initialPcts);
-    // Mark as seeded — further changes (clear all, uncheck) won't re-trigger
-    hasSeededCompanies.current = true;
-  }, [companies, isOpen]);
 
   // Selected company objects
   const selectedCompanies = useMemo(() => {
@@ -178,12 +162,61 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
     return Math.abs(splitTotalManualAmount - totalAmount) < 1;
   }, [selectedCompanyIds, splitMode, splitTotalPercent, splitTotalManualAmount, totalAmount]);
 
-  // Generate initial Step 4 Schedule from Step 2 & 3
-  const generateInitialSchedule = () => {
-    const rows: ScheduleStepRow[] = [];
-    const count = installmentCount > 0 ? installmentCount : 1;
-    const equalEmi = Math.round(totalAmount / count);
+  const targetCompanyAmountsById = useMemo(
+    () =>
+      computeTargetCompanyAmounts(
+        selectedCompanies,
+        splitMode,
+        companyPcts,
+        companyManualAmounts,
+        totalAmount
+      ),
+    [selectedCompanies, splitMode, companyPcts, companyManualAmounts, totalAmount]
+  );
 
+  // Compute exact whole-Rupee single-row splits when editing a row while keeping manual cell overrides intact
+  const computeCompanySplitsForRow = useCallback(
+    (rowAmount: number): Record<string, number> => {
+      const splits: Record<string, number> = {};
+      const weights = selectedCompanies.map((c) => targetCompanyAmountsById[c.id] || 0);
+      const alloc = allocateExactRupeesByWeights(rowAmount, weights);
+      selectedCompanies.forEach((c, cIdx) => {
+        splits[c.shortCode] = alloc[cIdx] ?? 0;
+      });
+      return splits;
+    },
+    [selectedCompanies, targetCompanyAmountsById]
+  );
+
+  // Build or reset Step 5 Schedule (forceEqual = true when Reset Schedule button is clicked)
+  const buildScheduleRows = (forceEqual = false) => {
+    const count = installmentCount > 0 ? installmentCount : 1;
+    const step3EmiRows = chequeRows.filter((r) => !r.isCustom);
+
+    // Preserve user's manual Step 5 edits when returning/moving forward without a forced reset
+    if (
+      !forceEqual &&
+      hasManualScheduleEditsRef.current &&
+      scheduleRows.length === count
+    ) {
+      setScheduleRows((prev) =>
+        hasManualCellEditsRef.current
+          ? prev.map((row) => ({
+              ...row,
+              companySplits: computeCompanySplitsForRow(row.amountDue),
+            }))
+          : distributeCompanySplitsAcrossRows(prev, selectedCompanies, targetCompanyAmountsById)
+      );
+      return;
+    }
+
+    const equalEmi = Math.round(totalAmount / count);
+    const hasStep3Overrides =
+      !forceEqual &&
+      step3EmiRows.length === count &&
+      step3EmiRows.some((r) => !r.followsScheduleAmount || !r.followsScheduleDate || Boolean(r.paymentThrough) || Boolean(r.remarks) || Boolean(r.chequeNumber?.trim()));
+
+    const rows: ScheduleStepRow[] = [];
     for (let i = 0; i < count; i++) {
       const d = parseDateString(startDate) || new Date();
       if (frequency === 'Weekly') {
@@ -193,71 +226,55 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
       } else {
         d.setMonth(d.getMonth() + i);
       }
-      const dueDate = toIsoDate(d);
+      const defaultDueDate = toIsoDate(d);
+      const step3Row = step3EmiRows[i];
 
-      const splits: Record<string, number> = {};
-      let allocated = 0;
+      const rowAmount =
+        hasStep3Overrides && step3Row
+          ? Number(step3Row.amount) || 0
+          : equalEmi;
+      const rowDueDate =
+        hasStep3Overrides && step3Row && step3Row.depositDate && !step3Row.followsScheduleDate
+          ? step3Row.depositDate
+          : defaultDueDate;
 
-      selectedCompanies.forEach((c, cIdx) => {
-        const pct =
-          splitMode === 'PERCENT'
-            ? companyPcts[c.id] || 0
-            : totalAmount > 0
-            ? ((companyManualAmounts[c.id] || 0) / totalAmount) * 100
-            : 0;
-
-        if (cIdx === selectedCompanies.length - 1) {
-          splits[c.shortCode] = equalEmi - allocated;
-        } else {
-          const cut = Math.round((equalEmi * pct) / 100);
-          splits[c.shortCode] = cut;
-          allocated += cut;
-        }
-      });
-
-      const linkedCheque = chequeRows.find((c) => c.scheduleSeqNo === i + 1);
-      const rowChq = linkedCheque?.chequeNumber?.trim() ||
-        (i === 0 ? (chequeNumber.trim() || chequeRows[0]?.chequeNumber?.trim() || undefined) : undefined);
+      const rowChq =
+        step3Row?.chequeNumber?.trim() ||
+        (i === 0 ? chequeNumber.trim() || undefined : undefined);
 
       rows.push({
         seqNo: i + 1,
-        dueDate,
-        amountDue: equalEmi,
-        companySplits: splits,
+        dueDate: rowDueDate,
+        amountDue: rowAmount,
+        companySplits: {},
         chqNo: rowChq,
-        paymentThrough: i === 0 ? paymentThrough : '',
-        depositDate: i === 0 ? depositDate : '',
+        paymentThrough: step3Row?.paymentThrough || (i === 0 ? paymentThrough : paymentThrough || ''),
+        depositDate: step3Row?.depositDate || (i === 0 ? depositDate : ''),
         registerCode: i === 0 ? registerCode : '',
         borrowerCode: i === 0 ? borrowerCode : '',
+        remarks: step3Row?.remarks || '',
       });
     }
 
-    // Adjust last installment so sum of rows equals totalAmount
-    const currentSum = rows.reduce((s, r) => s + r.amountDue, 0);
-    const diff = totalAmount - currentSum;
-    if (diff !== 0 && rows.length > 0) {
-      const lastRow = rows[rows.length - 1];
-      lastRow.amountDue += diff;
-      let lastAlloc = 0;
-      selectedCompanies.forEach((c, cIdx) => {
-        const pct =
-          splitMode === 'PERCENT'
-            ? companyPcts[c.id] || 0
-            : totalAmount > 0
-            ? ((companyManualAmounts[c.id] || 0) / totalAmount) * 100
-            : 0;
-        if (cIdx === selectedCompanies.length - 1) {
-          lastRow.companySplits[c.shortCode] = lastRow.amountDue - lastAlloc;
-        } else {
-          const cut = Math.round((lastRow.amountDue * pct) / 100);
-          lastRow.companySplits[c.shortCode] = cut;
-          lastAlloc += cut;
-        }
-      });
+    // Only auto-adjust last installment when creating fresh equal EMIs (never overwrite Step 3 manual amounts!)
+    if (!hasStep3Overrides && rows.length > 0) {
+      const currentSum = rows.reduce((s, r) => s + r.amountDue, 0);
+      const diff = totalAmount - currentSum;
+      if (diff !== 0) {
+        rows[rows.length - 1].amountDue += diff;
+      }
     }
 
-    setScheduleRows(rows);
+    if (forceEqual) {
+      hasManualScheduleEditsRef.current = false;
+      hasManualCellEditsRef.current = false;
+    }
+    setScheduleRows(
+      distributeCompanySplitsAcrossRows(rows, selectedCompanies, targetCompanyAmountsById)
+    );
   };
+
+  const generateInitialSchedule = () => buildScheduleRows(true);
 
   // Step 4 Calculations & Live Validations
   const scheduledTotal = useMemo(() => {
@@ -282,6 +299,10 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
 
   const areAllRowsBalanced = rowBalances.every((b) => b.isBalanced);
   const isStep4Valid = isScheduledTotalBalanced && areAllRowsBalanced;
+  const isChequeMode = (paymentThrough || '').trim().toUpperCase() === 'CHEQUE';
+  const step3EmiRows = chequeRows.filter((row) => !row.isCustom);
+  const step3EmiScheduleTotal = step3EmiRows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0);
+  const isStep3Balanced = step3EmiRows.length === 0 || Math.abs(step3EmiScheduleTotal - totalAmount) < 1;
   const chequesToSave = chequeRows.filter((row) => row.chequeNumber.trim());
   const hasChequeDetails = chequesToSave.length > 0;
   const allocatedChequeAmount = chequesToSave.reduce((sum, row) => sum + (Number(row.amount) || 0), 0);
@@ -291,11 +312,12 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
   const hasDuplicateChequeScheduleLinks =
     new Set(chequeScheduleSeqNos).size !== chequeScheduleSeqNos.length;
   const isChequeStepValid =
-    (paymentThrough.toUpperCase() !== 'CHEQUE' && !hasChequeDetails) ||
-    (areChequeRowsComplete &&
-      areChequeRowsLinked &&
-      !hasDuplicateChequeScheduleLinks &&
-      allocatedChequeAmount <= totalAmount + 1);
+    isStep3Balanced &&
+    ((!isChequeMode && !hasChequeDetails) ||
+      (areChequeRowsComplete &&
+        areChequeRowsLinked &&
+        !hasDuplicateChequeScheduleLinks &&
+        allocatedChequeAmount <= totalAmount + 1));
 
   const getTermsSchedule = (amount = totalAmount) => {
     const count = Math.max(1, installmentCount);
@@ -348,6 +370,8 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
           followsScheduleDate: existing?.followsScheduleDate ?? !(index === 0 && depositDate),
           followsScheduleAmount: existing?.followsScheduleAmount ?? true,
           isUsed: existing?.isUsed ?? Boolean(rowChequeNumber.trim()),
+          paymentThrough: existing?.paymentThrough || paymentThrough,
+          remarks: existing?.remarks ?? '',
         };
       });
       const extraRows = currentRows.filter((row) => row.isCustom);
@@ -355,8 +379,41 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
     });
   };
 
-  const prepareChequeRowsFromTerms = (amount = totalAmount) => {
+  const prepareChequeRowsFromTerms = (amount = totalAmount, forceReset = false) => {
+    if (forceReset) {
+      const fresh = getTermsSchedule(amount).map((row, idx) => ({
+        id: `emi-${row.seqNo}`,
+        scheduleSeqNo: row.seqNo,
+        chequeNumber: idx === 0 ? chequeNumber.trim() : '',
+        depositDate: idx === 0 && depositDate ? depositDate : row.dueDate,
+        amount: row.amountDue,
+        followsScheduleDate: !(idx === 0 && depositDate),
+        followsScheduleAmount: true,
+        isUsed: Boolean(idx === 0 && chequeNumber.trim()),
+        paymentThrough: paymentThrough || '',
+        remarks: '',
+      }));
+      setChequeRows(fresh);
+      return;
+    }
     prepareChequeRows(getTermsSchedule(amount));
+  };
+
+  const handleBalanceStep3LastEmi = () => {
+    setChequeRows((prev) => {
+      const nonCustom = prev.filter((r) => !r.isCustom);
+      if (nonCustom.length === 0) return prev;
+      const lastSeq = nonCustom[nonCustom.length - 1].scheduleSeqNo;
+      const sumOthers = nonCustom
+        .slice(0, -1)
+        .reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
+      const needed = Math.max(0, totalAmount - sumOthers);
+      return prev.map((r) =>
+        !r.isCustom && r.scheduleSeqNo === lastSeq
+          ? { ...r, amount: needed, followsScheduleAmount: false }
+          : r
+      );
+    });
   };
 
   const handleTermsChequeNumberChange = (val: string) => {
@@ -407,12 +464,27 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
 
   const handleTermsPaymentThroughChange = (val: string) => {
     setPaymentThrough(val);
-    if (val.toUpperCase() !== 'CHEQUE') {
+    const isSwitchingToCheque = val.trim().toUpperCase() === 'CHEQUE';
+    if (!isSwitchingToCheque) {
       setChequeNumber('');
       setRegisterCode('');
       setBorrowerCode('');
-      setChequeRows((prev) => prev.map((row) => ({ ...row, chequeNumber: '', depositDate: '', isUsed: false })));
     }
+    setChequeRows((prev) =>
+      prev.map((row) => ({
+        ...row,
+        chequeNumber: isSwitchingToCheque ? row.chequeNumber : '',
+        paymentThrough: val,
+        isUsed: isSwitchingToCheque && Boolean(row.chequeNumber.trim()),
+      }))
+    );
+    setScheduleRows((prev) =>
+      prev.map((row) => ({
+        ...row,
+        paymentThrough: val,
+        chqNo: isSwitchingToCheque ? row.chqNo : undefined,
+      }))
+    );
   };
 
   const handleChequeRowsChange = (nextRows: LoanChequeRow[]) => {
@@ -422,11 +494,35 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
       setChequeNumber(firstRow.chequeNumber || '');
       setDepositDate(firstRow.depositDate || '');
     }
+    // Sync manual Step 3 edits cleanly into existing Step 5 schedule rows
+    if (scheduleRows.length > 0) {
+      hasManualScheduleEditsRef.current = true;
+      const nonCustom = nextRows.filter((r) => !r.isCustom);
+      setScheduleRows((prev) => {
+        const updated = prev.map((row) => {
+          const matched = nonCustom.find((r) => r.scheduleSeqNo === row.seqNo);
+          if (!matched) return row;
+          const nextAmount = Number(matched.amount) || 0;
+          return {
+            ...row,
+            dueDate: matched.depositDate && !matched.followsScheduleDate ? matched.depositDate : row.dueDate,
+            amountDue: nextAmount,
+            paymentThrough: matched.paymentThrough ?? row.paymentThrough,
+            chqNo: matched.chequeNumber?.trim() || undefined,
+            remarks: matched.remarks ?? row.remarks,
+          };
+        });
+        return hasManualCellEditsRef.current
+          ? updated
+          : distributeCompanySplitsAcrossRows(updated, selectedCompanies, targetCompanyAmountsById);
+      });
+    }
   };
 
   const clearChequeEntries = () => {
     setChequeNumber('');
     setDepositDate('');
+    hasManualScheduleEditsRef.current = false;
     setChequeRows(
       getTermsSchedule().map((row) => ({
         id: `emi-${row.seqNo}`,
@@ -437,6 +533,8 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
         followsScheduleDate: true,
         followsScheduleAmount: true,
         isUsed: false,
+        paymentThrough: paymentThrough || '',
+        remarks: '',
       }))
     );
   };
@@ -462,42 +560,38 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
     setChequeRows((rows) => rows.filter((row) => row.id !== id));
   };
 
-  // Handle row amount change -> recalculates that row's company cells automatically
+  // Handle row amount change -> recalculates company splits while preserving exact funded totals
   const handleRowAmountChange = (seqNo: number, newAmt: number) => {
-    setScheduleRows((prev) =>
-      prev.map((row) => {
-        if (row.seqNo !== seqNo) return row;
-        const newSplits: Record<string, number> = {};
-        let allocated = 0;
-
-        selectedCompanies.forEach((c, cIdx) => {
-          const pct =
-            splitMode === 'PERCENT'
-              ? companyPcts[c.id] || 0
-              : totalAmount > 0
-              ? ((companyManualAmounts[c.id] || 0) / totalAmount) * 100
-              : 0;
-
-          if (cIdx === selectedCompanies.length - 1) {
-            newSplits[c.shortCode] = newAmt - allocated;
-          } else {
-            const cut = Math.round((newAmt * pct) / 100);
-            newSplits[c.shortCode] = cut;
-            allocated += cut;
-          }
-        });
-
-        return {
-          ...row,
-          amountDue: newAmt,
-          companySplits: newSplits,
-        };
-      })
+    hasManualScheduleEditsRef.current = true;
+    setScheduleRows((prev) => {
+      const updated = prev.map((row) =>
+        row.seqNo === seqNo
+          ? {
+              ...row,
+              amountDue: newAmt,
+              companySplits: hasManualCellEditsRef.current
+                ? computeCompanySplitsForRow(newAmt)
+                : row.companySplits,
+            }
+          : row
+      );
+      return hasManualCellEditsRef.current
+        ? updated
+        : distributeCompanySplitsAcrossRows(updated, selectedCompanies, targetCompanyAmountsById);
+    });
+    setChequeRows((prev) =>
+      prev.map((c) =>
+        !c.isCustom && c.scheduleSeqNo === seqNo
+          ? { ...c, amount: newAmt, followsScheduleAmount: false }
+          : c
+      )
     );
   };
 
   // Handle manual per-cell company amount override
   const handleCellSplitChange = (seqNo: number, compCode: string, newAmt: number) => {
+    hasManualScheduleEditsRef.current = true;
+    hasManualCellEditsRef.current = true;
     setScheduleRows((prev) =>
       prev.map((row) => {
         if (row.seqNo !== seqNo) return row;
@@ -510,6 +604,11 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
         };
       })
     );
+  };
+
+  const handleScheduleRowsUpdate = (updater: React.SetStateAction<ScheduleStepRow[]>) => {
+    hasManualScheduleEditsRef.current = true;
+    setScheduleRows(updater);
   };
 
   // Next step handler
@@ -579,13 +678,26 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
         showToast('Validation Error', 'Number of EMIs must be at least 1.', 'warning');
         return;
       }
-      prepareChequeRowsFromTerms();
+      if (!paymentThrough.trim()) {
+        showToast('Validation Error', 'Please select a Payment Through method.', 'warning');
+        return;
+      }
+      const termsSig = `${totalAmount}|${installmentCount}|${startDate}|${frequency}`;
+      const termsChanged = lastTermsSigRef.current !== termsSig;
+      if (termsChanged) {
+        lastTermsSigRef.current = termsSig;
+        hasManualScheduleEditsRef.current = false;
+        setScheduleRows([]);
+      }
+      prepareChequeRowsFromTerms(totalAmount, termsChanged);
       setCurrentStep(3);
     } else if (currentStep === 3) {
       if (!isChequeStepValid) {
         showToast(
-          'Cheque Details Incomplete',
-          'For each cheque number entered, add a deposit date and positive amount, and link it to a unique EMI. Blank cheque-number rows are skipped, and entered amounts cannot exceed the loan total.',
+          !isStep3Balanced ? 'Amounts Not Balanced' : 'Cheque Details Incomplete',
+          !isStep3Balanced
+            ? `Scheduled EMI total (₹${step3EmiScheduleTotal.toLocaleString('en-IN')}) must equal Loan Total (₹${totalAmount.toLocaleString('en-IN')}). Enter the correct amounts or click Auto-Balance.`
+            : 'For each cheque number entered, add a deposit date and positive amount, and link it to a unique EMI. Entered amounts cannot exceed the loan total.',
           'warning'
         );
         return;
@@ -600,7 +712,7 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
         );
         return;
       }
-      generateInitialSchedule();
+      buildScheduleRows(false);
       setCurrentStep(5);
     } else if (currentStep === 5) {
       if (!isStep4Valid) {
@@ -624,16 +736,13 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
 
     try {
       const formattedSplits = selectedCompanies.map((c) => {
+        const amt = targetCompanyAmountsById[c.id] ?? 0;
         const pct =
           splitMode === 'PERCENT'
             ? companyPcts[c.id] || 0
             : totalAmount > 0
-            ? ((companyManualAmounts[c.id] || 0) / totalAmount) * 100
+            ? (amt / totalAmount) * 100
             : 0;
-        const amt =
-          splitMode === 'MANUAL'
-            ? companyManualAmounts[c.id] || 0
-            : Math.round((totalAmount * pct) / 100);
 
         return {
           companyId: c.id,
@@ -728,13 +837,230 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
     }
   };
 
+  const getWizardControls = useCallback((includeFooter = true): HTMLElement[] => {
+    const selector = [
+      'input:not([type="hidden"]):not([disabled]):not([readonly])',
+      'textarea:not([disabled]):not([readonly])',
+      'select:not([disabled])',
+      'button:not([disabled])',
+      '[role="checkbox"][tabindex="0"]',
+    ].join(',');
+
+    const collectVisible = (root: HTMLElement | null) => {
+      if (!root) return [];
+      return Array.from(root.querySelectorAll<HTMLElement>(selector)).filter((el) => {
+        if (el.tabIndex < 0) return false;
+        if (el.offsetParent === null && getComputedStyle(el).position !== 'fixed') return false;
+        if (el.getAttribute('role') === 'switch') return false;
+        if (el.closest('[data-wizard-skip="true"]')) return false;
+        const firstLabel = el.parentElement?.firstElementChild?.textContent?.trim();
+        if (el.tagName === 'BUTTON' && firstLabel === 'Presets:') return false;
+        const aria = (el.getAttribute('aria-label') || '').toLowerCase();
+        if (aria.startsWith('clear') || aria.startsWith('close')) return false;
+        return true;
+      });
+    };
+
+    const bodyControls = collectVisible(wizardBodyRef.current);
+    const footerControls = includeFooter ? collectVisible(wizardFooterRef.current) : [];
+    return [...bodyControls, ...footerControls];
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const raf = requestAnimationFrame(() => {
+      const bodyControls = getWizardControls(false);
+      const preferred =
+        bodyControls.find((el) => el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') ||
+        bodyControls[0] ||
+        primaryActionBtnRef.current;
+      preferred?.focus({ preventScroll: true });
+      if (preferred instanceof HTMLInputElement && preferred.inputMode === 'numeric') {
+        preferred.select();
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [isOpen, currentStep, getWizardControls]);
+
+  const handleWizardKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement | null;
+    if (!target) return;
+
+    // Never interfere with open popovers, autocomplete dropdowns, or portal sub-dialogs (e.g. DatePicker)
+    if (
+      !wizardShellRef.current?.contains(target) ||
+      target.getAttribute('aria-expanded') === 'true' ||
+      target.closest('[role="listbox"]') ||
+      Boolean(document.querySelector('[data-app-popover]'))
+    ) {
+      return;
+    }
+
+    // Ctrl+Enter / Cmd+Enter advances or saves from anywhere in the wizard
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      if (currentStep < 6) void handleNext();
+      else void handleFinalCreate();
+      return;
+    }
+
+    const isSelect = target.tagName === 'SELECT';
+    const isButtonLike =
+      target.tagName === 'BUTTON' || target.getAttribute('role') === 'checkbox';
+    const isCustomSelect = target.getAttribute('aria-haspopup') === 'listbox';
+
+    // Respect CustomSelect's own ArrowDown/Up open menu and Enter handling
+    if (isCustomSelect && (e.key === 'Enter' || e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      return;
+    }
+
+    const controls = getWizardControls(true);
+    const currentIndex = controls.indexOf(target);
+    if (currentIndex === -1 && e.key !== 'Enter') return;
+
+    const focusControl = (el?: HTMLElement) => {
+      if (!el) return;
+      el.focus();
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      if (el instanceof HTMLInputElement && (el.inputMode === 'numeric' || el.value === '0')) {
+        el.select();
+      }
+    };
+
+    const findBest2DTarget = (dir: 'up' | 'down' | 'left' | 'right'): HTMLElement | undefined => {
+      if (currentIndex < 0) return controls[0];
+      const cur = target.getBoundingClientRect();
+      const curCx = cur.left + cur.width / 2;
+      const curCy = cur.top + cur.height / 2;
+
+      if (dir === 'down' || dir === 'up') {
+        const candidates = controls.filter((el) => {
+          if (el === target) return false;
+          const r = el.getBoundingClientRect();
+          const cy = r.top + r.height / 2;
+          return dir === 'down' ? cy > cur.bottom - 2 : cy < cur.top + 2;
+        });
+        if (candidates.length === 0) {
+          return controls[currentIndex + (dir === 'down' ? 1 : -1)];
+        }
+        return candidates.sort((a, b) => {
+          const ra = a.getBoundingClientRect();
+          const rb = b.getBoundingClientRect();
+          const dyA = dir === 'down' ? ra.top - cur.bottom : cur.top - ra.bottom;
+          const dyB = dir === 'down' ? rb.top - cur.bottom : cur.top - rb.bottom;
+          const cxA = ra.left + ra.width / 2;
+          const cxB = rb.left + rb.width / 2;
+          const scoreA = Math.max(0, dyA) * 4 + Math.abs(cxA - curCx);
+          const scoreB = Math.max(0, dyB) * 4 + Math.abs(cxB - curCx);
+          return scoreA - scoreB;
+        })[0];
+      }
+
+      // Horizontal left/right: prefer sibling on same visual row first, otherwise reading order
+      const rowTol = Math.max(22, cur.height * 0.75);
+      const sameRowCandidates = controls.filter((el) => {
+        if (el === target) return false;
+        const r = el.getBoundingClientRect();
+        const cx = r.left + r.width / 2;
+        const cy = r.top + r.height / 2;
+        if (Math.abs(cy - curCy) > rowTol) return false;
+        return dir === 'right' ? cx > curCx + 4 : cx < curCx - 4;
+      });
+      if (sameRowCandidates.length > 0) {
+        return sameRowCandidates.sort((a, b) => {
+          const ra = a.getBoundingClientRect();
+          const rb = b.getBoundingClientRect();
+          return dir === 'right'
+            ? (ra.left - rb.left)
+            : (rb.right - ra.right);
+        })[0];
+      }
+      return controls[currentIndex + (dir === 'right' ? 1 : -1)];
+    };
+
+    // Vertical grid movement inside tables (Step 3 Cheques / Step 5 Schedule)
+    const tableCell = target.closest('td');
+    const tableRow = target.closest('tr');
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && tableCell && tableRow) {
+      const table = tableRow.closest('table');
+      if (table) {
+        const allRows = Array.from(table.querySelectorAll('tbody tr'));
+        const rowIdx = allRows.indexOf(tableRow as HTMLTableRowElement);
+        const cellsInRow = Array.from(tableRow.children);
+        const colIdx = cellsInRow.indexOf(tableCell);
+        const targetRowIdx = e.key === 'ArrowDown' ? rowIdx + 1 : rowIdx - 1;
+        if (rowIdx >= 0 && targetRowIdx >= 0 && targetRowIdx < allRows.length) {
+          const targetCell = allRows[targetRowIdx].children[colIdx] as HTMLElement | undefined;
+          const cellFocusable = targetCell?.querySelector<HTMLElement>(
+            'input:not([disabled]):not([readonly]), button:not([disabled]), select:not([disabled])'
+          );
+          if (cellFocusable) {
+            e.preventDefault();
+            focusControl(cellFocusable);
+            return;
+          }
+        }
+      }
+    }
+
+    if (e.key === 'ArrowDown') {
+      if (isSelect || e.defaultPrevented) return;
+      e.preventDefault();
+      focusControl(findBest2DTarget('down'));
+      return;
+    }
+
+    if (e.key === 'ArrowUp') {
+      if (isSelect || e.defaultPrevented) return;
+      e.preventDefault();
+      focusControl(findBest2DTarget('up'));
+      return;
+    }
+
+    if (e.key === 'ArrowRight') {
+      if (e.defaultPrevented) return;
+      e.preventDefault();
+      focusControl(findBest2DTarget('right'));
+      return;
+    }
+
+    if (e.key === 'ArrowLeft') {
+      if (e.defaultPrevented) return;
+      e.preventDefault();
+      focusControl(findBest2DTarget('left'));
+      return;
+    }
+
+    if (e.key === 'Enter') {
+      if (isButtonLike) return; // Let focused button or company card handle Enter natively
+      if (target.tagName === 'TEXTAREA' && e.shiftKey) return;
+      e.preventDefault();
+      if (currentStep === 6 && currentIndex === -1) {
+        void handleFinalCreate();
+        return;
+      }
+      const nextEl = currentIndex >= 0 ? controls[currentIndex + 1] : primaryActionBtnRef.current;
+      if (nextEl && wizardBodyRef.current?.contains(nextEl)) {
+        focusControl(nextEl);
+      } else if (primaryActionBtnRef.current && !primaryActionBtnRef.current.disabled) {
+        focusControl(primaryActionBtnRef.current);
+      } else if (nextEl) {
+        focusControl(nextEl);
+      }
+    }
+  };
+
   if (!isOpen) return null;
 
   const targetCustomer = customers.find((c) => c.id === selectedCustomerId);
 
   return (
     <ModalFrame onClose={handleClose} className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/75 backdrop-blur-xs overflow-y-auto animate-in fade-in duration-150">
-      <div className={`${styles.wizardShell} w-full max-w-4xl rounded-2xl flex flex-col my-auto sm:my-6 overflow-hidden motion-modal max-h-[94dvh]`}>
+      <div
+        ref={wizardShellRef}
+        onKeyDown={handleWizardKeyDown}
+        className={`${styles.wizardShell} w-full max-w-4xl rounded-2xl flex flex-col my-auto sm:my-6 overflow-hidden motion-modal max-h-[94dvh]`}
+      >
         {/* Header */}
         <div className={`${styles.wizardHeader} px-4 py-3.5 sm:px-6 sm:py-4 flex items-center justify-between gap-3 shrink-0`}>
           <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -752,7 +1078,7 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
                   : currentStep === 2
                   ? 'Loan Amount & Terms'
                   : currentStep === 3
-                  ? 'Cheque Details'
+                  ? (isChequeMode ? 'Cheque Details' : `${paymentThrough.trim().replace(/_/g, ' ') || 'EMI Payment'} Schedule`)
                   : currentStep === 4
                   ? 'Funding Companies'
                   : currentStep === 5
@@ -778,7 +1104,7 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
           {[
             { num: 1, label: '1. Borrower' },
             { num: 2, label: '2. Terms' },
-            { num: 3, label: '3. Cheques' },
+            { num: 3, label: `3. ${isChequeMode ? 'Cheques' : paymentThrough.trim().replace(/_/g, ' ') || 'EMI Plan'}` },
             { num: 4, label: '4. Companies' },
             { num: 5, label: '5. Schedule' },
             { num: 6, label: '6. Review' },
@@ -803,7 +1129,7 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
         </div>
 
         {/* Modal Body */}
-        <div className={`${styles.wizardBody} p-3 sm:p-4 space-y-3`}>
+        <div ref={wizardBodyRef} className={`${styles.wizardBody} p-3 sm:p-4 space-y-3`}>
           {currentStep === 1 && (
             <BorrowerStep
               customers={customers}
@@ -855,8 +1181,6 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
               setInstallmentCount={setInstallmentCount}
               startDate={startDate}
               setStartDate={setStartDate}
-              depositDate={depositDate}
-              setDepositDate={handleTermsDepositDateChange}
               paymentThrough={paymentThrough}
               setPaymentThrough={handleTermsPaymentThroughChange}
             />
@@ -869,8 +1193,11 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
               onAddRow={addChequeRow}
               onRemoveRow={removeChequeRow}
               onClearEntries={clearChequeEntries}
+              onBalanceLastEmi={handleBalanceStep3LastEmi}
+              paymentThrough={paymentThrough}
               totalAmount={totalAmount}
               allocatedAmount={allocatedChequeAmount}
+              emiScheduleTotal={step3EmiScheduleTotal}
               hasChequeDetails={hasChequeDetails}
               isValid={isChequeStepValid}
             />
@@ -898,8 +1225,9 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
           {currentStep === 5 && (
             <ScheduleStep
               scheduleRows={scheduleRows}
-              setScheduleRows={setScheduleRows}
+              setScheduleRows={handleScheduleRowsUpdate}
               selectedCompanies={selectedCompanies}
+              companyPcts={companyPcts}
               generateInitialSchedule={generateInitialSchedule}
               rowBalances={rowBalances}
               handleRowAmountChange={handleRowAmountChange}
@@ -915,6 +1243,8 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
             <ReviewStep
               targetCustomer={targetCustomer}
               customerSearch={customerSearch}
+              loanCode={[loanCodePrefix.trim(), loanCodeValue.trim()].filter(Boolean).join('-')}
+              paymentThrough={paymentThrough}
               totalAmount={totalAmount}
               disbursedAmount={disbursedAmount}
               interestAmount={interestAmount}
@@ -928,15 +1258,17 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
               chequeRows={chequesToSave.filter(
                 (row) => row.depositDate && row.amount > 0 && row.scheduleSeqNo !== null
               )}
+              scheduleRows={scheduleRows}
               selectedCompanies={selectedCompanies}
               companyPcts={companyPcts}
               companyManualAmounts={companyManualAmounts}
+              splitMode={splitMode}
             />
           )}
         </div>
 
         {/* Modal Footer Controls */}
-        <div className={`${styles.wizardFooter} px-3.5 py-3 sm:px-5 sm:py-3.5 flex flex-nowrap items-center justify-between gap-2 shrink-0`}>
+        <div ref={wizardFooterRef} className={`${styles.wizardFooter} px-3.5 py-3 sm:px-5 sm:py-3.5 flex flex-nowrap items-center justify-between gap-2 shrink-0`}>
           {currentStep > 1 ? (
             <button
               type="button"
@@ -950,18 +1282,11 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
             <div />
           )}
 
-          <div className="flex flex-nowrap items-center justify-end gap-2 sm:gap-3 ml-auto shrink-0">
-            <button
-              type="button"
-              onClick={handleClose}
-              disabled={isSaving}
-              className={`${styles.cancelBtn} px-3.5 py-2 rounded-xl text-xs font-semibold btn-press cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap transition-colors`}
-            >
-              Cancel
-            </button>
+          <div className="flex flex-nowrap items-center justify-end gap-2 ml-auto shrink-0">
 
             {currentStep < 6 ? (
               <button
+                ref={primaryActionBtnRef}
                 type="button"
                 onClick={handleNext}
                 disabled={isCreatingBorrower ||
@@ -982,6 +1307,7 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
               </button>
             ) : (
               <button
+                ref={primaryActionBtnRef}
                 type="button"
                 onClick={handleFinalCreate}
                 disabled={isSaving}

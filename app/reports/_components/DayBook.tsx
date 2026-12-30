@@ -408,9 +408,10 @@ export const DayBook: React.FC = () => {
   }, [exportRows]);
 
   const moveDate = (days: number) => {
-    const d = new Date(`${selectedDate}T00:00:00`);
-    d.setDate(d.getDate() + days);
-    setSelectedDate(d.toISOString().slice(0, 10));
+    const [year, month, day] = dateKey(selectedDate).split('-').map(Number);
+    if (!year || !month || !day) return;
+    const next = new Date(Date.UTC(year, month - 1, day + days));
+    setSelectedDate(next.toISOString().slice(0, 10));
     setSelectedIds(new Set());
   };
 

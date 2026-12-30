@@ -151,6 +151,12 @@ export interface CustomerInstallmentExport {
   isOverdue: boolean;
 }
 
+export interface CustomerSplitExport {
+  code: string;
+  percent: number;
+  amount: number;
+}
+
 export interface CustomerLoanExport {
   loanId: string;
   codeNo: string;
@@ -159,6 +165,7 @@ export interface CustomerLoanExport {
   frequency: string;
   status: string;
   companiesLabel: string;
+  splits?: CustomerSplitExport[];
   totalAmount: number;
   paidAmount: number;
   balanceDue: number;
@@ -189,6 +196,7 @@ export interface CustomerExcelExportRow {
   closingBalance: number;
   activeLoansCount: number;
   totalLoansCount?: number;
+  companySplitsSummary?: CustomerSplitExport[];
   loans?: CustomerLoanExport[];
 }
 
@@ -265,6 +273,7 @@ export async function exportCustomersToExcel(
     'Balance Due (INR)',
     'Closing Ledger (INR)',
     'Total Loans',
+    'Company Splits (% & INR)',
     'Notes',
   ];
 
@@ -292,7 +301,7 @@ export async function exportCustomersToExcel(
   const colAligns: Array<'left' | 'center' | 'right'> = [
     'center', 'left', 'left', 'left', 'left', 'center', 'center',
     'left', 'left', 'left', 'left', 'center', 'center', 'left',
-    'right', 'right', 'right', 'right', 'center', 'left',
+    'right', 'right', 'right', 'right', 'center', 'left', 'left',
   ];
 
   headers.forEach((h, idx) => {
@@ -313,11 +322,15 @@ export async function exportCustomersToExcel(
   rows.forEach((r, idx) => {
     const rowNum = firstDataRow + idx;
     const row = ws.getRow(rowNum);
-    row.height = 24;
+    const custSplits = r.companySplitsSummary || [];
+    row.height = Math.max(24, custSplits.length * 14 + 6);
     const isEven = idx % 2 === 1;
     const baseFill = isEven ? 'FFFAF7F1' : 'FFFFFFFF';
     const paidVal = Number(r.totalPaid) || 0;
     const balVal = Number(r.totalBalanceDue ?? Math.max(0, (Number(r.totalBorrowed) || 0) - paidVal)) || 0;
+    const splitCellText = custSplits.length > 0
+      ? custSplits.map((sp) => `${sp.code} ${sp.percent}% (₹${Math.round(sp.amount).toLocaleString('en-IN')})`).join('\n')
+      : '—';
 
     const values: (string | number)[] = [
       r.codeNo || r.id,
@@ -339,13 +352,14 @@ export async function exportCustomersToExcel(
       balVal,
       Number(r.closingBalance) || 0,
       Number(r.totalLoansCount ?? (r.loans && r.loans.length > 0 ? r.loans.length : r.activeLoansCount) ?? 0),
+      splitCellText,
       r.notes || '—',
     ];
 
     values.forEach((val, colIdx) => {
       const cell = row.getCell(colIdx + 1);
       cell.value = val;
-      cell.alignment = { vertical: 'middle', horizontal: colAligns[colIdx] };
+      cell.alignment = { vertical: 'middle', horizontal: colAligns[colIdx], wrapText: colIdx === 19 || colIdx === 20 };
       cell.border = {
         top: { style: 'thin', color: { argb: 'FFE5DDD0' } },
         bottom: { style: 'thin', color: { argb: 'FFE5DDD0' } },
@@ -376,6 +390,9 @@ export async function exportCustomersToExcel(
         const cnt = Number(val) || 0;
         fontColor = cnt > 0 ? 'FF047857' : 'FF94A3B8';
         isBold = cnt > 0;
+      } else if (colIdx === 19 && val !== '—') {
+        fontColor = 'FF701A35';
+        isBold = true;
       } else if (val === '—') {
         fontColor = 'FF94A3B8';
       }
@@ -419,7 +436,7 @@ export async function exportCustomersToExcel(
     footerRow.getCell(c).numFmt = '"₹"#,##0';
   });
 
-  [14, 26, 16, 17, 26, 16, 14, 20, 18, 16, 20, 14, 13, 20, 19, 18, 19, 19, 13, 24].forEach((w, idx) => {
+  [14, 26, 16, 17, 26, 16, 14, 20, 18, 16, 20, 14, 13, 20, 19, 18, 19, 19, 13, 30, 24].forEach((w, idx) => {
     ws.getColumn(idx + 1).width = w;
   });
 
@@ -431,7 +448,7 @@ export async function exportCustomersToExcel(
   const flatLoans = rows.flatMap((c) => (c.loans || []).map((l) => ({ c, l })));
   const loanHeaders = [
     'Client Code', 'Customer Name', 'Loan Code', 'Place / City', 'Start Date',
-    'Frequency', 'EMIs (Paid/Total)', 'Funding Companies', 'Total Loan (INR)', 'Paid (INR)',
+    'Frequency', 'EMIs (Paid/Total)', 'Funding Companies (% & ₹)', 'Total Loan (INR)', 'Paid (INR)',
     'Balance Due (INR)', 'Next Due Date', 'Status',
   ];
   wsLoans.mergeCells(1, 1, 1, loanHeaders.length);
@@ -464,17 +481,21 @@ export async function exportCustomersToExcel(
 
   flatLoans.forEach(({ c, l }, idx) => {
     const r = wsLoans.getRow(4 + idx);
-    r.height = 22;
+    const loanSplits = l.splits || [];
+    r.height = Math.max(22, loanSplits.length * 14 + 6);
     const paidEmiCnt = l.installments.filter((e) => e.isPaid).length;
+    const excelSplitsLabel = loanSplits.length > 0
+      ? loanSplits.map((sp) => `${sp.code} ${sp.percent}% (₹${Math.round(sp.amount).toLocaleString('en-IN')})`).join('\n')
+      : l.companiesLabel || '—';
     const vals: (string | number)[] = [
       c.codeNo || c.id, c.name, l.codeNo || l.loanId, l.place || '—',
-      l.startDate || '—', l.frequency, `${paidEmiCnt} / ${l.installments.length}`, l.companiesLabel || '—',
+      l.startDate || '—', l.frequency, `${paidEmiCnt} / ${l.installments.length}`, excelSplitsLabel,
       l.totalAmount, l.paidAmount, l.balanceDue, l.nextDueDate || '—', l.status,
     ];
     vals.forEach((val, cIdx) => {
       const cell = r.getCell(cIdx + 1);
       cell.value = val;
-      cell.alignment = { vertical: 'middle', horizontal: loanAligns[cIdx] };
+      cell.alignment = { vertical: 'middle', horizontal: loanAligns[cIdx], wrapText: cIdx === 7 };
       cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: idx % 2 === 1 ? 'FFFAF7F1' : 'FFFFFFFF' } };
       cell.border = { bottom: { style: 'thin', color: { argb: 'FFE5DDD0' } }, left: { style: 'thin', color: { argb: 'FFE5DDD0' } }, right: { style: 'thin', color: { argb: 'FFE5DDD0' } } };
       if (cIdx === 8 || cIdx === 9 || cIdx === 10) {
@@ -485,7 +506,7 @@ export async function exportCustomersToExcel(
           color: { argb: cIdx === 9 && amt > 0 ? 'FF047857' : cIdx === 10 ? (amt > 0 ? 'FFBE123C' : 'FF047857') : 'FF0F172A' },
         };
       } else {
-        cell.font = { name: 'Calibri', size: 10, bold: cIdx === 1 || cIdx === 2, color: { argb: cIdx === 1 ? 'FF701A35' : 'FF334155' } };
+        cell.font = { name: 'Calibri', size: 10, bold: cIdx === 1 || cIdx === 2 || cIdx === 7, color: { argb: cIdx === 1 || cIdx === 7 ? 'FF701A35' : 'FF334155' } };
       }
     });
   });
@@ -508,7 +529,7 @@ export async function exportCustomersToExcel(
     loanFoot.getCell(11).value = { formula: `SUM(K4:K${endL})`, result: flatLoans.reduce((s, x) => s + x.l.balanceDue, 0) };
   }
   [9, 10, 11].forEach((c) => { loanFoot.getCell(c).numFmt = '"₹"#,##0'; });
-  [14, 26, 13, 14, 13, 12, 16, 26, 18, 17, 18, 14, 12].forEach((w, i) => { wsLoans.getColumn(i + 1).width = w; });
+  [14, 26, 13, 14, 13, 12, 16, 32, 18, 17, 18, 14, 12].forEach((w, i) => { wsLoans.getColumn(i + 1).width = w; });
 
   // ── Sheet 3: EMI Due-Date Schedule ──
   const wsEmis = workbook.addWorksheet('EMI Schedule & Due Dates', {
@@ -830,18 +851,21 @@ export async function exportCustomersToPDF(
       startY: cursorY,
       margin: { left: marginX, right: marginX, top: 70, bottom: 34 },
       head: [[{ content: `LOAN FACILITIES SUMMARY (${custLoans.length} ${custLoans.length === 1 ? 'Loan Bought' : 'Loans Bought'})`, colSpan: 11 }], [
-        '#', 'Loan Code', 'Start Date', 'Freq', 'EMIs', 'Funding Companies', 'Facility Total', 'Paid', 'Balance Due', 'Next Due Date', 'Status',
+        '#', 'Loan Code', 'Start Date', 'Freq', 'EMIs', 'Funding Companies (% & INR)', 'Facility Total', 'Paid', 'Balance Due', 'Next Due Date', 'Status',
       ]],
       body: custLoans.length > 0
         ? custLoans.map((l, idx) => {
             const paidEmiCnt = l.installments.filter((e) => e.isPaid).length;
+            const splitLines = l.splits && l.splits.length > 0
+              ? l.splits.map((sp) => `${sp.code} ${sp.percent}% (INR ${Math.round(sp.amount).toLocaleString('en-IN')})`).join('\n')
+              : l.companiesLabel || '—';
             return [
               String(idx + 1),
               l.codeNo || l.loanId,
               l.startDate || '—',
               l.frequency,
               `${paidEmiCnt}/${l.installments.length}`,
-              l.companiesLabel || '—',
+              splitLines,
               pdfNum(l.totalAmount),
               pdfNum(l.paidAmount),
               l.balanceDue === 0 ? '0' : pdfNum(l.balanceDue),
@@ -1028,6 +1052,9 @@ export async function exportCustomersToPDF(
         r.upiId ? `UPI: ${r.upiId}` : '',
       ].filter(Boolean).join('\n') || '—';
       const placePhone = [r.place || 'CHENNAI', r.phone || '', r.address || ''].filter(Boolean).join('\n');
+      const custSplitLines = r.companySplitsSummary && r.companySplitsSummary.length > 0
+        ? r.companySplitsSummary.map((sp) => `${sp.code} ${sp.percent}% (INR ${Math.round(sp.amount).toLocaleString('en-IN')})`).join('\n')
+        : '—';
 
       return [
         String(idx + 1),
@@ -1036,6 +1063,7 @@ export async function exportCustomersToPDF(
         placePhone,
         kycStr,
         bankStr,
+        custSplitLines,
         pdfNum(r.totalBorrowed),
         pdfNum(custPaid),
         custBal === 0 ? '0' : pdfNum(custBal),
@@ -1048,11 +1076,11 @@ export async function exportCustomersToPDF(
       margin: { left: marginX, right: marginX, top: 70, bottom: 34 },
       head: [[
         '#', 'Code', 'Customer Name', 'City · Mobile · Address', 'KYC Details',
-        'Bank & UPI Details', 'Borrowed', 'Paid', 'Balance Due', 'Loans',
+        'Bank & UPI Details', 'Company Splits (% & INR)', 'Borrowed', 'Paid', 'Balance Due', 'Loans',
       ]],
       body: bodyRows,
       foot: [[
-        '', '', `TOTAL (${rows.length} Clients)`, '', '', '',
+        '', '', `TOTAL (${rows.length} Clients)`, '', '', '', '',
         pdfNum(totalBorrowed), pdfNum(totalPaidAll), pdfNum(totalBalAll), String(totalLoans),
       ]],
       showFoot: 'lastPage',
@@ -1062,33 +1090,34 @@ export async function exportCustomersToPDF(
       alternateRowStyles: { fillColor: [251, 248, 242] },
       footStyles: { fillColor: [245, 233, 204], textColor: [92, 20, 43], fontStyle: 'bold', fontSize: 7.8 },
       columnStyles: {
-        0: { cellWidth: 22, halign: 'center' },
-        1: { cellWidth: 64, halign: 'center', fontStyle: 'bold' },
-        2: { cellWidth: 102, fontStyle: 'bold', textColor: [92, 20, 43] },
-        3: { cellWidth: 102 },
-        4: { cellWidth: 88 },
-        5: { cellWidth: 146 },
-        6: { cellWidth: 74, halign: 'right', fontStyle: 'bold' },
-        7: { cellWidth: 72, halign: 'right', fontStyle: 'bold' },
-        8: { cellWidth: 78, halign: 'right', fontStyle: 'bold' },
-        9: { cellWidth: 42, halign: 'center', fontStyle: 'bold' },
+        0: { cellWidth: 20, halign: 'center' },
+        1: { cellWidth: 54, halign: 'center', fontStyle: 'bold' },
+        2: { cellWidth: 90, fontStyle: 'bold', textColor: [92, 20, 43] },
+        3: { cellWidth: 88 },
+        4: { cellWidth: 78 },
+        5: { cellWidth: 118 },
+        6: { cellWidth: 112 },
+        7: { cellWidth: 64, halign: 'right', fontStyle: 'bold' },
+        8: { cellWidth: 62, halign: 'right', fontStyle: 'bold' },
+        9: { cellWidth: 66, halign: 'right', fontStyle: 'bold' },
+        10: { cellWidth: 38, halign: 'center', fontStyle: 'bold' },
       },
       didParseCell: (hookData) => {
         const col = hookData.column.index;
         if (hookData.section === 'head' || hookData.section === 'foot') {
-          if ([0, 1, 9].includes(col)) hookData.cell.styles.halign = 'center';
-          if ([6, 7, 8].includes(col)) hookData.cell.styles.halign = 'right';
+          if ([0, 1, 10].includes(col)) hookData.cell.styles.halign = 'center';
+          if ([7, 8, 9].includes(col)) hookData.cell.styles.halign = 'right';
         }
         if (hookData.section === 'foot') {
-          if (col === 7) hookData.cell.styles.textColor = [4, 120, 87];
-          if (col === 8) hookData.cell.styles.textColor = totalBalAll > 0 ? [190, 18, 60] : [4, 120, 87];
+          if (col === 8) hookData.cell.styles.textColor = [4, 120, 87];
+          if (col === 9) hookData.cell.styles.textColor = totalBalAll > 0 ? [190, 18, 60] : [4, 120, 87];
         }
         if (hookData.section === 'body') {
-          if (col === 7) {
+          if (col === 8) {
             const v = Number(String(hookData.cell.raw || '').replace(/[^\d]/g, ''));
             hookData.cell.styles.textColor = v > 0 ? [4, 120, 87] : [100, 116, 139];
           }
-          if (col === 8) {
+          if (col === 9) {
             const v = Number(String(hookData.cell.raw || '').replace(/[^\d]/g, ''));
             hookData.cell.styles.textColor = v > 0 ? [190, 18, 60] : [4, 120, 87];
           }

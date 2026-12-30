@@ -22,6 +22,7 @@ import {
   Trash2,
   Loader2,
   FileText,
+  FileSpreadsheet,
   CreditCard,
   CheckCircle2,
   Calendar,
@@ -29,8 +30,13 @@ import {
 import { StatusPill } from '@/components/ui/StatusPill';
 import { MoneyDisplay } from '@/components/ui/MoneyDisplay';
 import { CustomSelect } from '@/components/ui/CustomSelect';
-import { getDerivedLoanStatus } from '@/app/loans/_components/LoansListView';
+import {
+  buildCompanyExportFilename,
+  exportCompaniesToExcel,
+  exportCompaniesToPDF,
+} from '@/lib/exportUtils';
 import { COUNTRY_CODE_OPTIONS } from '@/app/customers/_components/customerFields';
+import { buildCompanyExportRow, computeCompanyLoansMetrics } from './companyMetrics';
 import styles from './CompaniesListView.module.css';
 
 const EditLoanExcelModal = dynamic(
@@ -844,12 +850,14 @@ export const CompanyDetailsView: React.FC<{ companyId?: string }> = ({
     selectedCompanyId,
     setSelectedCompanyId,
     loans,
+    showToast,
     isLoading,
   } = useApp();
 
   const [loanSearchQuery, setLoanSearchQuery] = useState('');
   const [editingLoanId, setEditingLoanId] = useState<string | null>(null);
   const [manualEditState, setManualEditState] = useState<boolean | null>(null);
+  const [exportFormatActive, setExportFormatActive] = useState<'excel' | 'pdf' | null>(null);
   const queryWantsEdit = searchParams.get('edit') === '1';
   const isEditing = manualEditState !== null ? manualEditState : queryWantsEdit;
 
@@ -874,7 +882,12 @@ export const CompanyDetailsView: React.FC<{ companyId?: string }> = ({
       c.name.trim().toLowerCase() === cleanSelectedId
   );
 
-  if (!company) {
+  const portfolioMetrics = useMemo(
+    () => (company ? computeCompanyLoansMetrics(company, loans) : null),
+    [company, loans]
+  );
+
+  if (!company || !portfolioMetrics) {
     if (isLoading || !cleanSelectedId) {
       return (
         <div className="space-y-4">
@@ -906,48 +919,63 @@ export const CompanyDetailsView: React.FC<{ companyId?: string }> = ({
     );
   }
 
-  const findCompanySplit = (loan: (typeof loans)[number]) =>
-    (loan.splits || []).find(
-      (split) =>
-        split.companyId === company.id ||
-        split.companyCode?.toUpperCase() === company.shortCode.toUpperCase() ||
-        split.companyName?.toUpperCase() === company.name.toUpperCase()
-    );
+  const {
+    totalFunded,
+    totalCollected,
+    totalBalanceDue,
+    loansCount,
+    activeLoansCount,
+    closedLoansCount,
+    paidEmis,
+    totalEmis,
+    loanRows,
+  } = portfolioMetrics;
 
-  const companyLoans = loans.filter((l) => Boolean(findCompanySplit(l)));
-
-  const totalFunded =
-    companyLoans.reduce((sum, l) => {
-      const sp = findCompanySplit(l);
-      return sum + (sp ? sp.splitAmount : 0);
-    }, 0) ||
-    company.totalFunded ||
-    0;
-
-  const totalEmis = companyLoans.reduce(
-    (sum, l) => sum + (l.installments?.length || l.installmentCount || 0),
-    0
-  );
+  const recoveryPercent =
+    totalFunded > 0 ? Math.round((totalCollected / totalFunded) * 100) : 0;
 
   const normalizedLoanSearchQuery = loanSearchQuery.trim().toLowerCase();
-  const filteredCompanyLoans = companyLoans.filter((loan) => {
+  const filteredLoanRows = loanRows.filter((row) => {
     if (!normalizedLoanSearchQuery) return true;
-    const companySplit = findCompanySplit(loan);
+    const l = row.loan;
     return [
-      loan.id,
-      loan.customerName,
-      loan.codeNo,
-      loan.place,
-      loan.startDate,
-      loan.status,
-      getDerivedLoanStatus(loan),
-      companySplit?.splitAmount,
-      companySplit?.splitAmount?.toLocaleString('en-IN'),
-      companySplit?.splitPercent,
+      l.id,
+      l.customerName,
+      l.codeNo,
+      l.place,
+      l.startDate,
+      l.status,
+      row.derivedStatus,
+      row.companyFundedAmount,
+      row.companyFundedAmount.toLocaleString('en-IN'),
+      row.companyCollectedAmount,
+      row.companyBalanceAmount,
+      row.splitPercent,
     ].some((value) =>
       String(value ?? '').toLowerCase().includes(normalizedLoanSearchQuery)
     );
   });
+
+  const handleExportSingleCompany = async (format: 'excel' | 'pdf') => {
+    if (exportFormatActive) return;
+    setExportFormatActive(format);
+    try {
+      const exportRow = buildCompanyExportRow(company, loans);
+      const filenamePrefix = buildCompanyExportFilename([exportRow], true);
+      if (format === 'excel') {
+        await exportCompaniesToExcel([exportRow], filenamePrefix, `${company.shortCode} · ${company.name}`);
+      } else {
+        await exportCompaniesToPDF([exportRow], filenamePrefix, `${company.shortCode} · ${company.name}`);
+      }
+      showToast(
+        format === 'excel' ? 'Excel Downloaded' : 'PDF Downloaded',
+        `Saved ${filenamePrefix}.${format === 'excel' ? 'xlsx' : 'pdf'}`,
+        'success'
+      );
+    } finally {
+      setExportFormatActive(null);
+    }
+  };
 
   const formattedPhone = formatCompanyPhone(company);
   const extraBanks = company.extraBankAccounts || [];
@@ -1062,12 +1090,42 @@ export const CompanyDetailsView: React.FC<{ companyId?: string }> = ({
           </div>
         </div>
 
-        <div className="relative z-10 flex items-center gap-2 shrink-0 w-full sm:w-auto pl-2 sm:pl-0">
+        <div className="relative z-10 flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto pl-2 sm:pl-0">
+          <button
+            type="button"
+            onClick={() => handleExportSingleCompany('excel')}
+            disabled={exportFormatActive !== null}
+            className={`${styles.exportExcelBtn} px-3 py-2 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45`}
+            title={`Export ${company.shortCode} Report to Excel`}
+          >
+            {exportFormatActive === 'excel' ? (
+              <Loader2 className="w-3.5 h-3.5 text-emerald-500 animate-spin shrink-0" />
+            ) : (
+              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+            )}
+            <span>Excel</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleExportSingleCompany('pdf')}
+            disabled={exportFormatActive !== null}
+            className={`${styles.exportPdfBtn} px-3 py-2 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45`}
+            title={`Export ${company.shortCode} Report to PDF`}
+          >
+            {exportFormatActive === 'pdf' ? (
+              <Loader2 className="w-3.5 h-3.5 text-[#C5A059] animate-spin shrink-0" />
+            ) : (
+              <FileText className="w-3.5 h-3.5 text-[#C5A059] shrink-0" />
+            )}
+            <span>PDF</span>
+          </button>
+
           {isEditing ? (
             <button
               type="button"
               onClick={exitEditMode}
-              className={`${styles.actionBtnSecondary} w-full sm:w-auto px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer`}
+              className={`${styles.actionBtnSecondary} flex-1 sm:flex-none px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer`}
             >
               <X className="w-3.5 h-3.5" />
               <span>View Profile</span>
@@ -1076,7 +1134,7 @@ export const CompanyDetailsView: React.FC<{ companyId?: string }> = ({
             <button
               type="button"
               onClick={() => setManualEditState(true)}
-              className={`${styles.actionBtnPrimary} w-full sm:w-auto px-4 py-2 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer`}
+              className={`${styles.actionBtnPrimary} flex-1 sm:flex-none px-4 py-2 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer`}
             >
               <Edit3 className="w-3.5 h-3.5" />
               <span>Edit Company</span>
@@ -1085,13 +1143,12 @@ export const CompanyDetailsView: React.FC<{ companyId?: string }> = ({
         </div>
       </div>
 
-      {/* ─── Compact 3-Column Metrics Strip (1 Row on Mobile & Desktop) ─── */}
-      <div className={styles.detailKpiGrid}>
+      {/* ─── Clear 4-Card Company Financial Summary (Funded / Collected / Balance Due / Loans) ─── */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3">
         <div className={`${styles.kpiCard} ${styles.kpiMaroon} ${styles.detailKpiCompact}`}>
           <div className="flex items-center justify-between gap-1">
             <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-[#701A35] font-mono leading-tight whitespace-nowrap">
-              <span className="sm:hidden">Capital</span>
-              <span className="hidden sm:inline">Capital Funded</span>
+              Capital Funded
             </span>
             <div className="hidden sm:flex w-6 h-6 rounded-lg bg-[#701A35]/10 text-[#701A35] items-center justify-center shrink-0">
               <Wallet className="w-3.5 h-3.5" />
@@ -1102,52 +1159,77 @@ export const CompanyDetailsView: React.FC<{ companyId?: string }> = ({
             size="lg"
             amountClassName="text-[#701A35] font-black text-sm sm:text-xl leading-none tracking-tight"
           />
-          <div className={`${styles.kpiFooter} hidden sm:block text-[10px] text-slate-600 font-medium`}>
-            Syndicate capital deployed
-          </div>
-        </div>
-
-        <div className={`${styles.kpiCard} ${styles.kpiPurple} ${styles.detailKpiCompact}`}>
-          <div className="flex items-center justify-between gap-1">
-            <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-purple-900 font-mono leading-tight whitespace-nowrap">
-              <span className="sm:hidden">Loans</span>
-              <span className="hidden sm:inline">Funded Loans</span>
-            </span>
-            <div className="hidden sm:flex w-6 h-6 rounded-lg bg-purple-100 text-purple-700 items-center justify-center shrink-0">
-              <ShieldCheck className="w-3.5 h-3.5" />
-            </div>
-          </div>
-          <div className="flex items-baseline gap-1">
-            <span className="text-sm sm:text-xl font-black text-purple-700 font-mono leading-none tracking-tight tabular-nums">
-              {companyLoans.length}
-            </span>
-            <span className="text-[10px] sm:text-xs font-bold text-purple-900">
-              {companyLoans.length === 1 ? 'Loan' : 'Loans'}
-            </span>
-          </div>
-          <div className={`${styles.kpiFooter} hidden sm:block text-[10px] text-purple-800 font-semibold`}>
-            Portfolio participation
+          <div className={`${styles.kpiFooter} text-[10px] text-slate-600 font-medium`}>
+            Across {loansCount} {loansCount === 1 ? 'loan' : 'loans'}
           </div>
         </div>
 
         <div className={`${styles.kpiCard} ${styles.kpiEmerald} ${styles.detailKpiCompact}`}>
           <div className="flex items-center justify-between gap-1">
             <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-emerald-900 font-mono leading-tight whitespace-nowrap">
-              <span className="sm:hidden">EMIs</span>
-              <span className="hidden sm:inline">Scheduled EMIs</span>
+              Collected Back
             </span>
             <div className="hidden sm:flex w-6 h-6 rounded-lg bg-emerald-100 text-emerald-700 items-center justify-center shrink-0">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+            </div>
+          </div>
+          <MoneyDisplay
+            amount={totalCollected}
+            size="lg"
+            amountClassName="text-emerald-700 font-black text-sm sm:text-xl leading-none tracking-tight"
+          />
+          <div className={`${styles.kpiFooter} text-[10px] text-emerald-800 font-semibold`}>
+            {recoveryPercent}% recovered
+          </div>
+        </div>
+
+        <div className={`${styles.kpiCard} ${totalBalanceDue > 0 ? styles.kpiMaroon : styles.kpiEmerald} ${styles.detailKpiCompact}`}>
+          <div className="flex items-center justify-between gap-1">
+            <span className={`text-[9px] sm:text-[10px] font-bold uppercase tracking-wider font-mono leading-tight whitespace-nowrap ${totalBalanceDue > 0 ? 'text-rose-900' : 'text-emerald-900'}`}>
+              Balance Due
+            </span>
+            <div className={`hidden sm:flex w-6 h-6 rounded-lg items-center justify-center shrink-0 ${totalBalanceDue > 0 ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}`}>
               <Calendar className="w-3.5 h-3.5" />
             </div>
           </div>
-          <div className="flex items-baseline gap-1">
-            <span className="text-sm sm:text-xl font-black text-emerald-700 font-mono leading-none tracking-tight tabular-nums">
-              {totalEmis}
-            </span>
-            <span className="text-[10px] sm:text-xs font-bold text-emerald-800">EMIs</span>
+          <MoneyDisplay
+            amount={totalBalanceDue}
+            size="lg"
+            amountClassName={`font-black text-sm sm:text-xl leading-none tracking-tight ${totalBalanceDue > 0 ? 'text-rose-700' : 'text-emerald-700'}`}
+          />
+          <div className={`${styles.kpiFooter} text-[10px] font-semibold ${totalBalanceDue > 0 ? 'text-rose-800' : 'text-emerald-800'}`}>
+            {totalBalanceDue > 0 ? 'Pending from borrowers' : 'All dues settled'}
           </div>
-          <div className={`${styles.kpiFooter} hidden sm:block text-[10px] text-emerald-800 font-semibold`}>
-            {company.isOutsideParty ? 'External syndicate' : 'Direct ASR treasury'}
+        </div>
+
+        <div className={`${styles.kpiCard} ${styles.kpiPurple} ${styles.detailKpiCompact}`}>
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-purple-900 font-mono leading-tight whitespace-nowrap">
+              Funded Loans
+            </span>
+            <div className="hidden sm:flex w-6 h-6 rounded-lg bg-purple-100 text-purple-700 items-center justify-center shrink-0">
+              <ShieldCheck className="w-3.5 h-3.5" />
+            </div>
+          </div>
+          <div className="flex items-baseline gap-1.5 flex-wrap">
+            {activeLoansCount > 0 && (
+              <span className="text-sm sm:text-lg font-black text-purple-700 font-mono leading-none tracking-tight tabular-nums">
+                {activeLoansCount} Active
+              </span>
+            )}
+            {closedLoansCount > 0 && (
+              <span className="text-xs sm:text-sm font-extrabold text-emerald-700 font-mono leading-none tabular-nums">
+                {activeLoansCount > 0 ? '· ' : ''}{closedLoansCount} Closed
+              </span>
+            )}
+            {loansCount === 0 && (
+              <span className="text-sm sm:text-lg font-black text-slate-600 font-mono leading-none">
+                0 Loans
+              </span>
+            )}
+          </div>
+          <div className={`${styles.kpiFooter} text-[10px] text-purple-800 font-semibold`}>
+            {paidEmis}/{totalEmis} EMIs paid · {company.isOutsideParty ? 'Outside party' : 'ASR own'}
           </div>
         </div>
       </div>
@@ -1439,89 +1521,173 @@ export const CompanyDetailsView: React.FC<{ companyId?: string }> = ({
                 </label>
                 <span className="inline-flex h-9 shrink-0 items-center justify-center whitespace-nowrap rounded-xl border border-[var(--border-strong)] bg-[var(--surface-muted)] px-2.5 text-xs font-mono font-bold text-slate-700">
                   {normalizedLoanSearchQuery
-                    ? `${filteredCompanyLoans.length} of ${companyLoans.length}`
-                    : companyLoans.length}{' '}
-                  {companyLoans.length === 1 ? 'Loan' : 'Loans'}
+                    ? `${filteredLoanRows.length} of ${loanRows.length}`
+                    : loanRows.length}{' '}
+                  {loanRows.length === 1 ? 'Loan' : 'Loans'}
                 </span>
               </div>
             </div>
 
-            {companyLoans.length === 0 ? (
+            {loanRows.length === 0 ? (
               <div className="py-12 text-center text-slate-400 text-xs">
                 <Building2 className="w-8 h-8 mx-auto mb-2 opacity-40" />
                 <p>No loan syndications on record for this company.</p>
               </div>
-            ) : filteredCompanyLoans.length === 0 ? (
+            ) : filteredLoanRows.length === 0 ? (
               <div className="py-12 text-center text-slate-400 text-xs">
                 <Search className="w-8 h-8 mx-auto mb-2 opacity-40" />
                 <p>No funded loans match “{loanSearchQuery.trim()}”.</p>
               </div>
             ) : (
-              <div className={styles.boxGridContainer}>
-                <table className={styles.portfolioTable}>
-                  <thead>
-                    <tr className={`${styles.excelHeaderRow} text-[10px] font-mono uppercase tracking-wider`}>
-                      <th className={`${styles.excelTh} text-left`}>Client / Borrower</th>
-                      <th className={`${styles.excelTh} text-center`}>Start Date</th>
-                      <th className={`${styles.excelTh} text-right`}>Funded Share (₹)</th>
-                      <th className={`${styles.excelTh} text-right`}>Split %</th>
-                      <th className={`${styles.excelTh} text-center`}>Status</th>
-                      <th className={`${styles.excelTh} text-center`}>Action</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredCompanyLoans.map((l) => {
-                      const mySplit = findCompanySplit(l);
-                      return (
-                        <tr
-                          key={l.id}
-                          onClick={() => setEditingLoanId(l.id)}
-                          className={`${styles.excelRow} cursor-pointer group`}
-                        >
-                          <td className={`${styles.excelTd} ${styles.excelRowFirstTd}`}>
-                            <div className="font-bold text-xs text-[#701A35] group-hover:underline break-words">
-                              {l.customerName || l.id}
-                            </div>
-                            {l.codeNo && (
-                              <span className="text-[10px] font-mono text-slate-500">{l.codeNo}</span>
-                            )}
-                          </td>
-                          <td className={`${styles.excelTd} text-center font-mono text-xs text-slate-600 whitespace-nowrap`}>
-                            {l.startDate}
-                          </td>
-                          <td className={`${styles.excelTd} font-mono text-right whitespace-nowrap`}>
-                            {mySplit ? (
+              <>
+                <div className="sm:hidden flex items-center justify-end pb-1">
+                  <span className="text-[10px] font-mono text-slate-400">← Swipe table →</span>
+                </div>
+                <div className={styles.boxGridContainer}>
+                  <table className={styles.portfolioTable}>
+                    <colgroup>
+                      <col style={{ width: '20%' }} />
+                      <col style={{ width: '9.5%' }} />
+                      <col style={{ width: '11%' }} />
+                      <col style={{ width: '7%' }} />
+                      <col style={{ width: '11.5%' }} />
+                      <col style={{ width: '10%' }} />
+                      <col style={{ width: '11%' }} />
+                      <col style={{ width: '10.5%' }} />
+                      <col style={{ width: '9.5%' }} />
+                    </colgroup>
+                    <thead>
+                      <tr className={`${styles.excelHeaderRow} text-[10px] font-mono uppercase tracking-wider`}>
+                        <th className={`${styles.excelTh} text-left`}>Client / Borrower</th>
+                        <th className={`${styles.excelTh} text-center whitespace-nowrap`}>Start Date</th>
+                        <th className={`${styles.excelTh} text-right whitespace-nowrap`}>Loan Total (₹)</th>
+                        <th className={`${styles.excelTh} text-right whitespace-nowrap`}>Split %</th>
+                        <th className={`${styles.excelTh} text-right whitespace-nowrap`}>{company.shortCode} Funded</th>
+                        <th className={`${styles.excelTh} text-right whitespace-nowrap`}>Collected (₹)</th>
+                        <th className={`${styles.excelTh} text-right whitespace-nowrap`}>Balance Due</th>
+                        <th className={`${styles.excelTh} text-center whitespace-nowrap`}>Status</th>
+                        <th className={`${styles.excelTh} text-center whitespace-nowrap`}>Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredLoanRows.map((row) => {
+                        const l = row.loan;
+                        return (
+                          <tr
+                            key={l.id}
+                            onClick={() => setEditingLoanId(l.id)}
+                            className={`${styles.excelRow} cursor-pointer group`}
+                          >
+                            <td className={`${styles.excelTd} ${styles.excelRowFirstTd}`}>
+                              <div className="font-bold text-xs text-[#701A35] group-hover:underline break-words">
+                                {l.customerName || l.id}
+                              </div>
+                              {l.codeNo && (
+                                <span className="text-[10px] font-mono text-slate-500">{l.codeNo}</span>
+                              )}
+                            </td>
+                            <td className={`${styles.excelTd} text-center font-mono text-xs text-slate-600 whitespace-nowrap`}>
+                              {l.startDate}
+                            </td>
+                            <td className={`${styles.excelTd} font-mono text-right whitespace-nowrap`}>
                               <MoneyDisplay
-                                amount={mySplit.splitAmount}
+                                amount={row.loanTotalAmount}
+                                size="sm"
+                                amountClassName="text-slate-600 font-semibold block text-right"
+                              />
+                            </td>
+                            <td className={`${styles.excelTd} font-mono text-slate-700 text-right font-bold text-xs whitespace-nowrap tabular-nums`}>
+                              {row.splitPercent}%
+                            </td>
+                            <td className={`${styles.excelTd} font-mono text-right whitespace-nowrap`}>
+                              <MoneyDisplay
+                                amount={row.companyFundedAmount}
                                 size="sm"
                                 amountClassName="text-slate-900 font-bold block text-right"
                               />
-                            ) : (
-                              <span className="text-slate-400">-</span>
-                            )}
-                          </td>
-                          <td className={`${styles.excelTd} font-mono text-slate-700 text-right font-bold text-xs whitespace-nowrap`}>
-                            {mySplit?.splitPercent || 0}%
-                          </td>
-                          <td className={`${styles.excelTd} text-center whitespace-nowrap`}>
-                            <StatusPill status={getDerivedLoanStatus(l)} size="sm" />
-                          </td>
-                          <td className={`${styles.excelTd} text-center whitespace-nowrap`} onClick={(e) => e.stopPropagation()}>
-                            <button
-                              type="button"
-                              onClick={() => setEditingLoanId(l.id)}
-                              className={`${styles.actionBtnSecondary} px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer hover:border-[#C5A059] whitespace-nowrap`}
-                            >
-                              <span>View Loan</span>
-                              <ArrowUpRight className="w-3 h-3" />
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                            </td>
+                            <td className={`${styles.excelTd} font-mono text-right whitespace-nowrap`}>
+                              <MoneyDisplay
+                                amount={row.companyCollectedAmount}
+                                size="sm"
+                                amountClassName="text-emerald-600 font-bold block text-right"
+                              />
+                            </td>
+                            <td className={`${styles.excelTd} font-mono text-right whitespace-nowrap`}>
+                              {row.companyBalanceAmount === 0 ? (
+                                <span className="font-mono text-xs font-extrabold text-emerald-600 block text-right">
+                                  ₹0 ✓
+                                </span>
+                              ) : (
+                                <MoneyDisplay
+                                  amount={row.companyBalanceAmount}
+                                  size="sm"
+                                  amountClassName="text-rose-500 font-extrabold block text-right"
+                                />
+                              )}
+                            </td>
+                            <td className={`${styles.excelTd} text-center whitespace-nowrap`}>
+                              <StatusPill status={row.derivedStatus} size="xs" />
+                            </td>
+                            <td className={`${styles.excelTd} text-center whitespace-nowrap`} onClick={(e) => e.stopPropagation()}>
+                              <button
+                                type="button"
+                                onClick={() => setEditingLoanId(l.id)}
+                                className={`${styles.actionBtnSecondary} px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer hover:border-[#C5A059] whitespace-nowrap`}
+                              >
+                                <span>View</span>
+                                <ArrowUpRight className="w-3 h-3" />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                    <tfoot>
+                      <tr className={`${styles.excelFooterRow} text-xs font-mono font-bold`}>
+                        <td colSpan={2} className={`${styles.excelTd} text-left text-[#701A35] uppercase tracking-wider text-[11px]`}>
+                          Total · {filteredLoanRows.length} {filteredLoanRows.length === 1 ? 'Loan' : 'Loans'}
+                        </td>
+                        <td className={`${styles.excelTd} text-right whitespace-nowrap`}>
+                          <MoneyDisplay
+                            amount={filteredLoanRows.reduce((s, r) => s + r.loanTotalAmount, 0)}
+                            size="sm"
+                            amountClassName="text-slate-700 font-bold block text-right"
+                          />
+                        </td>
+                        <td className={`${styles.excelTd} text-right text-slate-500`}>—</td>
+                        <td className={`${styles.excelTd} text-right whitespace-nowrap`}>
+                          <MoneyDisplay
+                            amount={filteredLoanRows.reduce((s, r) => s + r.companyFundedAmount, 0)}
+                            size="sm"
+                            amountClassName="text-[#701A35] font-black block text-right"
+                          />
+                        </td>
+                        <td className={`${styles.excelTd} text-right whitespace-nowrap`}>
+                          <MoneyDisplay
+                            amount={filteredLoanRows.reduce((s, r) => s + r.companyCollectedAmount, 0)}
+                            size="sm"
+                            amountClassName="text-emerald-600 font-black block text-right"
+                          />
+                        </td>
+                        <td className={`${styles.excelTd} text-right whitespace-nowrap`}>
+                          {(() => {
+                            const sumBal = filteredLoanRows.reduce((s, r) => s + r.companyBalanceAmount, 0);
+                            return (
+                              <MoneyDisplay
+                                amount={sumBal}
+                                size="sm"
+                                amountClassName={`${sumBal > 0 ? 'text-rose-500' : 'text-emerald-600'} font-black block text-right`}
+                              />
+                            );
+                          })()}
+                        </td>
+                        <td colSpan={2} className={styles.excelTd} />
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              </>
             )}
           </div>
         </div>

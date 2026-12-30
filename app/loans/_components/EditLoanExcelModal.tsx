@@ -2680,26 +2680,40 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                 <th className={`${styles.sheetTh} w-[112px]`}>Pay Date</th>
 
                 {/* Dynamic Funding Company Headers */}
-                {visibleCompanyColumns.map((col) => {
-                  const isSelected = activeCompanyKeys.has(col.key);
-                  return (
-                    <th
-                      key={col.key}
-                      className={`${styles.sheetTh} text-right w-[94px] transition-colors ${
-                        !isSelected
-                          ? 'opacity-50 select-none'
-                          : col.isOutside
-                          ? `${styles.colOutsideTh} font-bold`
-                          : `${styles.colAsrTh} font-bold`
-                      }`}
-                    >
-                      <div className="flex items-start justify-end gap-1 leading-tight">
-                        <span className="break-words">{col.label}</span>
-                        {!isSelected && <span className="text-[9px] text-slate-400 font-mono font-normal">(off)</span>}
-                      </div>
-                    </th>
-                  );
-                })}
+                {(() => {
+                  const totalCompanyAllocated = Object.values(companySums).reduce((s, v) => s + (Number(v) || 0), 0);
+                  return visibleCompanyColumns.map((col) => {
+                    const isSelected = activeCompanyKeys.has(col.key);
+                    const colTotal = companySums[col.key] || 0;
+                    const colPct = totalCompanyAllocated > 0 && colTotal > 0
+                      ? Math.round((colTotal / totalCompanyAllocated) * 10000) / 100
+                      : 0;
+                    return (
+                      <th
+                        key={col.key}
+                        className={`${styles.sheetTh} text-right w-[104px] transition-colors ${
+                          !isSelected
+                            ? 'opacity-50 select-none'
+                            : col.isOutside
+                            ? `${styles.colOutsideTh} font-bold`
+                            : `${styles.colAsrTh} font-bold`
+                        }`}
+                      >
+                        <div className="flex flex-col items-end gap-0.5 leading-tight">
+                          <div className="flex items-start justify-end gap-1">
+                            <span className="break-words">{col.label}</span>
+                            {!isSelected && <span className="text-[9px] text-slate-400 font-mono font-normal">(off)</span>}
+                          </div>
+                          {isSelected && colPct > 0 && (
+                            <span className="text-[9.5px] font-mono font-bold text-[#C5A059] whitespace-nowrap">
+                              {colPct}%
+                            </span>
+                          )}
+                        </div>
+                      </th>
+                    );
+                  });
+                })()}
 
                 <th className={`${styles.sheetTh} w-[112px]`}>Follow-Up Date</th>
                 <th className={`${styles.sheetTh} w-[156px]`}>Remarks</th>
@@ -3071,6 +3085,9 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
 
                       const recvShare = getCompanyShareForPaidAmount(val, row.amountDue, effectivePaid);
                       const balShare = Math.max(0, val - recvShare);
+                      const rowPct = row.amountDue > 0 && val > 0
+                        ? Math.round((val / Number(row.amountDue)) * 10000) / 100
+                        : 0;
 
                       return (
                         <td
@@ -3091,7 +3108,7 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                               title={
                                 isPenaltyRow && !row.splitCompanies && val === 0
                                   ? `${col.label}: No share allocated on this Penalty`
-                                  : formatAmountWordsTooltip(val, `${col.label} Scheduled`)
+                                  : formatAmountWordsTooltip(val, `${col.label} Scheduled (${rowPct}%)`)
                               }
                               onLiveDraft={(draftVal) => liveEditsRef.current.set(`${idx}:${col.key}`, { rowIdx: idx, field: col.key, val: Number(draftVal) || 0 })}
                               onCommit={(value) => handleCellChange(idx, col.key, Number(value) || 0)}
@@ -3104,34 +3121,44 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                                 isRowPaid ? 'text-emerald-950 font-bold' : ''
                               }`}
                             />
-                            {val > 0 && effectivePaid > 0 && (
+                            {val > 0 && (rowPct > 0 || effectivePaid > 0) && (
                               <div className={styles.companyExcelSubGrid}>
-                                <span
-                                  title={formatAmountWordsTooltip(recvShare, `${col.label} Received`)}
-                                  className={`${styles.companyExcelLabel} ${styles.companyShareRecv}`}
-                                >
-                                  Recv
-                                </span>
-                                <span
-                                  title={formatAmountWordsTooltip(recvShare, `${col.label} Received`)}
-                                  className={`${styles.companyExcelValue} ${styles.companyShareRecv}`}
-                                >
-                                  ₹{recvShare.toLocaleString('en-IN')}
-                                </span>
-                                {balShare > 0 && (
+                                {rowPct > 0 && (
+                                  <>
+                                    <span className={styles.companyExcelLabel}>Share</span>
+                                    <span className={styles.companyExcelValue}>{rowPct}%</span>
+                                  </>
+                                )}
+                                {effectivePaid > 0 && (
                                   <>
                                     <span
-                                      title={formatAmountWordsTooltip(balShare, `${col.label} Balance`)}
-                                      className={`${styles.companyExcelLabel} ${styles.companyShareBal}`}
+                                      title={formatAmountWordsTooltip(recvShare, `${col.label} Received`)}
+                                      className={`${styles.companyExcelLabel} ${styles.companyShareRecv}`}
                                     >
-                                      Bal
+                                      Recv
                                     </span>
                                     <span
-                                      title={formatAmountWordsTooltip(balShare, `${col.label} Balance`)}
-                                      className={`${styles.companyExcelValue} ${styles.companyShareBal}`}
+                                      title={formatAmountWordsTooltip(recvShare, `${col.label} Received`)}
+                                      className={`${styles.companyExcelValue} ${styles.companyShareRecv}`}
                                     >
-                                      ₹{balShare.toLocaleString('en-IN')}
+                                      ₹{recvShare.toLocaleString('en-IN')}
                                     </span>
+                                    {balShare > 0 && (
+                                      <>
+                                        <span
+                                          title={formatAmountWordsTooltip(balShare, `${col.label} Balance`)}
+                                          className={`${styles.companyExcelLabel} ${styles.companyShareBal}`}
+                                        >
+                                          Bal
+                                        </span>
+                                        <span
+                                          title={formatAmountWordsTooltip(balShare, `${col.label} Balance`)}
+                                          className={`${styles.companyExcelValue} ${styles.companyShareBal}`}
+                                        >
+                                          ₹{balShare.toLocaleString('en-IN')}
+                                        </span>
+                                      </>
+                                    )}
                                   </>
                                 )}
                               </div>
@@ -3778,34 +3805,49 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                           >
                             ₹{sum.toLocaleString('en-IN')}
                           </div>
-                          {totalPaidAmount > 0 && (
-                            <div className={styles.companyExcelSubGrid}>
-                              <span
-                                title={formatAmountWordsTooltip(collectedSum, `${col.label} Received Total`)}
-                                className={`${styles.companyExcelLabel} ${styles.companyShareRecv}`}
-                              >
-                                Recv
-                              </span>
-                              <span
-                                title={formatAmountWordsTooltip(collectedSum, `${col.label} Received Total`)}
-                                className={`${styles.companyExcelValue} ${styles.companyShareRecv}`}
-                              >
-                                ₹{collectedSum.toLocaleString('en-IN')}
-                              </span>
-                              <span
-                                title={balanceSum > 0 ? formatAmountWordsTooltip(balanceSum, `${col.label} Balance Due`) : 'Settled'}
-                                className={`${styles.companyExcelLabel} ${styles.companyShareBal}`}
-                              >
-                                Bal
-                              </span>
-                              <span
-                                title={balanceSum > 0 ? formatAmountWordsTooltip(balanceSum, `${col.label} Balance Due`) : 'Settled'}
-                                className={`${styles.companyExcelValue} ${styles.companyShareBal}`}
-                              >
-                                {balanceSum === 0 ? '₹0 ✓' : `₹${balanceSum.toLocaleString('en-IN')}`}
-                              </span>
-                            </div>
-                          )}
+                          {(() => {
+                            const totalCompanyAllocated = Object.values(companySums).reduce((s, v) => s + (Number(v) || 0), 0);
+                            const sumPct = totalCompanyAllocated > 0 && sum > 0 ? Math.round((sum / totalCompanyAllocated) * 10000) / 100 : 0;
+                            if (sumPct <= 0 && totalPaidAmount <= 0) return null;
+                            return (
+                              <div className={styles.companyExcelSubGrid}>
+                                {sumPct > 0 && (
+                                  <>
+                                    <span className={styles.companyExcelLabel}>Share</span>
+                                    <span className={styles.companyExcelValue}>{sumPct}%</span>
+                                  </>
+                                )}
+                                {totalPaidAmount > 0 && (
+                                  <>
+                                    <span
+                                      title={formatAmountWordsTooltip(collectedSum, `${col.label} Received Total`)}
+                                      className={`${styles.companyExcelLabel} ${styles.companyShareRecv}`}
+                                    >
+                                      Recv
+                                    </span>
+                                    <span
+                                      title={formatAmountWordsTooltip(collectedSum, `${col.label} Received Total`)}
+                                      className={`${styles.companyExcelValue} ${styles.companyShareRecv}`}
+                                    >
+                                      ₹{collectedSum.toLocaleString('en-IN')}
+                                    </span>
+                                    <span
+                                      title={balanceSum > 0 ? formatAmountWordsTooltip(balanceSum, `${col.label} Balance Due`) : 'Settled'}
+                                      className={`${styles.companyExcelLabel} ${styles.companyShareBal}`}
+                                    >
+                                      Bal
+                                    </span>
+                                    <span
+                                      title={balanceSum > 0 ? formatAmountWordsTooltip(balanceSum, `${col.label} Balance Due`) : 'Settled'}
+                                      className={`${styles.companyExcelValue} ${styles.companyShareBal}`}
+                                    >
+                                      {balanceSum === 0 ? '₹0 ✓' : `₹${balanceSum.toLocaleString('en-IN')}`}
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </div>
                       ) : (
                         <div className="px-2 py-2 text-right">—</div>

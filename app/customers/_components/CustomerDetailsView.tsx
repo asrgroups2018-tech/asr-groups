@@ -1,14 +1,14 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useApp } from '@/lib/store';
-import { Customer } from '@/lib/types';
+import { Customer, Loan } from '@/lib/types';
 import {
   Users,
   MapPin,
   ArrowLeft,
-  ArrowUpRight,
   TrendingUp,
   ShieldCheck,
   Wallet,
@@ -26,13 +26,84 @@ import {
   CheckCircle2,
   Copy,
   Check,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { StatusPill } from '@/components/ui/StatusPill';
 import { MoneyDisplay } from '@/components/ui/MoneyDisplay';
 import { CustomSelect } from '@/components/ui/CustomSelect';
 import { getDerivedLoanStatus } from '@/app/loans/_components/LoansListView';
+import { getInstallmentPaidAmount, isPaidStatus } from '@/lib/utils/statusMapping';
 import { COUNTRY_CODE_OPTIONS, formatCustomerPhone } from './customerFields';
 import styles from './CustomersListView.module.css';
+
+const EditLoanExcelModal = dynamic(
+  () => import('@/app/loans/_components/EditLoanExcelModal').then((m) => m.EditLoanExcelModal),
+  { ssr: false }
+);
+
+function matchCustomerLoan(loan: Loan, customer: Customer): boolean {
+  const cid = String(customer.id || '').trim().toLowerCase();
+  const cCode = String(customer.codeNo || '').trim().toLowerCase();
+  const lCid = String(loan.customerId || '').trim().toLowerCase();
+  return Boolean(lCid) && (lCid === cid || (Boolean(cCode) && lCid === cCode));
+}
+
+function computeLoanPaidAndBalance(loan: Loan) {
+  const insts = loan.installments || [];
+  const total =
+    Number(loan.totalAmount || 0) ||
+    (loan.isOpeningBalanceOnly ? Number(loan.openingBalance || 0) : 0);
+  const paid =
+    insts.length > 0
+      ? insts.reduce(
+          (sum, inst) =>
+            sum + Math.min(Number(inst.amountDue || 0), Math.max(0, getInstallmentPaidAmount(inst))),
+          0
+        )
+      : isPaidStatus(loan.status)
+        ? total
+        : Math.min(total, Math.max(0, Number(loan.totalCollected || 0)));
+  const balance = Math.max(0, total - paid);
+  const paidEmis =
+    insts.length > 0
+      ? insts.filter((inst) => isPaidStatus(inst.status)).length
+      : isPaidStatus(loan.status)
+        ? loan.installmentCount || 0
+        : 0;
+  const totalEmis = insts.length || loan.installmentCount || 0;
+  return { total, paid, balance, paidEmis, totalEmis };
+}
+
+function getLoanSplitBreakdown(loan: Loan, loanTotal: number) {
+  const rawSplits = (loan.splits || [])
+    .map((s) => {
+      const code = (s.companyCode || s.companyName || '').trim();
+      if (!code) return null;
+      const amount =
+        Number(s.splitAmount) > 0
+          ? Number(s.splitAmount)
+          : Math.round((loanTotal * Number(s.splitPercent || 0)) / 100);
+      return {
+        code,
+        amount: Math.round(amount),
+        rawPercent: Number(s.splitPercent || 0),
+      };
+    })
+    .filter(
+      (item): item is { code: string; amount: number; rawPercent: number } =>
+        Boolean(item) && (item!.amount > 0 || item!.rawPercent > 0)
+    );
+
+  const allocatedTotal = rawSplits.reduce((sum, item) => sum + item.amount, 0);
+  return rawSplits.map((item) => ({
+    code: item.code,
+    amount: item.amount,
+    percent:
+      allocatedTotal > 0
+        ? Math.round((item.amount / allocatedTotal) * 10000) / 100
+        : Math.round(item.rawPercent * 100) / 100,
+  }));
+}
 
 interface CustomerProfileEditorProps {
   customer: Customer;
@@ -577,10 +648,10 @@ export const CustomerDetailsView: React.FC<{ customerId?: string }> = ({ custome
     selectedCustomerId,
     setSelectedCustomerId,
     loans,
-    setSelectedLoanId,
-    setActiveMainTab,
     isLoading,
   } = useApp();
+
+  const [editingLoanId, setEditingLoanId] = useState<string | null>(null);
 
   const [manualEditState, setManualEditState] = useState<boolean | null>(null);
   const queryWantsEdit = searchParams.get('edit') === '1';
@@ -599,6 +670,42 @@ export const CustomerDetailsView: React.FC<{ customerId?: string }> = ({ custome
       c.id.trim().toLowerCase() === cleanSelectedId ||
       c.name.trim().toLowerCase() === cleanSelectedId ||
       (c.codeNo && c.codeNo.trim().toLowerCase() === cleanSelectedId)
+  );
+
+  const customerLoans = useMemo(
+    () => (customer ? loans.filter((l) => matchCustomerLoan(l, customer)) : []),
+    [loans, customer]
+  );
+
+  const loanRows = useMemo(() => {
+    return customerLoans.map((loan) => {
+      const fin = computeLoanPaidAndBalance(loan);
+      const splits = getLoanSplitBreakdown(loan, fin.total);
+      const derivedStatus = getDerivedLoanStatus(loan);
+      return { loan, ...fin, splits, derivedStatus };
+    });
+  }, [customerLoans]);
+
+  const customerCompanySplits = useMemo(() => {
+    const map = new Map<string, number>();
+    loanRows.forEach((r) => {
+      r.splits.forEach((sp) => {
+        map.set(sp.code, (map.get(sp.code) || 0) + sp.amount);
+      });
+    });
+    const grand = Array.from(map.values()).reduce((s, v) => s + v, 0);
+    return Array.from(map.entries())
+      .map(([code, amount]) => ({
+        code,
+        amount: Math.round(amount),
+        percent: grand > 0 ? Math.round((amount / grand) * 10000) / 100 : 0,
+      }))
+      .sort((a, b) => b.amount - a.amount);
+  }, [loanRows]);
+
+  const selectedEditLoan = useMemo(
+    () => (editingLoanId ? customerLoans.find((l) => l.id === editingLoanId) || null : null),
+    [editingLoanId, customerLoans]
   );
 
   if (!customer) {
@@ -633,13 +740,21 @@ export const CustomerDetailsView: React.FC<{ customerId?: string }> = ({ custome
     );
   }
 
-  const customerLoans = loans.filter((l) => l.customerId === customer.id);
   const totalBorrowed =
-    customerLoans.reduce((sum, l) => sum + (Number(l.totalAmount) || 0), 0) || customer.totalBorrowed || 0;
-  const totalEmis = customerLoans.reduce(
-    (sum, l) => sum + (l.installments?.length || l.installmentCount || 0),
-    0
-  );
+    loanRows.reduce((sum, r) => sum + r.total, 0) ||
+    (customerLoans.length === 0 ? customer.totalBorrowed || 0 : 0);
+  const totalPaid = loanRows.reduce((sum, r) => sum + r.paid, 0);
+  const totalBalance =
+    customerLoans.length > 0
+      ? Math.max(0, totalBorrowed - totalPaid)
+      : customer.closingBalance || 0;
+  const totalEmis = loanRows.reduce((sum, r) => sum + r.totalEmis, 0);
+  const paidEmis = loanRows.reduce((sum, r) => sum + r.paidEmis, 0);
+  const activeLoansCount = loanRows.filter((r) => r.derivedStatus !== 'Closed').length;
+  const closedLoansCount = loanRows.length - activeLoansCount;
+  const isAllClosed =
+    loanRows.length > 0 && activeLoansCount === 0 && totalBalance <= 0;
+
   const formattedPhone = formatCustomerPhone(customer);
   const bankBranchCombined = [customer.bankName, customer.bankBranch].filter(Boolean).join(' · ');
   const ifscMicrCombined = [customer.ifscCode, customer.micrCode].filter(Boolean).join(' / ');
@@ -649,7 +764,9 @@ export const CustomerDetailsView: React.FC<{ customerId?: string }> = ({ custome
     customer.codeNo ? `Code No: ${customer.codeNo}` : '',
     formattedPhone ? `Mobile: ${formattedPhone}` : '',
     customer.place ? `Place: ${customer.place}` : '',
-    `Closing Balance: ₹${customer.closingBalance || 0}`,
+    `Total Bought: ₹${totalBorrowed}`,
+    `Amount Paid: ₹${totalPaid}`,
+    `Balance Due: ₹${totalBalance}`,
     customer.address ? `Address: ${customer.address}` : '',
   ]
     .filter(Boolean)
@@ -680,9 +797,7 @@ export const CustomerDetailsView: React.FC<{ customerId?: string }> = ({ custome
     .join('\n\n');
 
   const handleOpenLoan = (loanId: string) => {
-    setSelectedLoanId(loanId);
-    setActiveMainTab('loans');
-    router.push(`/loans/${loanId}`);
+    setEditingLoanId(loanId);
   };
 
   const exitEditMode = () => {
@@ -750,18 +865,29 @@ export const CustomerDetailsView: React.FC<{ customerId?: string }> = ({ custome
               <span>Edit Profile</span>
             </button>
           )}
-          <span className="text-[10px] sm:text-[11px] font-mono font-bold text-emerald-800 bg-emerald-50 border border-emerald-300 px-2.5 py-1 rounded-full">
-            Active Client
-          </span>
+          {loanRows.length === 0 ? (
+            <span className="text-[10px] sm:text-[11px] font-mono font-bold text-slate-600 bg-slate-100 border border-slate-300 px-2.5 py-1 rounded-full">
+              No Loans
+            </span>
+          ) : isAllClosed ? (
+            <span className="inline-flex items-center gap-1 text-[10px] sm:text-[11px] font-mono font-bold text-slate-700 bg-slate-100 border border-slate-300 px-2.5 py-1 rounded-full">
+              <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+              Closed · Settled
+            </span>
+          ) : (
+            <span className="text-[10px] sm:text-[11px] font-mono font-bold text-emerald-800 bg-emerald-50 border border-emerald-300 px-2.5 py-1 rounded-full">
+              Active Client
+            </span>
+          )}
         </div>
       </div>
 
-      {/* ─── Compact 3-Column Metrics Strip (1 Row on Mobile & Desktop) ─── */}
-      <div className={styles.detailKpiGrid}>
+      {/* ─── Clear 4-Card Loan Financial Summary (Bought / Paid / Balance Due / Status) ─── */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3">
         <div className={`${styles.kpiCard} ${styles.kpiMaroon} ${styles.detailKpiCompact}`}>
           <div className="flex items-center justify-between gap-1">
             <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-[#701A35] font-mono leading-tight">
-              Portfolio
+              Total Bought
             </span>
             <div className="hidden sm:flex w-6 h-6 rounded-lg bg-[#701A35]/10 text-[#701A35] items-center justify-center shrink-0">
               <Wallet className="w-3.5 h-3.5" />
@@ -772,48 +898,77 @@ export const CustomerDetailsView: React.FC<{ customerId?: string }> = ({ custome
             size="lg"
             amountClassName="text-[#701A35] font-black text-sm sm:text-xl leading-none tracking-tight"
           />
-          <div className={`${styles.kpiFooter} hidden sm:block text-[10px] text-slate-600 font-medium`}>
-            Total borrowed facility
-          </div>
-        </div>
-
-        <div className={`${styles.kpiCard} ${styles.kpiGold} ${styles.detailKpiCompact}`}>
-          <div className="flex items-center justify-between gap-1">
-            <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-amber-900 font-mono leading-tight">
-              Active Loans
-            </span>
-            <div className="hidden sm:flex w-6 h-6 rounded-lg bg-amber-100 text-amber-800 items-center justify-center shrink-0">
-              <FileCheck2 className="w-3.5 h-3.5" />
-            </div>
-          </div>
-          <div className="flex items-baseline gap-1">
-            <span className="text-sm sm:text-xl font-black text-amber-800 font-mono leading-none tracking-tight tabular-nums">
-              {customerLoans.length}
-            </span>
-            <span className="text-[10px] sm:text-xs font-bold text-amber-900">Loans</span>
-          </div>
-          <div className={`${styles.kpiFooter} hidden sm:block text-[10px] text-amber-800 font-semibold`}>
-            Active contracts
+          <div className={`${styles.kpiFooter} text-[10px] text-slate-600 font-medium`}>
+            Across {loanRows.length} {loanRows.length === 1 ? 'loan' : 'loans'}
           </div>
         </div>
 
         <div className={`${styles.kpiCard} ${styles.kpiEmerald} ${styles.detailKpiCompact}`}>
           <div className="flex items-center justify-between gap-1">
             <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-emerald-900 font-mono leading-tight">
-              Total EMIs
+              Amount Paid
             </span>
             <div className="hidden sm:flex w-6 h-6 rounded-lg bg-emerald-100 text-emerald-700 items-center justify-center shrink-0">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+            </div>
+          </div>
+          <MoneyDisplay
+            amount={totalPaid}
+            size="lg"
+            amountClassName="text-emerald-700 font-black text-sm sm:text-xl leading-none tracking-tight"
+          />
+          <div className={`${styles.kpiFooter} text-[10px] text-emerald-800 font-semibold`}>
+            {paidEmis} / {totalEmis} EMIs paid
+          </div>
+        </div>
+
+        <div className={`${styles.kpiCard} ${totalBalance > 0 ? styles.kpiMaroon : styles.kpiEmerald} ${styles.detailKpiCompact}`}>
+          <div className="flex items-center justify-between gap-1">
+            <span className={`text-[9px] sm:text-[10px] font-bold uppercase tracking-wider font-mono leading-tight ${totalBalance > 0 ? 'text-rose-900' : 'text-emerald-900'}`}>
+              Balance Due
+            </span>
+            <div className={`hidden sm:flex w-6 h-6 rounded-lg items-center justify-center shrink-0 ${totalBalance > 0 ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}`}>
               <Calendar className="w-3.5 h-3.5" />
             </div>
           </div>
-          <div className="flex items-baseline gap-1">
-            <span className="text-sm sm:text-xl font-black text-emerald-700 font-mono leading-none tracking-tight tabular-nums">
-              {totalEmis}
-            </span>
-            <span className="text-[10px] sm:text-xs font-bold text-emerald-800">EMIs</span>
+          <MoneyDisplay
+            amount={totalBalance}
+            size="lg"
+            amountClassName={`font-black text-sm sm:text-xl leading-none tracking-tight ${totalBalance > 0 ? 'text-rose-700' : 'text-emerald-700'}`}
+          />
+          <div className={`${styles.kpiFooter} text-[10px] font-semibold ${totalBalance > 0 ? 'text-rose-800' : 'text-emerald-800'}`}>
+            {totalBalance > 0 ? 'Remaining to collect' : 'Fully settled'}
           </div>
-          <div className={`${styles.kpiFooter} hidden sm:block text-[10px] text-emerald-800 font-semibold`}>
-            Scheduled installments
+        </div>
+
+        <div className={`${styles.kpiCard} ${styles.kpiGold} ${styles.detailKpiCompact}`}>
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-amber-900 font-mono leading-tight">
+              Loan Status
+            </span>
+            <div className="hidden sm:flex w-6 h-6 rounded-lg bg-amber-100 text-amber-800 items-center justify-center shrink-0">
+              <FileCheck2 className="w-3.5 h-3.5" />
+            </div>
+          </div>
+          <div className="flex items-baseline gap-1.5 flex-wrap">
+            {activeLoansCount > 0 && (
+              <span className="text-sm sm:text-lg font-black text-amber-800 font-mono leading-none tracking-tight tabular-nums">
+                {activeLoansCount} Active
+              </span>
+            )}
+            {closedLoansCount > 0 && (
+              <span className="text-xs sm:text-sm font-extrabold text-emerald-700 font-mono leading-none tabular-nums">
+                {activeLoansCount > 0 ? '· ' : ''}{closedLoansCount} Closed
+              </span>
+            )}
+            {loanRows.length === 0 && (
+              <span className="text-sm sm:text-lg font-black text-slate-600 font-mono leading-none">
+                0 Loans
+              </span>
+            )}
+          </div>
+          <div className={`${styles.kpiFooter} text-[10px] text-amber-800 font-semibold`}>
+            {totalEmis} total EMIs scheduled
           </div>
         </div>
       </div>
@@ -891,16 +1046,16 @@ export const CustomerDetailsView: React.FC<{ customerId?: string }> = ({ custome
                   </div>
 
                   <div className="min-w-0">
-                    <span className={styles.compactLabel}>Closing Balance</span>
+                    <span className={styles.compactLabel}>Balance Due</span>
                     <div className="flex items-center justify-between gap-1.5">
                       <MoneyDisplay
-                        amount={customer.closingBalance || 0}
+                        amount={totalBalance}
                         size="sm"
-                        amountClassName="text-[#245B9B] font-bold block"
+                        amountClassName={totalBalance > 0 ? 'text-rose-700 font-bold block' : 'text-emerald-700 font-bold block'}
                       />
                       <CopyValueButton
-                        value={String(customer.closingBalance || 0)}
-                        label="Closing Balance"
+                        value={String(totalBalance)}
+                        label="Balance Due"
                       />
                     </div>
                   </div>
@@ -1031,117 +1186,182 @@ export const CustomerDetailsView: React.FC<{ customerId?: string }> = ({ custome
                   · All facilities associated with {customer.name}
                 </span>
               </div>
-              <span className="text-[11px] font-mono font-bold text-slate-700 bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200 shrink-0">
-                {customerLoans.length} {customerLoans.length === 1 ? 'Loan' : 'Loans'}
-              </span>
+              <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                <span className="text-[11px] font-mono font-bold text-slate-700 bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200 shrink-0">
+                  {loanRows.length} {loanRows.length === 1 ? 'Loan' : 'Loans'}
+                </span>
+              </div>
             </div>
 
-            {customerLoans.length === 0 ? (
+            {loanRows.length === 0 ? (
               <div className="py-10 text-center text-slate-400 text-xs">
                 <TrendingUp className="w-8 h-8 mx-auto mb-2 opacity-60" />
                 <p>No loan records found for this client.</p>
               </div>
             ) : (
               <>
-                {/* Mobile Stacked Loan Cards */}
-                <div className="sm:hidden space-y-2.5">
-                  {customerLoans.map((l) => (
-                    <div
-                      key={`mob-${l.id}`}
-                      onClick={() => handleOpenLoan(l.id)}
-                      className={`${styles.mobileCard} p-3 pl-4 cursor-pointer`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono font-extrabold text-xs text-[#701A35]">
-                          {l.codeNo || l.id}
-                        </span>
-                        <StatusPill status={getDerivedLoanStatus(l)} size="xs" />
-                      </div>
-                      <div className="flex items-center justify-between gap-2 mt-2">
-                        <div>
-                          <MoneyDisplay
-                            amount={l.totalAmount}
-                            size="sm"
-                            amountClassName="text-slate-900 font-black block"
-                          />
-                          <span className="text-[10px] font-mono text-slate-500">
-                            {l.startDate} · {l.installmentCount} EMIs
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleOpenLoan(l.id);
-                          }}
-                          className={`${styles.actionBtnSecondary} px-2.5 py-1.5 text-[11px] font-bold rounded-lg inline-flex items-center gap-1 cursor-pointer`}
-                        >
-                          <span>View</span>
-                          <ArrowUpRight className="w-3 h-3" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                <div className="sm:hidden flex items-center justify-end pb-1">
+                  <span className="text-[10px] font-mono text-slate-400">← Swipe table →</span>
                 </div>
 
-                {/* Desktop & Tablet Box Grid Table */}
-                <div className={`hidden sm:block ${styles.boxGridContainer}`}>
+                {/* Unified Excel Box Grid Table (Mobile Side-Scroll & Desktop Full Width) */}
+                <div className={styles.boxGridContainer}>
                   <table className={styles.excelTable}>
+                    <colgroup>
+                      <col style={{ width: '8.5%' }} />
+                      <col style={{ width: '9.5%' }} />
+                      <col style={{ width: '25%' }} />
+                      <col style={{ width: '11%' }} />
+                      <col style={{ width: '10%' }} />
+                      <col style={{ width: '11%' }} />
+                      <col style={{ width: '6.5%' }} />
+                      <col style={{ width: '10%' }} />
+                      <col style={{ width: '8.5%' }} />
+                    </colgroup>
                     <thead>
                       <tr className={`${styles.excelHeaderRow} text-[10px] font-mono font-bold uppercase tracking-wider`}>
-                        <th className={`${styles.excelTh} text-left`}>Loan ID / Code</th>
-                        <th className={`${styles.excelTh} text-left`}>Start Date</th>
-                        <th className={`${styles.excelTh} text-right`}>Amount (₹)</th>
-                        <th className={`${styles.excelTh} text-center`}>EMIs</th>
-                        <th className={`${styles.excelTh} text-center`}>Status</th>
-                        <th className={`${styles.excelTh} text-right`}>Action</th>
+                        <th className={`${styles.excelTh} text-left whitespace-nowrap`}>Loan Code</th>
+                        <th className={`${styles.excelTh} text-left whitespace-nowrap`}>Start Date</th>
+                        <th className={`${styles.excelTh} text-left whitespace-nowrap`}>Company Split</th>
+                        <th className={`${styles.excelTh} text-right whitespace-nowrap`}>Bought (₹)</th>
+                        <th className={`${styles.excelTh} text-right whitespace-nowrap`}>Paid (₹)</th>
+                        <th className={`${styles.excelTh} text-right whitespace-nowrap`}>Balance Due</th>
+                        <th className={`${styles.excelTh} text-center whitespace-nowrap`}>EMIs</th>
+                        <th className={`${styles.excelTh} text-center whitespace-nowrap`}>Status</th>
+                        <th className={`${styles.excelTh} text-right whitespace-nowrap`}>Excel</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {customerLoans.map((l) => (
+                      {loanRows.map(({ loan: l, total, paid, balance, paidEmis: lPaidEmis, totalEmis: lTotalEmis, splits, derivedStatus }) => (
                         <tr
                           key={l.id}
                           onClick={() => handleOpenLoan(l.id)}
                           className={`${styles.excelRow} cursor-pointer`}
                         >
-                          <td className={`${styles.excelTd} ${styles.excelRowFirstTd} font-mono font-bold text-[#701A35] text-xs`}>
+                          <td className={`${styles.excelTd} ${styles.excelRowFirstTd} font-mono font-bold text-[#701A35] text-xs whitespace-nowrap`}>
                             {l.codeNo || l.id}
                           </td>
-                          <td className={`${styles.excelTd} font-mono text-slate-600 text-xs`}>
+                          <td className={`${styles.excelTd} font-mono text-slate-600 text-xs whitespace-nowrap`}>
                             {l.startDate}
                           </td>
-                          <td className={`${styles.excelTd} font-mono text-right`}>
+                          <td className={styles.excelTd}>
+                            {splits.length > 0 ? (
+                              <div className={styles.splitMiniList}>
+                                {splits.map((sp) => (
+                                  <div key={sp.code} className={styles.splitMiniRow}>
+                                    <span className={styles.splitCodeTag}>{sp.code}</span>
+                                    <span className={styles.splitPctCell}>{sp.percent}%</span>
+                                    <span className={styles.splitAmtCell}>₹{sp.amount.toLocaleString('en-IN')}</span>
+                                  </div>
+                                ))}
+                              </div>
+                            ) : (
+                              <span className="text-slate-400 font-mono text-[11px]">—</span>
+                            )}
+                          </td>
+                          <td className={`${styles.excelTd} font-mono text-right whitespace-nowrap`}>
                             <MoneyDisplay
-                              amount={l.totalAmount}
+                              amount={total}
                               size="sm"
                               amountClassName="text-slate-900 font-bold block text-right"
                             />
                           </td>
-                          <td className={`${styles.excelTd} text-center font-mono font-bold text-slate-700 text-xs`}>
-                            {l.installmentCount}
+                          <td className={`${styles.excelTd} font-mono text-right whitespace-nowrap`}>
+                            <MoneyDisplay
+                              amount={paid}
+                              size="sm"
+                              amountClassName="text-emerald-600 font-bold block text-right"
+                            />
                           </td>
-                          <td className={`${styles.excelTd} text-center`}>
-                            <StatusPill status={getDerivedLoanStatus(l)} size="xs" />
+                          <td className={`${styles.excelTd} font-mono text-right whitespace-nowrap`}>
+                            <MoneyDisplay
+                              amount={balance}
+                              size="sm"
+                              amountClassName={balance > 0 ? 'text-rose-500 font-extrabold block text-right' : 'text-emerald-600 font-extrabold block text-right'}
+                            />
                           </td>
-                          <td className={`${styles.excelTd} text-right`} onClick={(e) => e.stopPropagation()}>
+                          <td className={`${styles.excelTd} text-center font-mono font-bold text-slate-700 text-xs whitespace-nowrap`}>
+                            {lPaidEmis} / {lTotalEmis}
+                          </td>
+                          <td className={`${styles.excelTd} text-center whitespace-nowrap`}>
+                            <StatusPill status={derivedStatus} size="xs" />
+                          </td>
+                          <td className={`${styles.excelTd} text-right whitespace-nowrap`} onClick={(e) => e.stopPropagation()}>
                             <button
                               type="button"
                               onClick={() => handleOpenLoan(l.id)}
-                              className={`${styles.actionBtnSecondary} px-2.5 py-1 text-xs font-bold rounded-lg inline-flex items-center gap-1 cursor-pointer`}
+                              className={`${styles.actionBtnSecondary} px-2.5 py-1 text-xs font-bold rounded-lg inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap`}
                             >
+                              <FileSpreadsheet className="w-3.5 h-3.5 text-[#701A35]" />
                               <span>View</span>
-                              <ArrowUpRight className="w-3 h-3" />
                             </button>
                           </td>
                         </tr>
                       ))}
                     </tbody>
+                    <tfoot>
+                      <tr className="font-mono text-xs font-extrabold">
+                        <td className={`${styles.excelFootTd} text-[#701A35] uppercase whitespace-nowrap`} colSpan={2}>
+                          TOTAL ({loanRows.length} {loanRows.length === 1 ? 'Loan' : 'Loans'})
+                        </td>
+                        <td className={styles.excelFootTd}>
+                          {customerCompanySplits.length > 0 ? (
+                            <div className={`${styles.splitMiniList} ${styles.splitMiniListTotal}`}>
+                              {customerCompanySplits.map((sp) => (
+                                <div key={sp.code} className={styles.splitMiniRow}>
+                                  <span className={styles.splitCodeTag}>{sp.code}</span>
+                                  <span className={styles.splitPctCell}>{sp.percent}%</span>
+                                  <span className={styles.splitAmtCell}>₹{sp.amount.toLocaleString('en-IN')}</span>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
+                        </td>
+                        <td className={`${styles.excelFootTd} text-right whitespace-nowrap`}>
+                          <MoneyDisplay amount={totalBorrowed} size="sm" amountClassName="text-slate-900 font-black block text-right" />
+                        </td>
+                        <td className={`${styles.excelFootTd} text-right whitespace-nowrap`}>
+                          <MoneyDisplay amount={totalPaid} size="sm" amountClassName="text-emerald-600 font-black block text-right" />
+                        </td>
+                        <td className={`${styles.excelFootTd} text-right whitespace-nowrap`}>
+                          <MoneyDisplay
+                            amount={totalBalance}
+                            size="sm"
+                            amountClassName={totalBalance > 0 ? 'text-rose-500 font-black block text-right' : 'text-emerald-600 font-black block text-right'}
+                          />
+                        </td>
+                        <td className={`${styles.excelFootTd} text-center text-slate-700 whitespace-nowrap`}>
+                          {paidEmis} / {totalEmis}
+                        </td>
+                        <td className={`${styles.excelFootTd} text-center whitespace-nowrap`} colSpan={2}>
+                          {isAllClosed ? (
+                            <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
+                              All Settled
+                            </span>
+                          ) : (
+                            <span className="text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full">
+                              {activeLoansCount} Active
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    </tfoot>
                   </table>
                 </div>
               </>
             )}
           </div>
         </div>
+      )}
+
+      {selectedEditLoan && (
+        <EditLoanExcelModal
+          isOpen={!!selectedEditLoan}
+          onClose={() => setEditingLoanId(null)}
+          loan={selectedEditLoan}
+        />
       )}
     </div>
   );

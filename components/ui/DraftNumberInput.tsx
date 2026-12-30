@@ -31,11 +31,12 @@ export const DraftNumberInput = React.memo<DraftNumberInputProps>(({
 }) => {
   const [draft, setDraft] = useState(() => (value > 0 ? formatIndianCommas(value) : ''));
   const isFocused = useRef(false);
+  const isDirty = useRef(false);
   const committedValue = useRef(value);
   const currentNumericValue = parseFormattedNumber(draft);
 
   useEffect(() => {
-    if (!isFocused.current) {
+    if (!(isFocused.current && isDirty.current)) {
       setDraft(value > 0 ? formatIndianCommas(value) : '');
       committedValue.current = value;
     }
@@ -43,11 +44,16 @@ export const DraftNumberInput = React.memo<DraftNumberInputProps>(({
 
   const commit = () => {
     isFocused.current = false;
+    const wasDirty = isDirty.current;
+    isDirty.current = false;
     const nextValue = parseFormattedNumber(draft);
-    setDraft(nextValue > 0 ? formatIndianCommas(nextValue) : '');
-    if (nextValue !== committedValue.current) {
+    if (wasDirty && nextValue !== committedValue.current) {
+      setDraft(nextValue > 0 ? formatIndianCommas(nextValue) : '');
       committedValue.current = nextValue;
       onCommit(nextValue);
+    } else {
+      setDraft(value > 0 ? formatIndianCommas(value) : '');
+      committedValue.current = value;
     }
   };
 
@@ -64,9 +70,11 @@ export const DraftNumberInput = React.memo<DraftNumberInputProps>(({
       data-amount-words-value={showAmountWords && currentNumericValue > 0 ? String(currentNumericValue) : undefined}
       onFocus={() => {
         isFocused.current = true;
+        isDirty.current = false;
       }}
       onChange={(event) => {
         if (!readOnly) {
+          isDirty.current = true;
           const nextDraft = event.currentTarget.value.replace(/[^0-9.]/g, '');
           setDraft(nextDraft);
           if (commitOnChange) {

@@ -483,13 +483,13 @@
 
 .excelTable {
   width: 100%;
-  min-width: 900px;
+  min-width: 1060px;
   border-collapse: separate;
   border-spacing: 0;
   table-layout: fixed;
 }
 
-@media (min-width: 1024px) {
+@media (min-width: 1280px) {
   .excelTable {
     min-width: 0;
   }
@@ -1374,4 +1374,101 @@
   box-shadow:
     0 6px 20px rgba(190, 18, 60, 0.24),
     0 0 16px rgba(238, 216, 161, 0.24);
+}
+
+/* ── Aligned Compact Company Split Mini-Grid (Shared by Directory & Profile Portfolio) ── */
+.splitMiniList {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  border-radius: 0.48rem;
+  border: 1px solid rgba(112, 26, 53, 0.16);
+  background: rgba(248, 250, 252, 0.8);
+  overflow: hidden;
+}
+
+.splitMiniListTotal {
+  border-color: rgba(197, 160, 89, 0.45);
+  background: linear-gradient(135deg, rgba(197, 160, 89, 0.1) 0%, rgba(112, 26, 53, 0.05) 100%);
+}
+
+:global(html[data-theme='dark']) .splitMiniList {
+  border-color: rgba(238, 216, 161, 0.16);
+  background: rgba(10, 14, 23, 0.48);
+}
+
+:global(html[data-theme='dark']) .splitMiniListTotal {
+  border-color: rgba(238, 216, 161, 0.36);
+  background: linear-gradient(135deg, rgba(197, 160, 89, 0.13) 0%, rgba(112, 26, 53, 0.2) 100%);
+}
+
+.splitMiniRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 3.45rem 5.15rem;
+  align-items: stretch;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.6875rem;
+  line-height: 1.25;
+}
+
+.splitMiniRow + .splitMiniRow {
+  border-top: 1px solid rgba(148, 163, 184, 0.25);
+}
+
+:global(html[data-theme='dark']) .splitMiniRow + .splitMiniRow {
+  border-top-color: rgba(238, 216, 161, 0.12);
+}
+
+.splitCodeTag {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding: 0.24rem 0.42rem;
+  font-weight: 800;
+  color: #701a35;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:global(html[data-theme='dark']) .splitCodeTag {
+  color: #eed8a1;
+}
+
+.splitPctCell {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0.24rem 0.42rem;
+  border-left: 1px solid rgba(148, 163, 184, 0.22);
+  font-weight: 600;
+  color: #64748b;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+:global(html[data-theme='dark']) .splitPctCell {
+  border-left-color: rgba(238, 216, 161, 0.1);
+  color: #cbd5e1;
+}
+
+.splitAmtCell {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0.24rem 0.45rem;
+  border-left: 1px solid rgba(148, 163, 184, 0.22);
+  font-weight: 800;
+  color: #0f172a;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+:global(html[data-theme='dark']) .splitAmtCell {
+  border-left-color: rgba(238, 216, 161, 0.1);
+  color: #f8fafc;
 }
