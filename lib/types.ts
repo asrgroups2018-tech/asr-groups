@@ -337,18 +337,41 @@ export interface Customer {
   status?: 'Active' | 'Overdue' | 'Closed' | 'Pending';
 }
 
-// 1b. Cheques = Standalone Physical Customer Cheques for Bank Deposit
+// 1b. Cheques = Dynamic Loan EMI Cheque Instruments & Bank Presentation Register
 export type ChequeStatus = 'Pending' | 'Deposited';
 
 export interface Cheque {
-  id: string; // e.g. "CHQ-2026-0001"
+  id: string; // Linked installment ID (or legacy CHQ ID)
   chequeNumber: string; // Cheque leaf number (e.g. "000194", "482019")
-  customerId?: string | null; // Optional reference to Customer
+  customerId?: string | null; // Reference to Customer
   customerName: string; // Customer / Drawee Name
-  amount: number; // Cheque Amount (₹)
+  customerCodeNo?: string | null;
+  customerPlace?: string | null;
+  loanId?: string | null; // Linked Loan ID
+  loanCodeNo?: string | null; // Linked Loan Code (e.g. "TN-193")
+  loanTotalAmount?: number | null; // Parent Loan scheduled total
+  installmentId?: string | null; // Linked Installment ID
+  seqNo?: number | null; // Installment sequence number
+  dueDate?: string | null; // Scheduled EMI due date
+  emiAmount?: number | null; // Total EMI scheduled amount
+  paidAmount?: number | null; // Already collected on this EMI
+  remainingAmount?: number | null; // Remaining balance due on this EMI
+  installmentStatus?: string | null; // Underlying EMI status
+  loanSplits?: {
+    id?: string;
+    companyId?: string;
+    companyCode: string;
+    companyName?: string;
+    splitPercent: number;
+    splitAmount: number;
+    isOutsideParty?: boolean;
+  }[];
+  companySplits?: Record<string, number>;
+  amount: number; // Cheque / Collectible Amount (₹)
   depositDate: string; // Expected Date to Deposit ("YYYY-MM-DD")
+  followUpDate?: string | null; // Follow-up date when partially paid ("YYYY-MM-DD")
   status: ChequeStatus; // 'Pending' | 'Deposited'
-  depositedAt?: string | null; // Actual Timestamp when deposited
+  depositedAt?: string | null; // Actual Timestamp/Date when deposited
   createdBy?: ChequeActor | null;
   depositedBy?: ChequeActor | null;
   createdAt: string; // Timestamp when logged

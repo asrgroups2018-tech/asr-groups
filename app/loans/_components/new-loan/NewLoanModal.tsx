@@ -21,6 +21,7 @@ import { ChequesStep, LoanChequeRow } from './steps/ChequesStep';
 import { ReviewStep } from './steps/ReviewStep';
 import { RepaymentFrequency } from '@/lib/types';
 import { parseDateString, toIsoDate } from '@/components/ui/DatePicker';
+import { prefetchDropdownOptions } from '@/components/ui/DatabaseSelect';
 import {
   allocateExactRupeesByWeights,
   computeTargetCompanyAmounts,
@@ -33,7 +34,7 @@ interface NewLoanModalProps {
 }
 
 export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) => {
-  const { customers, companies, createLoanBorrower, createLoan, createCheque, showToast } = useApp();
+  const { customers, companies, createLoanBorrower, createLoan, showToast } = useApp();
 
   const [currentStep, setCurrentStep] = useState<number>(1);
   const [isCreatingBorrower, setIsCreatingBorrower] = useState(false);
@@ -99,6 +100,7 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
   // wizard back to Step 1.
   useEffect(() => {
     if (isOpen) {
+      void prefetchDropdownOptions('PAYMENT_THROUGH');
       setCurrentStep(1);
       setIsCreatingBorrower(false);
       setIsSaving(false);
@@ -790,45 +792,6 @@ export const NewLoanModal: React.FC<NewLoanModalProps> = ({ isOpen, onClose }) =
       });
 
       if (result) {
-        const customerName =
-          customers.find((customer) => customer.id === selectedCustomerId)?.name ||
-          newCustomerName.trim() ||
-          customerSearch.trim();
-
-        const chequesToCreate: { chequeNumber: string; depositDate: string; amount: number }[] = [];
-
-        for (const row of chequesToSave) {
-          if (row.chequeNumber.trim() && row.depositDate && row.amount > 0) {
-            chequesToCreate.push({
-              chequeNumber: row.chequeNumber.trim(),
-              depositDate: row.depositDate,
-              amount: row.amount,
-            });
-          }
-        }
-
-        if (
-          chequeNumber.trim() &&
-          depositDate &&
-          !chequesToCreate.some((c) => c.chequeNumber.toLowerCase() === chequeNumber.trim().toLowerCase())
-        ) {
-          chequesToCreate.push({
-            chequeNumber: chequeNumber.trim(),
-            depositDate,
-            amount: formattedInstallments[0]?.amountDue || totalAmount,
-          });
-        }
-
-        for (const chq of chequesToCreate) {
-          await createCheque({
-            chequeNumber: chq.chequeNumber,
-            customerId: selectedCustomerId || undefined,
-            customerName,
-            amount: chq.amount,
-            depositDate: chq.depositDate,
-          });
-        }
-
         onClose();
       }
     } finally {

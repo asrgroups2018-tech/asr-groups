@@ -4,6 +4,8 @@ import { authorizeRouteRequest } from '@/lib/server/authorization';
 import { getChequeById } from '@/lib/server/cheques';
 import { queueMutationForApproval } from '@/lib/server/approvalWorkflow';
 
+export const dynamic = 'force-dynamic';
+
 export async function POST(
   request: NextRequest,
   context: { params: Promise<{ id: string }> }
@@ -13,10 +15,18 @@ export async function POST(
   try {
     const { id } = await context.params;
     let depositedAt: string | undefined;
+    let confirmedAmount: number | undefined;
+    let followUpDate: string | undefined;
 
     try {
       const body = await request.json();
       depositedAt = body?.depositedAt;
+      if (body?.confirmedAmount !== undefined && body?.confirmedAmount !== null) {
+        confirmedAmount = Number(body.confirmedAmount);
+      }
+      if (typeof body?.followUpDate === 'string' && body.followUpDate.trim()) {
+        followUpDate = body.followUpDate.trim();
+      }
     } catch {
       // Body is optional
     }
@@ -28,24 +38,33 @@ export async function POST(
     const queued = await queueMutationForApproval({
       actor: auth.user,
       changeType: 'Cheque Deposit',
-      title: `Deposit cheque: ${existing.chequeNumber}`,
+      title: `Deposit cheque: #${existing.chequeNumber} (${existing.loanCodeNo || existing.loanId || existing.customerName})`,
       entityType: 'cheque',
       entityId: id,
-      amount: existing.amount,
+      amount: confirmedAmount !== undefined && confirmedAmount > 0 ? confirmedAmount : existing.amount,
       beforePayload: existing,
-      proposedPayload: { chequeId: id, depositedAt },
+      proposedPayload: { chequeId: id, depositedAt, confirmedAmount, followUpDate },
     });
     if (queued) return queued;
 
-    const updated = await markChequeDeposited(id, depositedAt, auth.user);
+    const updated = await markChequeDeposited(id, depositedAt, auth.user, confirmedAmount, followUpDate);
     if (!updated) {
       return NextResponse.json({ success: false, error: 'Cheque not found or update failed' }, { status: 404 });
     }
 
     return NextResponse.json({ success: true, data: updated });
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error('Error marking cheque deposited:', err);
-    return NextResponse.json({ success: false, error: err.message }, { status: 500 });
+    const msg = err instanceof Error ? err.message : String(err || 'Could not deposit cheque');
+    const isValidation =
+      msg.includes('mismatch') ||
+      msg.includes('already deposited') ||
+      msg.includes('missing') ||
+      msg.includes('pending amount') ||
+      msg.includes('exceeds') ||
+      msg.includes('Follow-up') ||
+      msg.includes('greater than');
+    return NextResponse.json({ success: false, error: msg }, { status: isValidation ? 400 : 500 });
   }
 }
 

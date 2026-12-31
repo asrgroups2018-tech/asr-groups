@@ -96,6 +96,7 @@ export const db = {
   getChequeById: chequeOps.getChequeById,
   createCheque: chequeOps.createCheque,
   markChequeDeposited: chequeOps.markChequeDeposited,
+  updateChequeDetails: chequeOps.updateChequeDetails,
   deleteCheque: chequeOps.deleteCheque,
   getChequeStats: chequeOps.getChequeStats,
 

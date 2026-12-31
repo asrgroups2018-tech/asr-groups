@@ -1,20 +1,34 @@
+/* Scoped Cheques Register styles — Light & Dark theme aware */
+
 .chequesPage {
   min-width: 0;
   animation: chequesFadeIn 220ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 @keyframes chequesFadeIn {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
+/* ── Top Header Banner ── */
 .chequesHeader {
   position: relative;
   overflow: hidden;
-  background: linear-gradient(135deg, rgba(112, 26, 53, 0.065), var(--surface) 48%, rgba(197, 160, 89, 0.075));
+  background: linear-gradient(
+    135deg,
+    rgba(112, 26, 53, 0.065),
+    var(--surface) 48%,
+    rgba(197, 160, 89, 0.075)
+  );
   border: 1px solid color-mix(in srgb, var(--gold-primary) 26%, var(--border));
   box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06), 0 0 18px rgba(197, 160, 89, 0.06);
-  transition: box-shadow 180ms ease, border-color 180ms ease;
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 200ms ease, border-color 180ms ease;
 }
 
 .chequesHeader::before {
@@ -50,35 +64,120 @@
   box-shadow: 0 4px 14px rgba(112, 26, 53, 0.28), 0 0 14px rgba(197, 160, 89, 0.2);
 }
 
-.actionBtnPrimary {
-  background: linear-gradient(135deg, #d8b36a, #f2d79b 50%, #c5a059);
-  border: 1px solid rgba(197, 160, 89, 0.7);
-  color: #1a0a13;
-  box-shadow: 0 3px 12px rgba(197, 160, 89, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.55);
-  transition: filter 150ms ease, box-shadow 160ms ease, transform 100ms ease;
+.headerTitle {
+  color: var(--foreground);
 }
 
-.actionBtnPrimary:hover {
-  filter: brightness(1.06);
-  box-shadow: 0 6px 20px rgba(197, 160, 89, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+.headerSub {
+  color: var(--text-muted);
 }
 
-.actionBtnPrimary:active { transform: scale(0.97); }
+.exportExcelBtn,
+.exportPdfBtn {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  color: var(--foreground);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+  transition:
+    transform 130ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 170ms ease-out,
+    border-color 150ms ease-out,
+    background 150ms ease-out;
+}
 
+.exportExcelBtn {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.09) 0%, var(--surface) 72%);
+  border-color: rgba(16, 185, 129, 0.32);
+}
+
+.exportExcelBtn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  border-color: rgba(16, 185, 129, 0.68);
+  box-shadow:
+    0 6px 18px rgba(16, 185, 129, 0.18),
+    0 0 14px rgba(52, 211, 153, 0.22);
+}
+
+.exportPdfBtn {
+  background: linear-gradient(135deg, rgba(190, 18, 60, 0.08) 0%, var(--surface) 62%, rgba(197, 160, 89, 0.12) 100%);
+  border-color: rgba(197, 160, 89, 0.42);
+}
+
+.exportPdfBtn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  border-color: rgba(197, 160, 89, 0.8);
+  box-shadow:
+    0 6px 18px rgba(112, 26, 53, 0.16),
+    0 0 14px rgba(197, 160, 89, 0.24);
+}
+
+.exportExcelBtn:active:not(:disabled),
+.exportPdfBtn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+:global(html[data-theme='dark']) .exportExcelBtn {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.16) 0%, #15171d 76%);
+  border-color: rgba(52, 211, 153, 0.34);
+  color: #f8fafc;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+}
+
+:global(html[data-theme='dark']) .exportExcelBtn:hover:not(:disabled) {
+  border-color: rgba(110, 231, 183, 0.72);
+  box-shadow:
+    0 6px 20px rgba(16, 185, 129, 0.26),
+    0 0 16px rgba(52, 211, 153, 0.26);
+}
+
+:global(html[data-theme='dark']) .exportPdfBtn {
+  background: linear-gradient(135deg, rgba(190, 18, 60, 0.22) 0%, #19111b 60%, rgba(197, 160, 89, 0.16) 100%);
+  border-color: rgba(238, 216, 161, 0.34);
+  color: #f8fafc;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+}
+
+:global(html[data-theme='dark']) .exportPdfBtn:hover:not(:disabled) {
+  border-color: rgba(238, 216, 161, 0.72);
+  box-shadow:
+    0 6px 20px rgba(190, 18, 60, 0.24),
+    0 0 16px rgba(238, 216, 161, 0.24);
+}
+
+.exportBtn {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--foreground);
+  transition: background-color 140ms ease, border-color 140ms ease, transform 100ms ease, box-shadow 140ms ease;
+}
+
+.exportBtn:hover {
+  border-color: color-mix(in srgb, var(--gold-primary) 60%, var(--border));
+  background: color-mix(in srgb, var(--gold-primary) 10%, var(--surface));
+  box-shadow: 0 4px 12px rgba(197, 160, 89, 0.16);
+}
+
+.exportBtn:active {
+  transform: scale(0.97);
+}
+
+/* ── 4 KPI Cards (Matches Customers, Companies & Loans Design) ── */
 .kpiCard {
   position: relative;
   overflow: hidden;
-  display: flex;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
   min-width: 0;
-  min-height: 132px;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 1rem 1.125rem;
+  gap: 0.42rem;
+  padding: 0.72rem 0.9rem;
   border: 1px solid var(--border);
-  border-radius: 1rem;
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.045);
-  transition: transform 170ms ease, box-shadow 170ms ease, border-color 150ms ease;
+  border-radius: 0.9rem;
+  box-shadow: 0 2px 6px rgb(15 23 42 / 5%);
+  transition:
+    transform 170ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 170ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 150ms ease-out;
 }
 
 .kpiCard::before {
@@ -87,8 +186,8 @@
   top: 0;
   left: 0;
   right: 0;
-  height: 3px;
-  transition: filter 180ms ease, height 180ms ease;
+  height: 2.5px;
+  transition: filter 180ms ease-out;
 }
 
 .kpiCard::after {
@@ -96,48 +195,95 @@
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  background: radial-gradient(circle at 84% 16%, var(--kpi-glow, rgba(197, 160, 89, 0.2)), transparent 62%);
+  background: radial-gradient(circle at 82% 18%, var(--kpi-glow, rgba(197, 160, 89, 0.2)), transparent 62%);
   opacity: 0;
   pointer-events: none;
   transition: opacity 220ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 @media (hover: hover) {
-  .kpiCard:hover { transform: translateY(-3px); }
-  .kpiCard:hover::before { filter: brightness(1.22); height: 3.5px; }
-  .kpiCard:hover::after { opacity: 1; }
-}
-
-.kpiMaroon { --kpi-glow: rgba(197, 160, 89, 0.24); background: linear-gradient(135deg, rgba(112, 26, 53, 0.07), var(--surface) 75%); border-color: rgba(112, 26, 53, 0.22); box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05); }
-.kpiMaroon::before { background: linear-gradient(90deg, #701a35, #c5a059); }
-.kpiMaroon:hover { border-color: rgba(197, 160, 89, 0.65); box-shadow: 0 10px 26px rgba(112, 26, 53, 0.2), 0 0 18px rgba(197, 160, 89, 0.24), inset 0 1px 0 rgba(238, 216, 161, 0.35); }
-.kpiAmber { --kpi-glow: rgba(251, 191, 36, 0.25); background: linear-gradient(135deg, rgba(245, 158, 11, 0.09), var(--surface) 75%); border-color: rgba(245, 158, 11, 0.28); box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05); }
-.kpiAmber::before { background: linear-gradient(90deg, #d97706, #fbbf24); }
-.kpiAmber:hover { border-color: rgba(245, 158, 11, 0.68); box-shadow: 0 10px 26px rgba(217, 119, 6, 0.2), 0 0 18px rgba(251, 191, 36, 0.26), inset 0 1px 0 rgba(253, 230, 138, 0.45); }
-.kpiEmerald { --kpi-glow: rgba(52, 211, 153, 0.24); background: linear-gradient(135deg, rgba(16, 185, 129, 0.08), var(--surface) 75%); border-color: rgba(16, 185, 129, 0.25); box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05); }
-.kpiEmerald::before { background: linear-gradient(90deg, #059669, #34d399); }
-.kpiEmerald:hover { border-color: rgba(16, 185, 129, 0.65); box-shadow: 0 10px 26px rgba(5, 150, 105, 0.2), 0 0 18px rgba(52, 211, 153, 0.26), inset 0 1px 0 rgba(167, 243, 208, 0.45); }
-.kpiPurple { --kpi-glow: rgba(167, 139, 250, 0.25); background: linear-gradient(135deg, rgba(147, 51, 234, 0.08), var(--surface) 75%); border-color: rgba(147, 51, 234, 0.24); box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05); }
-.kpiPurple::before { background: linear-gradient(90deg, #9333ea, #c084fc); }
-.kpiPurple:hover { border-color: rgba(139, 92, 246, 0.68); box-shadow: 0 10px 26px rgba(109, 40, 217, 0.2), 0 0 18px rgba(167, 139, 250, 0.26), inset 0 1px 0 rgba(221, 214, 254, 0.45); }
-
-.chequesSurface {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06);
-  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 200ms ease, border-color 180ms ease, outline-color 180ms ease;
-}
-
-@media (hover: hover) {
-  .chequesSurface:hover {
-    transform: translateY(-2px) scale(1.003);
-    border-color: rgba(197, 160, 89, 0.62);
-    box-shadow: 0 12px 28px rgba(112, 26, 53, 0.12), 0 0 20px rgba(197, 160, 89, 0.18);
+  .kpiCard:hover {
+    transform: translateY(-3px);
+  }
+  .kpiCard:hover::before {
+    filter: brightness(1.22);
+  }
+  .kpiCard:hover::after {
+    opacity: 1;
   }
 }
 
+.kpiFooter {
+  padding-top: 0.35rem;
+  border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+}
+
+.kpiMaroon {
+  --kpi-glow: rgba(197, 160, 89, 0.24);
+  background: linear-gradient(135deg, rgba(112, 26, 53, 0.07), var(--surface) 75%);
+  border-color: rgba(112, 26, 53, 0.22);
+}
+.kpiMaroon::before {
+  background: linear-gradient(90deg, #701a35, #c5a059);
+}
+.kpiMaroon:hover {
+  border-color: rgba(197, 160, 89, 0.65);
+  box-shadow: 0 10px 26px rgba(112, 26, 53, 0.2), 0 0 18px rgba(197, 160, 89, 0.24);
+}
+
+.kpiAmber {
+  --kpi-glow: rgba(251, 191, 36, 0.25);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.09), var(--surface) 75%);
+  border-color: rgba(245, 158, 11, 0.28);
+}
+.kpiAmber::before {
+  background: linear-gradient(90deg, #d97706, #fbbf24);
+}
+.kpiAmber:hover {
+  border-color: rgba(245, 158, 11, 0.68);
+  box-shadow: 0 10px 26px rgba(217, 119, 6, 0.2), 0 0 18px rgba(251, 191, 36, 0.26);
+}
+
+.kpiEmerald {
+  --kpi-glow: rgba(52, 211, 153, 0.24);
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.08), var(--surface) 75%);
+  border-color: rgba(16, 185, 129, 0.25);
+}
+.kpiEmerald::before {
+  background: linear-gradient(90deg, #059669, #34d399);
+}
+.kpiEmerald:hover {
+  border-color: rgba(16, 185, 129, 0.65);
+  box-shadow: 0 10px 26px rgba(5, 150, 105, 0.2), 0 0 18px rgba(52, 211, 153, 0.26);
+}
+
+.kpiPurple {
+  --kpi-glow: rgba(167, 139, 250, 0.25);
+  background: linear-gradient(135deg, rgba(147, 51, 234, 0.08), var(--surface) 75%);
+  border-color: rgba(147, 51, 234, 0.24);
+}
+.kpiPurple::before {
+  background: linear-gradient(90deg, #9333ea, #c084fc);
+}
+.kpiPurple:hover {
+  border-color: rgba(139, 92, 246, 0.68);
+  box-shadow: 0 10px 26px rgba(109, 40, 217, 0.2), 0 0 18px rgba(167, 139, 250, 0.26);
+}
+
+/* ── Main Table Card ── */
+.chequesSurface {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
+  transition: border-color 180ms ease, box-shadow 200ms ease;
+}
+
+.chequesSurface:hover {
+  border-color: color-mix(in srgb, var(--gold-primary) 42%, var(--border));
+}
+
 .filterBar {
-  background: color-mix(in srgb, var(--surface-subtle) 72%, var(--surface));
+  background: color-mix(in srgb, var(--surface-subtle) 62%, var(--surface));
   border-bottom: 1px solid var(--border);
 }
 
@@ -145,7 +291,7 @@
   gap: 0.2rem;
   padding: 0.25rem;
   border: 1px solid var(--border);
-  border-radius: 0.9rem;
+  border-radius: 0.85rem;
   background: var(--surface);
 }
 
@@ -156,22 +302,555 @@
   transition: color 140ms ease, background 140ms ease, box-shadow 140ms ease;
 }
 
-.filterPill:hover { color: var(--foreground); background: var(--surface-subtle); }
-.filterPillActive { color: #fff; background: #701a35; box-shadow: 0 2px 6px rgba(112, 26, 53, 0.2); }
-.filterPillActive:hover { color: #fff; background: #852040; }
-.filterCount { background: var(--surface-muted); color: var(--text-muted); }
+.filterPill:hover {
+  color: var(--foreground);
+  background: var(--surface-subtle);
+}
 
-.tableWrap { overflow: hidden; }
-.tableWrap :global(table) { width: 100%; min-width: 1080px; table-layout: fixed; }
-.tableWrap :global(.card-float) { border: 0; border-radius: 0; box-shadow: none; background: transparent; }
-.tableWrap :global(.card-float > div:first-child) { background: var(--surface); border-color: var(--border); }
-.tableWrap :global(thead tr) { background: var(--surface-subtle); border-color: var(--border); }
-.tableWrap :global(tbody) { border-color: var(--border); }
-.tableWrap :global(tbody tr) { border-color: var(--border); }
-.tableWrap :global(tbody tr:hover) { background: color-mix(in srgb, var(--surface-subtle) 72%, var(--surface)); }
-.tableWrap :global(tfoot tr) { background: color-mix(in srgb, var(--surface-subtle) 72%, var(--surface)); }
-.tableWrap :global(.card-float > div:last-child) { background: var(--surface); border-color: var(--border); }
+.filterPillActive {
+  color: #fff;
+  background: #701a35;
+  box-shadow: 0 2px 6px rgba(112, 26, 53, 0.24);
+}
 
+.filterPillActive:hover {
+  color: #fff;
+  background: #852040;
+}
+
+.filterCount {
+  background: var(--surface-muted);
+  color: var(--text-muted);
+}
+
+.searchInput {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--foreground);
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.searchInput:focus {
+  outline: none;
+  border-color: var(--gold-primary);
+  box-shadow: 0 0 0 3px rgba(197, 160, 89, 0.16);
+}
+
+.searchInput::placeholder {
+  color: var(--text-muted);
+  opacity: 0.85;
+}
+
+/* ── Bulk Selection Bar & Unified Excel Box-Grid Table (Matches Loans, Customers & Companies) ── */
+.bulkSelectionBar {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  padding: 0.55rem 0.75rem;
+  border-radius: 0.9rem;
+  border: 1px solid rgba(197, 160, 89, 0.48);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--gold-primary) 12%, var(--surface)) 0%,
+    var(--surface) 100%
+  );
+  box-shadow: 0 4px 16px rgb(15 23 42 / 7%);
+}
+
+.bulkSelectionBar::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, #c5a059, #be123c);
+}
+
+:global(html[data-theme='dark']) .bulkSelectionBar {
+  border-color: rgba(238, 216, 161, 0.3);
+  background: linear-gradient(90deg, rgba(197, 160, 89, 0.14) 0%, #15101b 100%);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 35%);
+}
+
+.selectedCountPill {
+  background: rgba(197, 160, 89, 0.18);
+  border: 1px solid rgba(197, 160, 89, 0.45);
+  color: #701a35;
+}
+
+:global(html[data-theme='dark']) .selectedCountPill {
+  background: rgba(197, 160, 89, 0.2);
+  border-color: rgba(238, 216, 161, 0.4);
+  color: #eed8a1;
+}
+
+.boxGridContainer {
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 1rem;
+  box-shadow: 0 4px 18px rgb(15 23 42 / 5%);
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+}
+
+:global(html[data-theme='dark']) .boxGridContainer {
+  border-color: rgba(238, 216, 161, 0.22);
+  box-shadow: 0 8px 26px rgb(0 0 0 / 32%);
+}
+
+.excelTable {
+  width: 100%;
+  min-width: 960px;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+@media (min-width: 1200px) {
+  .excelTable {
+    min-width: 0;
+    table-layout: fixed;
+  }
+}
+
+.excelHeaderRow {
+  background: linear-gradient(180deg, #faf7f1 0%, #f3ece0 100%);
+  color: #4b1d30;
+}
+
+:global(html[data-theme='dark']) .excelHeaderRow {
+  background: linear-gradient(180deg, rgba(112, 26, 53, 0.34) 0%, rgba(30, 18, 27, 0.96) 100%);
+  color: #eed8a1;
+}
+
+.excelTh {
+  padding: 0.48rem 0.5rem;
+  font-weight: 800;
+  border-bottom: 1px solid var(--border-strong);
+  border-right: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
+  white-space: nowrap;
+}
+
+@media (min-width: 640px) {
+  .excelTh {
+    padding: 0.58rem 0.6rem;
+  }
+}
+
+.excelTh:last-child {
+  border-right: none;
+}
+
+.excelThSortable {
+  transition: background-color 140ms ease-out, color 140ms ease-out;
+}
+
+.excelThSortable:hover {
+  background: rgba(197, 160, 89, 0.14);
+}
+
+.excelThActive {
+  color: #701a35;
+  box-shadow: inset 0 -2px 0 #701a35;
+}
+
+:global(html[data-theme='dark']) .excelTh {
+  border-bottom-color: rgba(238, 216, 161, 0.24);
+  border-right-color: rgba(255, 255, 255, 0.08);
+}
+
+:global(html[data-theme='dark']) .excelThActive {
+  color: #eed8a1;
+  box-shadow: inset 0 -2px 0 #eed8a1;
+}
+
+.excelRow {
+  background: var(--surface);
+  transition: background-color 140ms ease-out;
+}
+
+.excelRow:hover {
+  background: color-mix(in srgb, var(--gold-primary) 7%, var(--surface));
+}
+
+:global(html[data-theme='dark']) .excelRow:hover {
+  background: rgba(238, 216, 161, 0.045);
+}
+
+.excelRowSelected {
+  background: color-mix(in srgb, var(--gold-primary) 10%, var(--surface)) !important;
+}
+
+:global(html[data-theme='dark']) .excelRowSelected {
+  background: rgba(197, 160, 89, 0.11) !important;
+}
+
+.excelRowFirstTd {
+  position: relative;
+}
+
+.excelRowFirstTd::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: transparent;
+  transition: background-color 140ms ease-out;
+}
+
+.excelRow:hover .excelRowFirstTd::before,
+.excelRowSelected .excelRowFirstTd::before {
+  background: var(--gold-primary);
+}
+
+.excelTd {
+  padding: 0.5rem 0.6rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
+  border-right: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  vertical-align: middle;
+}
+
+.excelTd:last-child {
+  border-right: none;
+}
+
+:global(html[data-theme='dark']) .excelTd {
+  border-bottom-color: rgba(255, 255, 255, 0.07);
+  border-right-color: rgba(255, 255, 255, 0.07);
+}
+
+.excelCheckboxTh,
+.excelCheckboxTd {
+  width: 40px;
+  text-align: center;
+  padding-left: 0.45rem !important;
+  padding-right: 0.45rem !important;
+}
+
+.excelCheckbox {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-grid;
+  place-content: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 5px;
+  border: 1.5px solid color-mix(in srgb, var(--border-strong) 85%, #94a3b8);
+  background: var(--surface);
+  cursor: pointer;
+  vertical-align: middle;
+  transition: background-color 140ms ease-out, border-color 140ms ease-out, box-shadow 140ms ease-out;
+}
+
+.excelCheckbox::after {
+  content: '';
+  width: 9px;
+  height: 5px;
+  border-left: 2px solid #ffffff;
+  border-bottom: 2px solid #ffffff;
+  transform: rotate(-45deg) scale(0);
+  margin-top: -2px;
+  transition: transform 110ms ease-out;
+}
+
+.excelCheckbox:checked {
+  background: linear-gradient(135deg, #701a35 0%, #521126 100%);
+  border-color: #c5a059;
+}
+
+.excelCheckbox:checked::after {
+  transform: rotate(-45deg) scale(1);
+}
+
+.excelCheckbox:indeterminate {
+  background: linear-gradient(135deg, #701a35 0%, #521126 100%);
+  border-color: #c5a059;
+}
+
+.excelCheckbox:indeterminate::after {
+  width: 8px;
+  height: 2px;
+  border: none;
+  background: #ffffff;
+  transform: scale(1);
+  margin-top: 0;
+}
+
+:global(html[data-theme='dark']) .excelCheckbox {
+  border-color: rgba(238, 216, 161, 0.38);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+:global(html[data-theme='dark']) .excelCheckbox:checked,
+:global(html[data-theme='dark']) .excelCheckbox:indeterminate {
+  background: linear-gradient(135deg, #c5a059 0%, #9b7a38 100%);
+  border-color: #eed8a1;
+}
+
+:global(html[data-theme='dark']) .excelCheckbox:checked::after {
+  border-left-color: #160c14;
+  border-bottom-color: #160c14;
+}
+
+:global(html[data-theme='dark']) .excelCheckbox:indeterminate::after {
+  background: #160c14;
+}
+
+.excelFooterRow {
+  background: linear-gradient(180deg, #faf7f1 0%, #f3ece0 100%);
+  border-top: 1px solid var(--border-strong);
+  color: #701a35;
+}
+
+:global(html[data-theme='dark']) .excelFooterRow {
+  background: linear-gradient(180deg, rgba(112, 26, 53, 0.25) 0%, rgba(26, 16, 24, 0.96) 100%);
+  color: #eed8a1;
+}
+
+.tableFooterMeta {
+  background: var(--surface-muted);
+  border-top: 1px solid var(--border);
+}
+
+:global(html[data-theme='dark']) .tableFooterMeta {
+  background: rgba(255, 255, 255, 0.025);
+  border-top-color: rgba(238, 216, 161, 0.14);
+}
+
+.chqBadge {
+  background: color-mix(in srgb, #701a35 12%, var(--surface-muted));
+  border: 1px solid color-mix(in srgb, #701a35 28%, var(--border));
+  color: #701a35;
+}
+
+.codePill {
+  background: color-mix(in srgb, var(--gold-primary) 14%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--gold-primary) 32%, var(--border));
+  color: #8f6315;
+}
+
+.depositBtn {
+  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 2px 8px rgba(16, 185, 129, 0.28);
+  transition: filter 130ms ease, transform 90ms ease, box-shadow 130ms ease;
+}
+
+.depositBtn:hover {
+  filter: brightness(1.07);
+  box-shadow: 0 4px 14px rgba(16, 185, 129, 0.36);
+}
+
+.depositBtn:active {
+  transform: scale(0.97);
+}
+
+.depositedBadge {
+  background: rgba(16, 185, 129, 0.1);
+  border: 1px solid rgba(16, 185, 129, 0.3);
+  color: #047857;
+}
+
+.deleteBtn {
+  color: var(--text-muted);
+  transition: color 130ms ease, background-color 130ms ease;
+}
+
+.deleteBtn:hover {
+  color: #e11d48;
+  background: rgba(225, 29, 72, 0.1);
+}
+
+.rowActionBtn {
+  width: 1.65rem;
+  height: 1.65rem;
+  border-radius: 0.45rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+  transition: background-color 140ms ease-out, border-color 140ms ease-out, color 140ms ease-out, transform 90ms ease-out, box-shadow 140ms ease-out;
+}
+
+.rowActionBtn:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 3px 8px rgba(197, 160, 89, 0.18);
+}
+
+.rowActionBtn:active {
+  transform: scale(0.94);
+}
+
+.rowActionEdit {
+  color: #701a35;
+}
+.rowActionEdit:hover {
+  background: rgba(112, 26, 53, 0.1);
+  border-color: rgba(112, 26, 53, 0.38);
+}
+
+:global(html[data-theme='dark']) .rowActionEdit {
+  color: #eed8a1;
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(238, 216, 161, 0.24);
+}
+:global(html[data-theme='dark']) .rowActionEdit:hover {
+  background: rgba(197, 160, 89, 0.16);
+  border-color: rgba(238, 216, 161, 0.52);
+}
+
+/* ── Nested Loan Cheque Accordion Sub-Table (Matches Loans Expand Drawer) ── */
+.subScheduleDrawer {
+  background: color-mix(in srgb, var(--surface-muted) 80%, var(--background));
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+:global(html[data-theme='dark']) .subScheduleDrawer {
+  background: rgba(11, 15, 22, 0.62);
+  border-top-color: rgba(255, 255, 255, 0.1);
+  border-bottom-color: rgba(255, 255, 255, 0.085);
+}
+
+.subScheduleCard {
+  border: 1.5px solid var(--border-strong);
+  border-radius: 0.75rem;
+  overflow-x: auto;
+  background: var(--surface);
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.05);
+}
+
+:global(html[data-theme='dark']) .subScheduleCard {
+  background: #10151f;
+  border-color: rgba(238, 216, 161, 0.22);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35);
+}
+
+.subScheduleTable {
+  width: 100%;
+  min-width: 820px;
+  border-collapse: separate;
+  border-spacing: 0;
+  text-align: left;
+  font-size: 0.75rem;
+}
+
+.subScheduleHeadRow {
+  background: var(--surface-muted);
+}
+
+:global(html[data-theme='dark']) .subScheduleHeadRow {
+  background: linear-gradient(180deg, #1d1524 0%, #151a27 100%);
+}
+
+.subScheduleTh {
+  padding: 0.44rem 0.55rem;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.62rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--foreground);
+  border-bottom: 1.5px solid var(--border-strong);
+  border-right: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.subScheduleTh:last-child {
+  border-right: none;
+}
+
+:global(html[data-theme='dark']) .subScheduleTh {
+  color: #eed8a1;
+  border-bottom-color: rgba(238, 216, 161, 0.2);
+  border-right-color: rgba(255, 255, 255, 0.07);
+}
+
+.subScheduleRow {
+  transition: background-color 130ms ease-out;
+}
+
+.subScheduleRow:hover {
+  background: color-mix(in srgb, var(--gold-primary) 7%, var(--surface));
+}
+
+:global(html[data-theme='dark']) .subScheduleRow:hover {
+  background: rgba(238, 216, 161, 0.045);
+}
+
+.subScheduleRowPaid {
+  background: color-mix(in srgb, #10b981 5%, var(--surface));
+}
+
+.subScheduleTd {
+  padding: 0.42rem 0.55rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  border-right: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  vertical-align: middle;
+}
+
+.subScheduleTd:last-child {
+  border-right: none;
+}
+
+.subScheduleTable tbody tr:last-child .subScheduleTd {
+  border-bottom: none;
+}
+
+:global(html[data-theme='dark']) .subScheduleTd {
+  border-bottom-color: rgba(255, 255, 255, 0.075);
+  border-right-color: rgba(255, 255, 255, 0.065);
+}
+
+.splitAmountChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.2rem 0.45rem;
+  border-radius: 0.45rem;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 80%, transparent);
+  background: var(--surface-muted);
+  font-size: 0.65rem;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+:global(html[data-theme='dark']) .splitAmountChip {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.splitCodeTag {
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  color: var(--maroon-primary);
+  padding-right: 0.35rem;
+  border-right: 1px solid color-mix(in srgb, var(--border-strong) 75%, transparent);
+}
+
+:global(html[data-theme='dark']) .splitCodeTag {
+  color: #eed8a1;
+  border-right-color: rgba(255, 255, 255, 0.14);
+}
+
+.splitAmountValue {
+  font-size: 0.65rem;
+  font-weight: 700;
+  color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Dark Mode Tokens ── */
 :global(html[data-theme='dark']) .chequesHeader {
   background: linear-gradient(135deg, rgba(112, 26, 53, 0.24), #141824 52%, rgba(197, 160, 89, 0.12));
   border-color: rgba(238, 216, 161, 0.24);
@@ -185,17 +864,61 @@
   }
 }
 
-:global(html[data-theme='dark']) .kpiMaroon { background: linear-gradient(135deg, rgba(112, 26, 53, 0.25), var(--surface) 78%); border-color: rgba(190, 90, 120, 0.34); }
-:global(html[data-theme='dark']) .kpiAmber { background: linear-gradient(135deg, rgba(180, 100, 10, 0.2), var(--surface) 78%); border-color: rgba(245, 158, 11, 0.3); }
-:global(html[data-theme='dark']) .kpiEmerald { background: linear-gradient(135deg, rgba(5, 150, 105, 0.18), var(--surface) 78%); border-color: rgba(16, 185, 129, 0.28); }
-:global(html[data-theme='dark']) .kpiPurple { background: linear-gradient(135deg, rgba(126, 34, 206, 0.2), var(--surface) 78%); border-color: rgba(168, 85, 247, 0.3); }
+:global(html[data-theme='dark']) .kpiMaroon {
+  background: linear-gradient(135deg, rgba(112, 26, 53, 0.25), var(--surface) 78%);
+  border-color: rgba(190, 90, 120, 0.34);
+}
+:global(html[data-theme='dark']) .kpiAmber {
+  background: linear-gradient(135deg, rgba(180, 100, 10, 0.2), var(--surface) 78%);
+  border-color: rgba(245, 158, 11, 0.3);
+}
+:global(html[data-theme='dark']) .kpiEmerald {
+  background: linear-gradient(135deg, rgba(5, 150, 105, 0.18), var(--surface) 78%);
+  border-color: rgba(16, 185, 129, 0.28);
+}
+:global(html[data-theme='dark']) .kpiPurple {
+  background: linear-gradient(135deg, rgba(126, 34, 206, 0.2), var(--surface) 78%);
+  border-color: rgba(168, 85, 247, 0.3);
+}
+
+:global(html[data-theme='dark']) .chqBadge {
+  background: rgba(197, 160, 89, 0.12);
+  border-color: rgba(197, 160, 89, 0.3);
+  color: #eed8a1;
+}
+
+:global(html[data-theme='dark']) .codePill {
+  background: rgba(197, 160, 89, 0.14);
+  border-color: rgba(238, 216, 161, 0.32);
+  color: #eed8a1;
+}
+
+:global(html[data-theme='dark']) .depositedBadge {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(52, 211, 153, 0.32);
+  color: #6ee7b7;
+}
+
+:global(html[data-theme='dark']) .deleteBtn:hover {
+  color: #fda4af;
+  background: rgba(244, 63, 94, 0.16);
+}
 
 @media (max-width: 639px) {
-  .kpiCard { min-height: 118px; padding: 0.875rem 1rem; }
-  .tableWrap :global(.card-float > div:first-child) { padding: 0.875rem; }
-  .tableWrap :global(.card-float > div:first-child > div:last-child) { width: 100%; }
+  .kpiCard {
+    min-height: 104px;
+    padding: 0.8rem 0.95rem;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .chequesPage, .chequesHeader, .chequesSurface, .actionBtnPrimary, .kpiCard, .filterPill { animation: none; transition: none; }
+  .chequesPage,
+  .chequesHeader,
+  .chequesSurface,
+  .kpiCard,
+  .filterPill,
+  .depositBtn {
+    animation: none;
+    transition: none;
+  }
 }

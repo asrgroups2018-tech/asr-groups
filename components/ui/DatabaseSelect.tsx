@@ -15,6 +15,36 @@ interface DatabaseSelectProps {
   compact?: boolean;
 }
 
+const optionsCache = new Map<string, DropdownOption[]>();
+const inFlightLoads = new Map<string, Promise<DropdownOption[]>>();
+
+export async function prefetchDropdownOptions(optionType: string, force = false): Promise<DropdownOption[]> {
+  const key = optionType.trim().toUpperCase();
+  if (!key) return [];
+  if (!force) {
+    const cached = optionsCache.get(key);
+    if (cached) return cached;
+    const active = inFlightLoads.get(key);
+    if (active) return active;
+  }
+
+  const requestPromise = (async () => {
+    const response = await fetch(`/api/admin/dropdown-options?type=${encodeURIComponent(key)}`, { cache: 'no-store' });
+    const json = await response.json();
+    if (!response.ok || !json.success) {
+      throw new Error(json.error || 'Unable to load options.');
+    }
+    const list: DropdownOption[] = json.data || [];
+    optionsCache.set(key, list);
+    return list;
+  })().finally(() => {
+    inFlightLoads.delete(key);
+  });
+
+  inFlightLoads.set(key, requestPromise);
+  return requestPromise;
+}
+
 export const DatabaseSelect: React.FC<DatabaseSelectProps> = ({
   optionType,
   value,
@@ -24,7 +54,9 @@ export const DatabaseSelect: React.FC<DatabaseSelectProps> = ({
   allowManage = false,
   compact = false,
 }) => {
-  const [options, setOptions] = useState<DropdownOption[]>([]);
+  const cacheKey = optionType.trim().toUpperCase();
+  const [options, setOptions] = useState<DropdownOption[]>(() => optionsCache.get(cacheKey) ?? []);
+  const [isLoading, setIsLoading] = useState<boolean>(() => !optionsCache.has(cacheKey));
   const [isManaging, setIsManaging] = useState(false);
   const [newLabel, setNewLabel] = useState('');
   const [error, setError] = useState('');
@@ -33,20 +65,43 @@ export const DatabaseSelect: React.FC<DatabaseSelectProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const managePanelRef = useRef<HTMLDivElement>(null);
 
-  const load = async () => {
+  const load = async (force = false) => {
+    if (!optionsCache.has(cacheKey)) {
+      setIsLoading(true);
+    }
     try {
-      const response = await fetch(`/api/admin/dropdown-options?type=${encodeURIComponent(optionType)}`, { cache: 'no-store' });
-      const json = await response.json();
-      if (!response.ok || !json.success) throw new Error(json.error || 'Unable to load options.');
-      setOptions(json.data || []);
+      const list = await prefetchDropdownOptions(cacheKey, force);
+      setOptions(list);
+      setError('');
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : 'Unable to load options.');
+    } finally {
+      setIsLoading(false);
     }
   };
 
   useEffect(() => {
-    void load();
-  }, [optionType]);
+    let active = true;
+    const hasCached = optionsCache.has(cacheKey);
+    prefetchDropdownOptions(cacheKey, hasCached)
+      .then((list) => {
+        if (active) {
+          setOptions(list);
+          setError('');
+        }
+      })
+      .catch((loadError) => {
+        if (active) {
+          setError(loadError instanceof Error ? loadError.message : 'Unable to load options.');
+        }
+      })
+      .finally(() => {
+        if (active) setIsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [cacheKey]);
 
   useEffect(() => {
     if (!isManaging) return;
@@ -109,7 +164,7 @@ export const DatabaseSelect: React.FC<DatabaseSelectProps> = ({
         throw new Error(json.error || 'Unable to add option.');
       }
       setNewLabel('');
-      await load();
+      await load(true);
       onChange(json.data.value);
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : 'Unable to add option.');
@@ -126,7 +181,7 @@ export const DatabaseSelect: React.FC<DatabaseSelectProps> = ({
       const json = await response.json();
       if (!response.ok || !json.success) throw new Error(json.error || 'Unable to delete option.');
       if (options.find((option) => option.id === id)?.value === value) onChange('');
-      await load();
+      await load(true);
     } catch (deleteError) {
       setError(deleteError instanceof Error ? deleteError.message : 'Unable to delete option.');
     } finally {
@@ -134,16 +189,27 @@ export const DatabaseSelect: React.FC<DatabaseSelectProps> = ({
     }
   };
 
+  const selectOptions = useMemo(() => {
+    const base = [
+      { value: '', label: placeholder },
+      ...visibleOptions.map((option) => ({ value: option.value, label: option.label })),
+    ];
+    if (isLoading && visibleOptions.length === 0) {
+      base.push({ value: '__loading__', label: 'Loading options...' });
+    }
+    return base;
+  }, [isLoading, placeholder, visibleOptions]);
+
   return (
     <div ref={containerRef} className="relative">
       <div className="flex items-center gap-1.5">
         <CustomSelect
           value={value}
-          options={[
-            { value: '', label: placeholder },
-            ...visibleOptions.map((option) => ({ value: option.value, label: option.label })),
-          ]}
-          onChange={onChange}
+          options={selectOptions}
+          onChange={(nextVal) => {
+            if (nextVal === '__loading__') return;
+            onChange(nextVal);
+          }}
           placeholder={placeholder}
           size={compact ? 'sm' : 'md'}
           className="min-w-0 flex-1"

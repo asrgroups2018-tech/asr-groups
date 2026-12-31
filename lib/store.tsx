@@ -178,7 +178,13 @@ interface AppContextType {
     amount: number;
     depositDate: string;
   }) => Promise<Cheque | null>;
-  markChequeDeposited: (id: string, depositedAt?: string) => Promise<boolean>;
+  markChequeDeposited: (
+    id: string,
+    depositedAt?: string,
+    confirmedAmount?: number,
+    followUpDate?: string
+  ) => Promise<boolean>;
+  updateChequeDetails: (id: string, updates: { chequeNumber?: string; depositDate?: string }) => Promise<Cheque | null>;
   deleteCheque: (id: string) => Promise<boolean>;
 
   // Company Operations
@@ -1260,12 +1266,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const markChequeDeposited = async (id: string, depositedAt?: string): Promise<boolean> => {
+  const markChequeDeposited = async (
+    id: string,
+    depositedAt?: string,
+    confirmedAmount?: number,
+    followUpDate?: string
+  ): Promise<boolean> => {
     try {
       const res = await fetch(`/api/cheques/${encodeURIComponent(id)}/deposit`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ depositedAt }),
+        body: JSON.stringify({ depositedAt, confirmedAmount, followUpDate }),
       });
       const json = await res.json();
       if (json.queued) {
@@ -1278,11 +1289,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return false;
       }
       if (json.success) {
-        showToast('Cheque Deposited', `Cheque marked as Deposited.`, 'success');
+        const isPartialResult = json.data?.status === 'Pending';
+        showToast(
+          isPartialResult ? 'Partial Payment Recorded' : 'Cheque Deposited & Loan Updated',
+          isPartialResult
+            ? 'Partial payment saved with follow-up date in the loan schedule.'
+            : 'Cheque cleared and recorded in the loan schedule.',
+          'success'
+        );
         setCheques((prev) =>
           prev.map((c) => (c.id.toLowerCase() === id.toLowerCase() ? (json.data || c) : c))
         );
-        refreshAll(false);
+        await refreshAll(false);
         return true;
       } else {
         showToast('Action Failed', json.error || 'Could not update cheque', 'error');
@@ -1291,6 +1309,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch (err: any) {
       showToast('Error', err.message || 'Network error', 'error');
       return false;
+    }
+  };
+
+  const updateChequeDetails = async (
+    id: string,
+    updates: { chequeNumber?: string; depositDate?: string }
+  ): Promise<Cheque | null> => {
+    try {
+      const res = await fetch(`/api/cheques/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updates),
+      });
+      const json = await res.json();
+      if (json.queued) {
+        showToast(
+          json.accessRequestSubmitted ? 'Access Request Submitted' : 'Approval Request Submitted',
+          json.message || 'The cheque update will be applied after an authorized approval.',
+          'info',
+        );
+        refreshAll(false);
+        return null;
+      }
+      if (json.success && json.data) {
+        showToast('Cheque Updated & Synced', 'Cheque number and date saved to Loan & Cheques.', 'success');
+        setCheques((prev) =>
+          prev.map((c) => (c.id.toLowerCase() === id.toLowerCase() ? json.data : c))
+        );
+        await refreshAll(false);
+        return json.data;
+      }
+      showToast('Update Failed', json.error || 'Could not update cheque details', 'error');
+      return null;
+    } catch (err: any) {
+      showToast('Error', err.message || 'Network error', 'error');
+      return null;
     }
   };
 
@@ -1308,10 +1362,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return false;
       }
       if (json.success) {
-        showToast('Cheque Removed', 'Cheque record deleted.', 'info');
-        refreshAll(false);
+        showToast('Cheque Removed', 'Cheque details detached from pending loan EMI.', 'info');
+        await refreshAll(false);
         return true;
       }
+      showToast('Action Blocked', json.error || 'Could not remove cheque details', 'warning');
       refreshAll(false);
       return false;
     } catch {
@@ -1913,6 +1968,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       createCheque,
       markChequeDeposited,
+      updateChequeDetails,
       deleteCheque,
 
       createCompany,

@@ -139,7 +139,6 @@ export const LoansListView: React.FC = () => {
     loans,
     setSelectedLoanId,
     deleteLoan,
-    updateLoanInstallment,
     updateLoanOpeningBalance,
     hasModulePermission,
     showToast,
@@ -1550,22 +1549,15 @@ export const LoansListView: React.FC = () => {
                                             {inst.remarks || '—'}
                                           </td>
                                           <td className={`${styles.subScheduleTd} text-center whitespace-nowrap`}>
-                                            {!isPaid ? (
-                                              <button
-                                                type="button"
-                                                onClick={() =>
-                                                  updateLoanInstallment(inst.id, {
-                                                    status: 'Cleared',
-                                                    recdDate: getTodayIsoDate(),
-                                                  })
-                                                }
-                                                className="px-2.5 py-1 bg-emerald-700 hover:bg-emerald-600 text-white rounded-md text-[10px] font-bold shadow-2xs cursor-pointer btn-press"
-                                              >
-                                                Mark Paid
-                                              </button>
-                                            ) : (
-                                              <span className="text-[10px] text-emerald-700 font-bold">Paid</span>
-                                            )}
+                                            <button
+                                              type="button"
+                                              onClick={() => setSelectedEditLoan(loan)}
+                                              className={`${styles.rowActionBtn} ${styles.rowActionEdit} cursor-pointer mx-auto`}
+                                              title={`Edit EMI #${inst.seqNo} in Spreadsheet`}
+                                              aria-label={`Edit EMI #${inst.seqNo} for ${loan.customerName}`}
+                                            >
+                                              <Edit3 className="w-3 h-3" />
+                                            </button>
                                           </td>
                                         </tr>
                                       );

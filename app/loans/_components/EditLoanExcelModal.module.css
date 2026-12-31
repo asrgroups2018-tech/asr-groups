@@ -143,6 +143,38 @@
   transform: translateY(-1px);
 }
 
+.bulkBtnMerge {
+  background: linear-gradient(135deg, #7e2040 0%, #521127 100%);
+  color: #eed8a1;
+  border: 1px solid rgba(238, 216, 161, 0.45);
+  box-shadow:
+    0 2px 12px rgba(112, 26, 53, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  transition: filter 140ms ease-out, box-shadow 140ms ease-out, transform 100ms ease-out;
+}
+
+.bulkBtnMerge:hover {
+  filter: brightness(1.1);
+  box-shadow: 0 4px 18px rgba(112, 26, 53, 0.45), 0 0 14px rgba(197, 160, 89, 0.34);
+  transform: translateY(-1px);
+}
+
+.bulkBtnDistribute {
+  background: linear-gradient(135deg, #d8b36a 0%, #b58938 100%);
+  color: #160911;
+  border: 1px solid rgba(238, 216, 161, 0.6);
+  box-shadow:
+    0 2px 12px rgba(197, 160, 89, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  transition: filter 140ms ease-out, box-shadow 140ms ease-out, transform 100ms ease-out;
+}
+
+.bulkBtnDistribute:hover {
+  filter: brightness(1.07);
+  box-shadow: 0 4px 18px rgba(197, 160, 89, 0.48);
+  transform: translateY(-1px);
+}
+
 .bulkBtnPending {
   background: linear-gradient(135deg, #c5a059 0%, #9a6b24 100%);
   color: #ffffff;
@@ -1564,7 +1596,7 @@
 }
 
 .confirmDialogWide {
-  max-width: 42rem;
+  max-width: 46rem;
 }
 
 .confirmDialog::before {
@@ -1826,6 +1858,103 @@
   border-color: #eed8a1 !important;
   background: linear-gradient(135deg, rgba(126, 32, 64, 0.45) 0%, rgba(197, 160, 89, 0.2) 100%) !important;
   box-shadow: 0 4px 16px rgba(197, 160, 89, 0.24);
+}
+
+.bulkFieldInput {
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  color: var(--foreground);
+  transition: border-color 140ms ease-out, box-shadow 140ms ease-out;
+}
+
+.bulkFieldInput:focus {
+  outline: none;
+  border-color: #c5a059;
+  box-shadow: 0 0 0 3px rgba(197, 160, 89, 0.16);
+}
+
+:global(html[data-theme='dark']) .bulkFieldInput {
+  background: rgba(15, 23, 42, 0.72);
+  border-color: rgba(238, 216, 161, 0.26);
+  color: #f8fafc;
+}
+
+.bulkPreviewCard {
+  background: color-mix(in srgb, var(--surface-muted) 72%, var(--surface));
+  border: 1px solid var(--border);
+}
+
+:global(html[data-theme='dark']) .bulkPreviewCard {
+  background: rgba(15, 23, 42, 0.55);
+  border-color: rgba(238, 216, 161, 0.18);
+}
+
+.bulkPreviewTableWrap {
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+:global(html[data-theme='dark']) .bulkPreviewTableWrap {
+  border-color: rgba(238, 216, 161, 0.16);
+  background: rgba(10, 15, 28, 0.72);
+}
+
+.bulkPreviewTable thead tr {
+  background: color-mix(in srgb, var(--surface-muted) 88%, #c5a059 12%);
+  border-bottom: 1px solid var(--border);
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+
+:global(html[data-theme='dark']) .bulkPreviewTable thead tr {
+  background: #1a1220;
+  border-bottom-color: rgba(238, 216, 161, 0.18);
+  color: rgba(238, 216, 161, 0.92);
+}
+
+.bulkPreviewTable tbody tr {
+  border-bottom: 1px solid var(--border);
+  transition: background-color 120ms ease;
+}
+
+.bulkPreviewTable tbody tr:last-child {
+  border-bottom: none;
+}
+
+:global(html[data-theme='dark']) .bulkPreviewTable tbody tr {
+  border-bottom-color: rgba(255, 255, 255, 0.06);
+}
+
+.bulkPreviewRowActive {
+  background: rgba(16, 185, 129, 0.05);
+}
+
+:global(html[data-theme='dark']) .bulkPreviewRowActive {
+  background: rgba(16, 185, 129, 0.08);
+}
+
+.bulkPreviewTable tfoot tr {
+  background: color-mix(in srgb, var(--surface-muted) 92%, #701a35 8%);
+  border-top: 1.5px solid var(--border-strong);
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+}
+
+:global(html[data-theme='dark']) .bulkPreviewTable tfoot tr {
+  background: #17101d;
+  border-top-color: rgba(238, 216, 161, 0.24);
+}
+
+.bulkDialogFooter {
+  border-top: 1px solid rgba(112, 26, 53, 0.14);
+  background: linear-gradient(90deg, rgba(112, 26, 53, 0.04) 0%, rgba(197, 160, 89, 0.06) 100%);
+}
+
+:global(html[data-theme='dark']) .bulkDialogFooter {
+  border-top-color: rgba(238, 216, 161, 0.16);
+  background: linear-gradient(90deg, rgba(112, 26, 53, 0.24) 0%, rgba(197, 160, 89, 0.08) 100%);
 }
 
 

@@ -16,9 +16,11 @@ import {
 } from '@/lib/utils/statusMapping';
 import { ClientProfilePanel } from '@/components/customers/ClientProfilePanel';
 import { MoneyDisplay } from '@/components/ui/MoneyDisplay';
-import { DatePicker } from '@/components/ui/DatePicker';
+import { AmountInput } from '@/components/ui/AmountInput';
+import { DatePicker, formatDisplayDate } from '@/components/ui/DatePicker';
 import { CustomSelect } from '@/components/ui/CustomSelect';
 import { DatabaseSelect } from '@/components/ui/DatabaseSelect';
+import { StatusPill } from '@/components/ui/StatusPill';
 import {
   numberToIndianWords,
   formatIndianCommas,
@@ -41,6 +43,8 @@ import {
   Receipt,
   Pencil,
   Check,
+  Layers,
+  Wallet,
 } from 'lucide-react';
 
 interface EditLoanExcelModalProps {
@@ -411,7 +415,16 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
     amountDue: number;
     currentPaid: number;
   } | null>(null);
-  const [pendingBulkAction, setPendingBulkAction] = useState<'Cleared' | 'Pending' | 'Delete' | null>(null);
+  const [pendingBulkAction, setPendingBulkAction] = useState<'Pending' | 'Delete' | null>(null);
+  const [bulkPayDraft, setBulkPayDraft] = useState<{
+    mode: 'MERGE' | 'DISTRIBUTE';
+    amount: number;
+    recdDate: string;
+    paymentThrough: string;
+    chqNo: string;
+    followUpDate: string;
+    remarks: string;
+  } | null>(null);
   const [pendingDeleteRowIdx, setPendingDeleteRowIdx] = useState<number | null>(null);
   const [isDeletingPayment, setIsDeletingPayment] = useState(false);
   const [addingPaymentSeq, setAddingPaymentSeq] = useState<number | null>(null);
@@ -468,9 +481,8 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
         values[canonicalCode] = Number(amount) || 0;
         return values;
       }, {});
-      const fallbackChq = (idx === 0)
-        ? (cheques?.find((c) => (loan.customerId && c.customerId === loan.customerId) || (c.customerName && loan.customerName && c.customerName.toLowerCase() === loan.customerName.toLowerCase()))?.chequeNumber || '')
-        : '';
+      const fallbackChq =
+        cheques?.find((c) => c.loanId === loan.id && (c.installmentId === inst.id || c.seqNo === inst.seqNo))?.chequeNumber || '';
       const dueAmt = Number(inst.amountDue || 0);
       const computedPaid = getInstallmentPaidAmount({
         status: inst.status,
@@ -534,6 +546,7 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
     setEditingPaymentDraft(null);
     setPendingDeletePayments(null);
     setPendingBulkAction(null);
+    setBulkPayDraft(null);
     setPendingDeleteRowIdx(null);
     if (isDifferentLoan) {
       setSelectedRowSeqs(new Set());
@@ -1728,7 +1741,7 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
     });
   };
 
-  const requestBulkAction = (action: 'Cleared' | 'Pending' | 'Delete') => {
+  const requestBulkAction = (action: 'Pending' | 'Delete') => {
     if (selectedRowSeqs.size === 0) return;
     if (action === 'Delete' && rows.length - selectedRowSeqs.size < 1) {
       showToast('Action Blocked', 'A loan must keep at least one installment row.', 'warning');
@@ -1755,42 +1768,10 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
       return;
     }
 
-    const targetStatus = pendingBulkAction;
     const count = selectedRowSeqs.size;
-    const todayIsoStr = new Date().toISOString().slice(0, 10);
     setRows((prev) =>
       prev.map((row) => {
         if (!selectedRowSeqs.has(row.seqNo)) return row;
-        if (targetStatus === 'Cleared') {
-          const due = Number(row.amountDue) || 0;
-          const currentSum = (row.payments || []).reduce((s, p) => s + (Number(p.amount) || 0), 0);
-          const remaining = Math.max(0, due - currentSum);
-          const recd = row.recdDate || todayIsoStr;
-          const nextPayments = [...(row.payments || [])];
-          if (remaining > 0) {
-            nextPayments.push({
-              id: `PAY-NEW-${Date.now()}-${row.seqNo}`,
-              installmentId: row.id || '',
-              loanId: loan?.id || '',
-              amount: remaining,
-              recdDate: recd,
-              paymentThrough: row.paymentThrough || null,
-              chqNo: row.chqNo || null,
-              depositDate: row.depositDate || null,
-              remarks: row.remarks || null,
-              createdAt: new Date().toISOString(),
-            });
-          }
-          return {
-            ...row,
-            status: 'Cleared',
-            paidAmount: due,
-            addPayAmount: 0,
-            recdDate: recd,
-            followUpDate: '',
-            payments: nextPayments,
-          };
-        }
         return {
           ...row,
           status: 'Pending',
@@ -1805,8 +1786,366 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
     setPendingBulkAction(null);
     showToast(
       'Bulk Update Applied',
-      `${count} ${count === 1 ? 'row' : 'rows'} updated to ${targetStatus}. Click Save & Sync to persist.`,
+      `${count} ${count === 1 ? 'row' : 'rows'} updated to Pending. Click Save & Sync to persist.`,
       'info'
+    );
+  };
+
+  const getRowEffectivePaid = (row: EditableInstallmentRow): number => {
+    const paymentsList = row.payments || [];
+    if (paymentsList.length > 0) {
+      return paymentsList.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+    }
+    return Math.max(0, Number(row.paidAmount) || 0);
+  };
+
+  const openBulkPaymentModal = (mode: 'MERGE' | 'DISTRIBUTE') => {
+    const selectedRows = rows
+      .filter((r) => selectedRowSeqs.has(r.seqNo))
+      .sort((a, b) => a.seqNo - b.seqNo);
+    if (selectedRows.length === 0) return;
+
+    const remainingBalance = selectedRows.reduce(
+      (sum, row) => sum + Math.max(0, (Number(row.amountDue) || 0) - getRowEffectivePaid(row)),
+      0
+    );
+    const defaultModeVal =
+      selectedRows.find((r) => r.paymentThrough?.trim())?.paymentThrough?.trim() ||
+      paymentThroughOptions[0]?.value ||
+      '';
+
+    setBulkPayDraft({
+      mode,
+      amount: remainingBalance,
+      recdDate: new Date().toISOString().slice(0, 10),
+      paymentThrough: defaultModeVal,
+      chqNo: '',
+      followUpDate: '',
+      remarks: '',
+    });
+  };
+
+  const confirmBulkPayment = () => {
+    if (!bulkPayDraft || selectedRowSeqs.size === 0) {
+      setBulkPayDraft(null);
+      return;
+    }
+
+    const selectedRows = rows
+      .filter((r) => selectedRowSeqs.has(r.seqNo))
+      .sort((a, b) => a.seqNo - b.seqNo);
+    if (selectedRows.length === 0) {
+      setBulkPayDraft(null);
+      return;
+    }
+
+    const totalRemainingBalance = selectedRows.reduce(
+      (sum, r) => sum + Math.max(0, (Number(r.amountDue) || 0) - getRowEffectivePaid(r)),
+      0
+    );
+    const payAmt = Math.max(0, Math.round(Number(bulkPayDraft.amount) || 0));
+    const recdDate = bulkPayDraft.recdDate.trim();
+    const paymentMode = bulkPayDraft.paymentThrough.trim();
+    const chqNo = bulkPayDraft.chqNo.trim();
+    const customRemarks = bulkPayDraft.remarks.trim();
+    const bulkFollowUpDate = bulkPayDraft.followUpDate.trim();
+    const hasRemainingAfterPay = totalRemainingBalance > 0 && payAmt < totalRemainingBalance;
+
+    if (payAmt <= 0 && !(bulkPayDraft.mode === 'MERGE' && totalRemainingBalance === 0)) {
+      showToast('Validation Error', 'Enter a positive payment amount.', 'warning');
+      return;
+    }
+    if (payAmt > totalRemainingBalance) {
+      showToast(
+        'Amount Exceeds Remaining Due',
+        `Payment (₹${payAmt.toLocaleString('en-IN')}) cannot exceed selected remaining balance (₹${totalRemainingBalance.toLocaleString('en-IN')}).`,
+        'warning'
+      );
+      return;
+    }
+    if (payAmt > 0 && !recdDate) {
+      showToast('Received Date Required', 'Please select a Received Date for this payment.', 'warning');
+      return;
+    }
+    if (payAmt > 0 && !paymentMode) {
+      showToast('Payment Mode Required', 'Please select a Payment Mode.', 'warning');
+      return;
+    }
+    if (payAmt > 0 && paymentMode.toUpperCase() === 'CHEQUE' && !chqNo) {
+      showToast('Cheque Number Required', 'Enter the Cheque Number for Cheque payments.', 'warning');
+      return;
+    }
+    if (payAmt > 0 && hasRemainingAfterPay && !bulkFollowUpDate) {
+      showToast(
+        'Follow-Up Date Required',
+        `Please select a Follow-Up Date for the remaining balance (₹${(totalRemainingBalance - payAmt).toLocaleString('en-IN')}).`,
+        'warning'
+      );
+      return;
+    }
+
+    if (bulkPayDraft.mode === 'MERGE') {
+      const hasRegular = selectedRows.some((r) => r.rowType !== 'PENALTY');
+      const hasPenalty = selectedRows.some((r) => r.rowType === 'PENALTY');
+      if (hasRegular && hasPenalty) {
+        showToast(
+          'Mixed Row Types',
+          'Cannot merge Regular EMI and Penalty rows together. Tick only Regular EMIs, or choose Apply Across Selected EMIs.',
+          'warning'
+        );
+        return;
+      }
+
+      const firstRow = selectedRows[0];
+      const mergedSeqSet = new Set(selectedRows.map((r) => r.seqNo));
+      const combinedDue = selectedRows.reduce((s, r) => s + (Number(r.amountDue) || 0), 0);
+
+      // Sum company splits dynamically across all merged rows
+      const mergedCompanyValues: Record<string, number> = {};
+      activeCompanyKeys.forEach((code) => {
+        mergedCompanyValues[code] = selectedRows.reduce(
+          (sum, r) => sum + (Number(r.companyValues?.[code]) || 0),
+          0
+        );
+      });
+
+      // Preserve all existing recorded payments across the merged rows
+      const preservedPayments: InstallmentPayment[] = [];
+      selectedRows.forEach((r, idx) => {
+        const list = r.payments || [];
+        if (list.length > 0) {
+          list.forEach((p) => {
+            if ((Number(p.amount) || 0) > 0) {
+              preservedPayments.push({
+                ...p,
+                installmentId: firstRow.id || p.installmentId || '',
+              });
+            }
+          });
+        } else if ((Number(r.paidAmount) || 0) > 0) {
+          preservedPayments.push({
+            id: `PAY-MERGED-${Date.now()}-${idx}`,
+            installmentId: firstRow.id || '',
+            loanId: loan?.id || '',
+            amount: Number(r.paidAmount) || 0,
+            recdDate: r.recdDate || recdDate,
+            paymentThrough: r.paymentThrough || paymentMode || null,
+            chqNo: r.chqNo || null,
+            depositDate: r.depositDate || null,
+            remarks: r.remarks || `Previous payment from EMI #${r.seqNo}`,
+            createdAt: new Date().toISOString(),
+          });
+        }
+      });
+
+      if (payAmt > 0) {
+        preservedPayments.push({
+          id: `PAY-BULK-MERGE-${Date.now()}`,
+          installmentId: firstRow.id || '',
+          loanId: loan?.id || '',
+          amount: payAmt,
+          recdDate,
+          paymentThrough: paymentMode,
+          chqNo: chqNo || null,
+          depositDate: firstRow.depositDate || null,
+          remarks: customRemarks || null,
+          createdAt: new Date().toISOString(),
+        });
+      }
+
+      const existingPaidSum = selectedRows.reduce((s, r) => s + getRowEffectivePaid(r), 0);
+      const totalMergedPaid = existingPaidSum + payAmt;
+      const mergedStatus: AppStatus =
+        combinedDue > 0 && totalMergedPaid >= combinedDue
+          ? 'Cleared'
+          : totalMergedPaid > 0
+          ? 'Partial'
+          : 'Pending';
+
+      const rangeLabel =
+        selectedRows.length > 1
+          ? `EMIs ${selectedRows[0].seqNo}-${selectedRows[selectedRows.length - 1].seqNo}`
+          : `EMI #${selectedRows[0].seqNo}`;
+
+      const autoRemark =
+        customRemarks ||
+        firstRow.remarks?.trim() ||
+        (mergedStatus === 'Cleared'
+          ? `Full Settlement (${rangeLabel})`
+          : `Combined Settlement (${rangeLabel})`);
+
+      const mergedRow: EditableInstallmentRow = {
+        ...firstRow,
+        amountDue: combinedDue,
+        paidAmount: totalMergedPaid,
+        addPayAmount: 0,
+        payments: preservedPayments,
+        status: mergedStatus,
+        recdDate: payAmt > 0 ? recdDate : firstRow.recdDate || '',
+        followUpDate:
+          mergedStatus === 'Cleared'
+            ? ''
+            : bulkFollowUpDate ||
+              selectedRows.find((r) => !isPaidStatus(r.status) && r.followUpDate?.trim())?.followUpDate ||
+              firstRow.followUpDate ||
+              '',
+        paymentThrough: payAmt > 0 ? paymentMode : firstRow.paymentThrough || '',
+        chqNo: payAmt > 0 && chqNo ? chqNo : firstRow.chqNo || '',
+        remarks: autoRemark,
+        companyValues: mergedCompanyValues,
+      };
+
+      const nextRows = rows
+        .reduce<EditableInstallmentRow[]>((acc, row) => {
+          if (row.seqNo === firstRow.seqNo) {
+            acc.push(mergedRow);
+          } else if (!mergedSeqSet.has(row.seqNo)) {
+            acc.push(row);
+          }
+          return acc;
+        }, [])
+        .map((r, idx) => ({ ...r, seqNo: idx + 1 }));
+
+      setRows(nextRows);
+      setSelectedRowSeqs(new Set());
+      liveEditsRef.current.clear();
+      setBulkPayDraft(null);
+      if (
+        nextRows.every(
+          (r) => isPaidStatus(r.status) || ((Number(r.amountDue) || 0) > 0 && getRowEffectivePaid(r) >= (Number(r.amountDue) || 0))
+        )
+      ) {
+        setStatus('Closed');
+      }
+      showToast(
+        'Merged & Settled as 1 Row',
+        `Combined ${selectedRows.length} ticked rows into 1 row (₹${combinedDue.toLocaleString('en-IN')}). Click Save & Sync to persist.`,
+        'success'
+      );
+      return;
+    }
+
+    // DISTRIBUTE mode: allocate single payment amount sequentially across ticked rows
+    let remainingToAllocate = payAmt;
+    let allocatedCount = 0;
+
+    // Pre-calculate resulting balances so follow-up date can target any partial row (or next unpaid row)
+    const allocPlan = new Map<
+      number,
+      { allocation: number; currentPaid: number; nextPaid: number; nextStatus: AppStatus; nextBal: number }
+    >();
+    let planRem = payAmt;
+    for (const row of selectedRows) {
+      const rowDue = Number(row.amountDue) || 0;
+      const currentPaid = getRowEffectivePaid(row);
+      const rowRemaining = Math.max(0, rowDue - currentPaid);
+      const allocation = Math.min(planRem, rowRemaining);
+      planRem = Math.max(0, planRem - allocation);
+      const nextPaid = currentPaid + allocation;
+      const nextBal = Math.max(0, rowRemaining - allocation);
+      const nextStatus: AppStatus =
+        rowDue > 0 && nextPaid >= rowDue ? 'Cleared' : nextPaid > 0 ? 'Partial' : 'Pending';
+      allocPlan.set(row.seqNo, { allocation, currentPaid, nextPaid, nextStatus, nextBal });
+    }
+
+    const followUpTargetSeqs = new Set<number>();
+    if (hasRemainingAfterPay && bulkFollowUpDate) {
+      const partialSeqs = selectedRows
+        .filter((r) => allocPlan.get(r.seqNo)?.nextStatus === 'Partial')
+        .map((r) => r.seqNo);
+      if (partialSeqs.length > 0) {
+        partialSeqs.forEach((s) => followUpTargetSeqs.add(s));
+      } else {
+        const firstUnpaid = selectedRows.find((r) => (allocPlan.get(r.seqNo)?.nextBal ?? 0) > 0);
+        if (firstUnpaid) followUpTargetSeqs.add(firstUnpaid.seqNo);
+      }
+    }
+
+    const nextRows = rows.map((row) => {
+      if (!selectedRowSeqs.has(row.seqNo)) return row;
+      const plan = allocPlan.get(row.seqNo);
+      if (!plan) return row;
+
+      // If no payment allocated to this unpaid row, still apply follow-up date if it is the target pending row
+      if (remainingToAllocate <= 0 || plan.allocation <= 0) {
+        if (followUpTargetSeqs.has(row.seqNo) && bulkFollowUpDate) {
+          return { ...row, followUpDate: bulkFollowUpDate };
+        }
+        return row;
+      }
+
+      const allocation = Math.min(remainingToAllocate, plan.allocation);
+      if (allocation <= 0) return row;
+
+      allocatedCount++;
+      remainingToAllocate -= allocation;
+
+      const existingList = [...(row.payments || [])];
+      if (existingList.length === 0 && plan.currentPaid > 0) {
+        existingList.push({
+          id: `PAY-PREV-${Date.now()}-${row.seqNo}`,
+          installmentId: row.id || '',
+          loanId: loan?.id || '',
+          amount: plan.currentPaid,
+          recdDate: row.recdDate || recdDate,
+          paymentThrough: row.paymentThrough || paymentMode || null,
+          chqNo: row.chqNo || null,
+          depositDate: row.depositDate || null,
+          remarks: row.remarks || null,
+          createdAt: new Date().toISOString(),
+        });
+      }
+
+      existingList.push({
+        id: `PAY-BULK-SPLIT-${Date.now()}-${row.seqNo}`,
+        installmentId: row.id || '',
+        loanId: loan?.id || '',
+        amount: allocation,
+        recdDate,
+        paymentThrough: paymentMode,
+        chqNo: chqNo || null,
+        depositDate: row.depositDate || null,
+        remarks: customRemarks || row.remarks || null,
+        createdAt: new Date().toISOString(),
+      });
+
+      const { nextPaid, nextStatus } = plan;
+      const nextFollowUp =
+        nextStatus === 'Cleared'
+          ? ''
+          : followUpTargetSeqs.has(row.seqNo) && bulkFollowUpDate
+            ? bulkFollowUpDate
+            : row.followUpDate;
+
+      return {
+        ...row,
+        paidAmount: nextPaid,
+        addPayAmount: 0,
+        payments: existingList,
+        status: nextStatus,
+        recdDate,
+        followUpDate: nextFollowUp,
+        paymentThrough: paymentMode,
+        chqNo: chqNo || row.chqNo,
+        remarks: customRemarks || row.remarks,
+      };
+    });
+
+    setRows(nextRows);
+    setSelectedRowSeqs(new Set());
+    liveEditsRef.current.clear();
+    setBulkPayDraft(null);
+    if (
+      nextRows.every(
+        (r) => isPaidStatus(r.status) || ((Number(r.amountDue) || 0) > 0 && getRowEffectivePaid(r) >= (Number(r.amountDue) || 0))
+      )
+    ) {
+      setStatus('Closed');
+    }
+    showToast(
+      'Payment Applied Across Selected EMIs',
+      `Allocated ₹${payAmt.toLocaleString('en-IN')} across ${allocatedCount} ${allocatedCount === 1 ? 'row' : 'rows'}. Click Save & Sync to persist.`,
+      'success'
     );
   };
 
@@ -2302,11 +2641,21 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => requestBulkAction('Cleared')}
-                className={`${styles.bulkBtnCleared} px-3 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer inline-flex items-center gap-1.5`}
+                onClick={() => openBulkPaymentModal('MERGE')}
+                className={`${styles.bulkBtnMerge} px-3 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer inline-flex items-center gap-1.5`}
+                title="Combine all ticked EMIs into 1 single settled EMI row"
               >
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>Mark Cleared</span>
+                <Layers className="w-3.5 h-3.5" />
+                <span>Merge to 1 EMI</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => openBulkPaymentModal('DISTRIBUTE')}
+                className={`${styles.bulkBtnDistribute} px-3 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer inline-flex items-center gap-1.5`}
+                title="Enter one lump-sum amount and apply automatically across each ticked EMI"
+              >
+                <Wallet className="w-3.5 h-3.5" />
+                <span>Pay Across EMIs</span>
               </button>
               <button
                 type="button"
@@ -4179,13 +4528,486 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
         );
       })()}
 
-      {/* ─── Bulk EMI Action Confirmation Dialog (Mark Cleared / Mark Pending / Delete Selected) ─── */}
+      {/* ─── Bulk Payment Dialog (Option 1: Merge Ticked into 1 EMI | Option 2: Apply Across Ticked EMIs) ─── */}
+      {bulkPayDraft && (() => {
+        const selectedList = rows
+          .filter((r) => selectedRowSeqs.has(r.seqNo))
+          .sort((a, b) => a.seqNo - b.seqNo);
+        const totalDue = selectedList.reduce((s, r) => s + (Number(r.amountDue) || 0), 0);
+        const totalPaid = selectedList.reduce((s, r) => s + getRowEffectivePaid(r), 0);
+        const remainingDue = Math.max(0, totalDue - totalPaid);
+        const hasMixedTypes =
+          selectedList.some((r) => r.rowType === 'PENALTY') &&
+          selectedList.some((r) => r.rowType !== 'PENALTY');
+        const isChequePayment = bulkPayDraft.paymentThrough.trim().toUpperCase() === 'CHEQUE';
+        const payAmt = Math.max(0, Math.round(Number(bulkPayDraft.amount) || 0));
+        const isOverRemaining = payAmt > remainingDue;
+        const hasPartialRemaining = !isOverRemaining && remainingDue > 0 && payAmt < remainingDue;
+        const draftFollowUpDate = bulkPayDraft.followUpDate.trim();
+        const isFollowUpMissing = hasPartialRemaining && payAmt > 0 && !draftFollowUpDate;
+        const canSubmit =
+          selectedList.length > 0 &&
+          !isOverRemaining &&
+          !(bulkPayDraft.mode === 'MERGE' && hasMixedTypes) &&
+          (payAmt > 0 || (bulkPayDraft.mode === 'MERGE' && remainingDue === 0)) &&
+          (payAmt === 0 ||
+            (Boolean(bulkPayDraft.recdDate.trim()) &&
+              Boolean(bulkPayDraft.paymentThrough.trim()) &&
+              (!isChequePayment || Boolean(bulkPayDraft.chqNo.trim())) &&
+              (!hasPartialRemaining || Boolean(draftFollowUpDate))));
+
+        // Live allocation preview for DISTRIBUTE mode
+        let previewRem = payAmt;
+        const distributePreview = selectedList.map((r) => {
+          const rDue = Number(r.amountDue) || 0;
+          const rPaid = getRowEffectivePaid(r);
+          const rBal = Math.max(0, rDue - rPaid);
+          const alloc = Math.min(previewRem, rBal);
+          previewRem = Math.max(0, previewRem - alloc);
+          const nextBal = Math.max(0, rBal - alloc);
+          const nextSt = rDue > 0 && rPaid + alloc >= rDue ? 'Cleared' : rPaid + alloc > 0 ? 'Partial' : 'Pending';
+          return {
+            seqNo: r.seqNo,
+            dueDate: r.dueDate,
+            due: rDue,
+            prevPaid: rPaid,
+            newPay: alloc,
+            finalBal: nextBal,
+            nextSt,
+          };
+        });
+
+        const mergedTotalPaid = totalPaid + payAmt;
+        const mergedFinalBal = Math.max(0, totalDue - mergedTotalPaid);
+        const mergedStatus = totalDue > 0 && mergedTotalPaid >= totalDue ? 'Cleared' : mergedTotalPaid > 0 ? 'Partial' : 'Pending';
+        const firstSelected = selectedList[0];
+        const lastSelected = selectedList[selectedList.length - 1];
+        const updatedRowsCount = distributePreview.filter((p) => p.newPay > 0).length;
+        const showFollowUpCol = hasPartialRemaining && Boolean(draftFollowUpDate);
+
+        // Compute which rows receive the bulk follow-up date in DISTRIBUTE preview
+        const previewFollowUpSeqs = new Set<number>();
+        if (showFollowUpCol && bulkPayDraft.mode === 'DISTRIBUTE') {
+          const partialSeqs = distributePreview.filter((p) => p.nextSt === 'Partial').map((p) => p.seqNo);
+          if (partialSeqs.length > 0) {
+            partialSeqs.forEach((s) => previewFollowUpSeqs.add(s));
+          } else {
+            const firstUnpaid = distributePreview.find((p) => p.finalBal > 0);
+            if (firstUnpaid) previewFollowUpSeqs.add(firstUnpaid.seqNo);
+          }
+        }
+
+        const effectiveSummaryStatus =
+          bulkPayDraft.mode === 'MERGE'
+            ? mergedStatus
+            : remainingDue - payAmt <= 0 && totalDue > 0
+              ? 'Cleared'
+              : totalPaid + payAmt > 0
+                ? 'Partial'
+                : 'Pending';
+
+        return (
+          <div
+            className={styles.confirmBackdrop}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="bulk-pay-dialog-title"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setBulkPayDraft(null);
+            }}
+          >
+            <div className={`${styles.confirmDialog} ${styles.confirmDialogWide} flex flex-col max-h-[90dvh]`}>
+              <div className={`${styles.confirmDialogHeader} shrink-0`}>
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className={styles.confirmIconBadge}>
+                    {bulkPayDraft.mode === 'MERGE' ? (
+                      <Layers className="w-5 h-5" />
+                    ) : (
+                      <Wallet className="w-5 h-5" />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <h3 id="bulk-pay-dialog-title" className="text-sm sm:text-base font-extrabold tracking-tight font-serif">
+                      {bulkPayDraft.mode === 'MERGE'
+                        ? `Merge ${selectedList.length} Ticked Rows into 1 EMI`
+                        : `Pay Across ${selectedList.length} Selected EMIs`}
+                    </h3>
+                    <p className="text-[11px] opacity-80 font-sans tabular-nums truncate">
+                      Selected Balance: <span className="font-bold">₹{remainingDue.toLocaleString('en-IN')}</span> · Scheduled Due: ₹{totalDue.toLocaleString('en-IN')}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setBulkPayDraft(null)}
+                  className={styles.confirmCloseBtn}
+                  title="Close popup"
+                  aria-label="Close bulk payment dialog"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-3.5 text-xs font-sans">
+                {/* 2-Option Mode Switcher */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setBulkPayDraft((d) => (d ? { ...d, mode: 'MERGE' } : d))}
+                    className={`${styles.insertTypeCard} ${bulkPayDraft.mode === 'MERGE' ? styles.insertTypeCardActive : ''} cursor-pointer`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-xs flex items-center gap-1.5">
+                        <Layers className="w-3.5 h-3.5 text-[#C5A059]" />
+                        1. Merge into 1 Single EMI
+                      </span>
+                    </div>
+                    <p className="text-[11px] opacity-75 mt-1 leading-snug">
+                      Combines ticked rows into 1 settled EMI row so one-time full/lump-sum settlement stays clearly visible.
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setBulkPayDraft((d) => (d ? { ...d, mode: 'DISTRIBUTE' } : d))}
+                    className={`${styles.insertTypeCard} ${bulkPayDraft.mode === 'DISTRIBUTE' ? styles.insertTypeCardActive : ''} cursor-pointer`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-xs flex items-center gap-1.5">
+                        <Wallet className="w-3.5 h-3.5 text-[#C5A059]" />
+                        2. Apply Across Each EMI
+                      </span>
+                    </div>
+                    <p className="text-[11px] opacity-75 mt-1 leading-snug">
+                      Keeps all EMI rows separate and fills each ticked row&apos;s due amount in sequence.
+                    </p>
+                  </button>
+                </div>
+
+                {bulkPayDraft.mode === 'MERGE' && hasMixedTypes && (
+                  <div className="rounded-xl border border-rose-500/45 bg-rose-500/10 px-3 py-2 text-[11px] font-semibold text-rose-500">
+                    Ticked rows include both Regular EMI and Penalty rows. Untick one type to merge, or switch to &ldquo;Apply Across Each EMI&rdquo;.
+                  </div>
+                )}
+
+                {/* Input Fields Grid */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="sm:col-span-2">
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label className="text-[11px] uppercase tracking-wide font-bold opacity-85">
+                        Payment Amount Received (₹) *
+                      </label>
+                      {remainingDue > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setBulkPayDraft((d) => (d ? { ...d, amount: remainingDue } : d))}
+                          className="text-[11px] font-semibold tabular-nums px-2.5 py-0.5 rounded-md bg-[#C5A059]/18 border border-[#C5A059]/40 text-[#C5A059] hover:bg-[#C5A059]/28 cursor-pointer transition-colors"
+                        >
+                          Full Remaining: ₹{remainingDue.toLocaleString('en-IN')}
+                        </button>
+                      )}
+                    </div>
+                    <AmountInput
+                      value={bulkPayDraft.amount}
+                      onChange={(val) => setBulkPayDraft((d) => (d ? { ...d, amount: val } : d))}
+                      theme={theme}
+                      size="md"
+                      showWords={true}
+                      max={remainingDue > 0 ? remainingDue : undefined}
+                      placeholder="Enter single lump-sum amount"
+                    />
+                    {isOverRemaining && (
+                      <p className="text-[11px] text-rose-500 font-semibold mt-1">
+                        Amount exceeds ticked remaining due (₹{remainingDue.toLocaleString('en-IN')}).
+                      </p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="text-[11px] uppercase tracking-wide font-bold opacity-85 block mb-1">
+                      Received Date *
+                    </label>
+                    <DatePicker
+                      value={bulkPayDraft.recdDate}
+                      onChange={(val) => setBulkPayDraft((d) => (d ? { ...d, recdDate: val } : d))}
+                      theme={theme}
+                      size="md"
+                      placeholder="Select received date"
+                      className="w-full"
+                      buttonClassName="w-full h-10"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-[11px] uppercase tracking-wide font-bold opacity-85 block mb-1">
+                      Payment Mode *
+                    </label>
+                    <CustomSelect
+                      value={bulkPayDraft.paymentThrough}
+                      options={paymentThroughOptions}
+                      onChange={(val) =>
+                        setBulkPayDraft((d) =>
+                          d
+                            ? {
+                                ...d,
+                                paymentThrough: val,
+                                chqNo: val.trim().toUpperCase() === 'CHEQUE' ? d.chqNo : '',
+                              }
+                            : d
+                        )
+                      }
+                      placeholder="Select mode..."
+                      size="sm"
+                      className="w-full"
+                      buttonClassName={`${styles.bulkFieldInput} h-10 w-full rounded-lg px-3 text-xs font-semibold`}
+                    />
+                  </div>
+
+                  {isChequePayment && (
+                    <div>
+                      <label className="text-[11px] uppercase tracking-wide font-bold opacity-85 block mb-1">
+                        Cheque No. *
+                      </label>
+                      <input
+                        type="text"
+                        value={bulkPayDraft.chqNo}
+                        onChange={(e) => setBulkPayDraft((d) => (d ? { ...d, chqNo: e.target.value } : d))}
+                        placeholder="Enter cheque number"
+                        className={`${styles.bulkFieldInput} w-full h-10 rounded-lg px-3 text-xs tabular-nums`}
+                      />
+                    </div>
+                  )}
+
+                  {hasPartialRemaining && (
+                    <div className={isChequePayment ? '' : 'sm:col-span-2'}>
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <label className="text-[11px] uppercase tracking-wide font-bold opacity-85">
+                          Follow-Up Date *
+                        </label>
+                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-amber-500/15 text-amber-500 border border-amber-500/30 tabular-nums">
+                          Balance Remaining: ₹{Math.max(0, remainingDue - payAmt).toLocaleString('en-IN')}
+                        </span>
+                      </div>
+                      <DatePicker
+                        value={bulkPayDraft.followUpDate}
+                        onChange={(val) => setBulkPayDraft((d) => (d ? { ...d, followUpDate: val } : d))}
+                        theme={theme}
+                        size="md"
+                        placeholder="Select follow-up date (required for partial)"
+                        className="w-full"
+                        buttonClassName="w-full h-10"
+                      />
+                      {isFollowUpMissing && (
+                        <p className="text-[11px] text-amber-500 font-semibold mt-1">
+                          Follow-Up Date is required for partial payments when balance remains.
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  <div className={isChequePayment && !hasPartialRemaining ? '' : 'sm:col-span-2'}>
+                    <label className="text-[11px] uppercase tracking-wide font-bold opacity-85 block mb-1">
+                      Remarks <span className="opacity-60 font-normal normal-case">(Optional)</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={bulkPayDraft.remarks}
+                      onChange={(e) => setBulkPayDraft((d) => (d ? { ...d, remarks: e.target.value } : d))}
+                      placeholder={
+                        bulkPayDraft.mode === 'MERGE'
+                          ? `e.g. Full settlement (EMIs ${firstSelected?.seqNo ?? ''}-${lastSelected?.seqNo ?? ''})`
+                          : 'Optional note for payment receipts'
+                      }
+                      className={`${styles.bulkFieldInput} w-full h-10 rounded-lg px-3 text-xs`}
+                    />
+                  </div>
+                </div>
+
+                {/* Unified Live Result Preview Table (Both Merge & Apply Across Modes) */}
+                <div className={`${styles.bulkPreviewCard} rounded-xl p-3 space-y-2.5`}>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold">
+                    <div className="flex items-center gap-2">
+                      <span className="uppercase tracking-wider opacity-80">Live Result Preview</span>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#C5A059]/15 text-[#C5A059] border border-[#C5A059]/30">
+                        {bulkPayDraft.mode === 'MERGE'
+                          ? `1 Combined Row (${selectedList.length} → 1)`
+                          : `${updatedRowsCount} of ${selectedList.length} Rows Updated`}
+                      </span>
+                    </div>
+                    <StatusPill status={effectiveSummaryStatus} size="xs" />
+                  </div>
+
+                  <div className={`${styles.bulkPreviewTableWrap} overflow-x-auto max-h-48 overflow-y-auto rounded-lg`}>
+                    <table className={`${styles.bulkPreviewTable} w-full min-w-[540px] text-xs text-left border-collapse font-sans tabular-nums`}>
+                      <thead>
+                        <tr>
+                          <th className="px-2.5 py-2 font-bold uppercase text-[10px] tracking-wider">#</th>
+                          <th className="px-2.5 py-2 font-bold uppercase text-[10px] tracking-wider">Due Date</th>
+                          <th className="px-2.5 py-2 text-right font-bold uppercase text-[10px] tracking-wider">Due (₹)</th>
+                          <th className="px-2.5 py-2 text-right font-bold uppercase text-[10px] tracking-wider">Prev Paid</th>
+                          <th className="px-2.5 py-2 text-right font-bold uppercase text-[10px] tracking-wider">+ Paying</th>
+                          <th className="px-2.5 py-2 text-right font-bold uppercase text-[10px] tracking-wider">Bal (₹)</th>
+                          <th className="px-2.5 py-2 text-center font-bold uppercase text-[10px] tracking-wider">Status</th>
+                          {showFollowUpCol && (
+                            <th className="px-2.5 py-2 font-bold uppercase text-[10px] tracking-wider">Follow-Up</th>
+                          )}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {bulkPayDraft.mode === 'MERGE' ? (
+                          <tr className={payAmt > 0 ? styles.bulkPreviewRowActive : ''}>
+                            <td className="px-2.5 py-2 font-bold whitespace-nowrap">
+                              <span className="inline-flex items-center gap-1.5">
+                                <span>{firstSelected?.seqNo ?? 1}</span>
+                                {selectedList.length > 1 && (
+                                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#C5A059]/15 text-[#C5A059]">
+                                    EMIs {firstSelected?.seqNo}–{lastSelected?.seqNo}
+                                  </span>
+                                )}
+                              </span>
+                            </td>
+                            <td className="px-2.5 py-2 whitespace-nowrap font-medium">
+                              {firstSelected?.dueDate ? formatDisplayDate(firstSelected.dueDate) : '—'}
+                            </td>
+                            <td className="px-2.5 py-2 text-right font-semibold">
+                              ₹{totalDue.toLocaleString('en-IN')}
+                            </td>
+                            <td className="px-2.5 py-2 text-right opacity-80">
+                              {totalPaid > 0 ? `₹${totalPaid.toLocaleString('en-IN')}` : '—'}
+                            </td>
+                            <td className="px-2.5 py-2 text-right font-bold text-emerald-500">
+                              {payAmt > 0 ? `+₹${payAmt.toLocaleString('en-IN')}` : '—'}
+                            </td>
+                            <td className="px-2.5 py-2 text-right font-bold">
+                              ₹{mergedFinalBal.toLocaleString('en-IN')}
+                            </td>
+                            <td className="px-2.5 py-2 text-center">
+                              <StatusPill status={mergedStatus} size="xs" />
+                            </td>
+                            {showFollowUpCol && (
+                              <td className="px-2.5 py-2 whitespace-nowrap text-amber-500 font-semibold">
+                                {mergedStatus === 'Cleared' ? 'SETTLED' : formatDisplayDate(draftFollowUpDate)}
+                              </td>
+                            )}
+                          </tr>
+                        ) : (
+                          distributePreview.map((p) => (
+                            <tr key={p.seqNo} className={p.newPay > 0 ? styles.bulkPreviewRowActive : ''}>
+                              <td className="px-2.5 py-1.5 font-bold">{p.seqNo}</td>
+                              <td className="px-2.5 py-1.5 whitespace-nowrap">
+                                {p.dueDate ? formatDisplayDate(p.dueDate) : '—'}
+                              </td>
+                              <td className="px-2.5 py-1.5 text-right font-medium">
+                                ₹{p.due.toLocaleString('en-IN')}
+                              </td>
+                              <td className="px-2.5 py-1.5 text-right opacity-80">
+                                {p.prevPaid > 0 ? `₹${p.prevPaid.toLocaleString('en-IN')}` : '—'}
+                              </td>
+                              <td className="px-2.5 py-1.5 text-right font-bold text-emerald-500">
+                                {p.newPay > 0 ? `+₹${p.newPay.toLocaleString('en-IN')}` : '—'}
+                              </td>
+                              <td className="px-2.5 py-1.5 text-right font-bold">
+                                ₹{p.finalBal.toLocaleString('en-IN')}
+                              </td>
+                              <td className="px-2.5 py-1.5 text-center">
+                                <StatusPill status={p.nextSt} size="xs" />
+                              </td>
+                              {showFollowUpCol && (
+                                <td className="px-2.5 py-1.5 whitespace-nowrap font-semibold">
+                                  {p.nextSt === 'Cleared' ? (
+                                    <span className="text-emerald-500 text-[10px] uppercase">Settled</span>
+                                  ) : previewFollowUpSeqs.has(p.seqNo) ? (
+                                    <span className="text-amber-500">{formatDisplayDate(draftFollowUpDate)}</span>
+                                  ) : (
+                                    <span className="opacity-50">—</span>
+                                  )}
+                                </td>
+                              )}
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                      <tfoot>
+                        <tr>
+                          <td colSpan={2} className="px-2.5 py-2 font-bold text-[11px] uppercase tracking-wider">
+                            Total ({bulkPayDraft.mode === 'MERGE' ? `${selectedList.length} → 1 EMI` : `${selectedList.length} EMIs`})
+                          </td>
+                          <td className="px-2.5 py-2 text-right font-bold">
+                            ₹{totalDue.toLocaleString('en-IN')}
+                          </td>
+                          <td className="px-2.5 py-2 text-right font-semibold opacity-85">
+                            {totalPaid > 0 ? `₹${totalPaid.toLocaleString('en-IN')}` : '—'}
+                          </td>
+                          <td className="px-2.5 py-2 text-right font-bold text-emerald-500">
+                            {payAmt > 0 ? `+₹${payAmt.toLocaleString('en-IN')}` : '—'}
+                          </td>
+                          <td className="px-2.5 py-2 text-right font-bold">
+                            ₹{Math.max(0, remainingDue - payAmt).toLocaleString('en-IN')}
+                          </td>
+                          <td className="px-2.5 py-2 text-center">
+                            <StatusPill status={effectiveSummaryStatus} size="xs" />
+                          </td>
+                          {showFollowUpCol && (
+                            <td className="px-2.5 py-2 whitespace-nowrap text-amber-500 font-semibold">
+                              {formatDisplayDate(draftFollowUpDate)}
+                            </td>
+                          )}
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+                </div>
+              </div>
+
+              {/* Pinned Bottom Footer Actions (Always Visible Without Scrolling) */}
+              <div className={`${styles.bulkDialogFooter} shrink-0 px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-2.5 font-sans`}>
+                <div className="text-[11px] tabular-nums opacity-80">
+                  Paying{' '}
+                  <span className="font-bold text-emerald-500">₹{payAmt.toLocaleString('en-IN')}</span>{' '}
+                  · Final Balance:{' '}
+                  <span className="font-bold">₹{Math.max(0, remainingDue - payAmt).toLocaleString('en-IN')}</span>
+                </div>
+                <div className="flex items-center gap-2.5 ml-auto">
+                  <button
+                    type="button"
+                    onClick={() => setBulkPayDraft(null)}
+                    className={`${styles.bulkBtnClear} px-4 py-2 rounded-xl font-bold text-xs cursor-pointer`}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={confirmBulkPayment}
+                    disabled={!canSubmit}
+                    className={`${
+                      bulkPayDraft.mode === 'MERGE' ? styles.bulkBtnMerge : styles.bulkBtnDistribute
+                    } px-4 py-2 rounded-xl font-bold text-xs cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed`}
+                  >
+                    {bulkPayDraft.mode === 'MERGE' ? (
+                      <>
+                        <Layers className="w-3.5 h-3.5" />
+                        <span>Merge &amp; Apply</span>
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>Apply Payment</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* ─── Bulk EMI Action Confirmation Dialog (Mark Pending / Delete Selected) ─── */}
       {pendingBulkAction && (() => {
         const selectedRowsList = rows.filter((r) => selectedRowSeqs.has(r.seqNo));
         const selectedTotalDue = selectedRowsList.reduce((s, r) => s + (Number(r.amountDue) || 0), 0);
         const selectedTotalPaid = selectedRowsList.reduce((s, r) => s + getInstallmentPaidAmount(r), 0);
         const isDelete = pendingBulkAction === 'Delete';
-        const isCleared = pendingBulkAction === 'Cleared';
         const count = selectedRowsList.length;
         const previewSeqs = selectedRowsList.slice(0, 8).map((r) => `#${r.seqNo}`).join(', ');
         const extraSeqCount = Math.max(0, count - 8);
@@ -4206,8 +5028,6 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                   <div className={styles.confirmIconBadge}>
                     {isDelete ? (
                       <Trash2 className="w-5 h-5" />
-                    ) : isCleared ? (
-                      <CheckCircle2 className="w-5 h-5 text-emerald-500 dark:text-emerald-300" />
                     ) : (
                       <RotateCcw className="w-5 h-5 text-amber-500 dark:text-amber-300" />
                     )}
@@ -4216,8 +5036,6 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                     <h3 id="bulk-action-confirm-title" className="text-sm font-extrabold tracking-tight font-serif">
                       {isDelete
                         ? `Delete ${count} Selected ${count === 1 ? 'EMI Row' : 'EMI Rows'}?`
-                        : isCleared
-                        ? `Mark ${count} ${count === 1 ? 'EMI Row' : 'EMI Rows'} Cleared?`
                         : `Reset ${count} ${count === 1 ? 'EMI Row' : 'EMI Rows'} to Pending?`}
                     </h3>
                     <p className="text-[11px] opacity-80 font-mono truncate">
@@ -4261,8 +5079,6 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                 <p className="text-[11px] opacity-85 leading-relaxed">
                   {isDelete
                     ? `All ${count} ticked EMI ${count === 1 ? 'row' : 'rows'} and their recorded payments will be removed from this schedule. Click Save & Sync afterwards to apply changes to the database.`
-                    : isCleared
-                    ? `All ${count} ticked EMI ${count === 1 ? 'row' : 'rows'} will be marked Cleared (Paid = Due). Remember to ensure Payment Mode is selected before clicking Save & Sync.`
                     : `All ${count} ticked EMI ${count === 1 ? 'row' : 'rows'} will be reset to Pending (Paid = ₹0) and their payment entries cleared. Click Save & Sync afterwards to persist.`}
                 </p>
 
@@ -4278,18 +5094,13 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                     type="button"
                     onClick={confirmBulkAction}
                     className={`${
-                      isDelete ? styles.confirmDeleteBtn : isCleared ? styles.bulkBtnCleared : styles.bulkBtnPending
+                      isDelete ? styles.confirmDeleteBtn : styles.bulkBtnPending
                     } px-4 py-2 rounded-xl font-bold text-xs cursor-pointer inline-flex items-center gap-1.5`}
                   >
                     {isDelete ? (
                       <>
                         <Trash2 className="w-3.5 h-3.5" />
                         <span>Confirm Delete</span>
-                      </>
-                    ) : isCleared ? (
-                      <>
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        <span>Confirm Mark Cleared</span>
                       </>
                     ) : (
                       <>

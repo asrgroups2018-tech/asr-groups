@@ -314,7 +314,18 @@ export async function approveApprovalRequest(
         break;
       }
       case 'Cheque Deposit': {
-        if (!payload.chequeId || !(await markChequeDeposited(payload.chequeId, payload.depositedAt, requesterActor))) throw new Error('Cheque could not be deposited.');
+        if (
+          !payload.chequeId ||
+          !(await markChequeDeposited(
+            payload.chequeId,
+            payload.depositedAt,
+            requesterActor,
+            payload.confirmedAmount,
+            payload.followUpDate
+          ))
+        ) {
+          throw new Error('Cheque could not be deposited.');
+        }
         break;
       }
       case 'Cheque Deletion': {

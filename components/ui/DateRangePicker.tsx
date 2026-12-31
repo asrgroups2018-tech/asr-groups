@@ -315,9 +315,11 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
     <div className={`relative inline-block text-left ${className}`} ref={containerRef}>
       {/* Trigger Button */}
       <div className="flex flex-col w-full">
-        <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 font-mono mb-1.5">
-          {label}
-        </label>
+        {label && (
+          <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 font-mono mb-1.5">
+            {label}
+          </label>
+        )}
         <button
           type="button"
           onClick={() => {

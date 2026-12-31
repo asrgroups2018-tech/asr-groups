@@ -16,6 +16,7 @@ import {
   FileText,
   Wallet,
   FileCheck2,
+  CheckCircle2,
   ArrowUp,
   ArrowDown,
   Loader2,
@@ -26,6 +27,7 @@ import { ImportCustomersModal } from './ImportCustomersModal';
 import { MoneyDisplay } from '@/components/ui/MoneyDisplay';
 import { ConfirmModal } from '@/components/ui/ConfirmModal';
 import { CustomSelect } from '@/components/ui/CustomSelect';
+import { StatusPill } from '@/components/ui/StatusPill';
 import {
   buildCustomerExportFilename,
   CustomerExcelExportRow,
@@ -60,8 +62,8 @@ function computeLoanPaidAndBalance(loan: Loan) {
   return { total, paid, balance };
 }
 
-type CustomerSortKey = 'name' | 'place' | 'totalBorrowed' | 'closingBalance' | 'activeLoansCount';
-type CustomerFilterMode = 'ALL' | 'WITH_ACTIVE' | 'CLOSING_DUE';
+type CustomerSortKey = 'name' | 'place' | 'totalBorrowed' | 'closingBalance' | 'activeLoansCount' | 'customerStatus';
+type CustomerFilterMode = 'ALL' | 'WITH_ACTIVE' | 'OVERDUE' | 'CLOSED' | 'CLOSING_DUE';
 
 function getInitials(name: string): string {
   const parts = String(name || '')
@@ -157,13 +159,21 @@ export const CustomersListView: React.FC = () => {
       let totalBorrowed = 0;
       let totalPaid = 0;
       let activeCount = 0;
+      let overdueCount = 0;
+      let closedCount = 0;
       const splitMap = new Map<string, number>();
 
       custLoans.forEach((l) => {
         const fin = computeLoanPaidAndBalance(l);
         totalBorrowed += fin.total;
         totalPaid += fin.paid;
-        if (getDerivedLoanStatus(l) !== 'Closed') activeCount += 1;
+        const derived = getDerivedLoanStatus(l);
+        if (derived === 'Closed') {
+          closedCount += 1;
+        } else {
+          activeCount += 1;
+          if (derived === 'Overdue') overdueCount += 1;
+        }
 
         (l.splits || []).forEach((s) => {
           const code = (s.companyCode || s.companyName || '').trim();
@@ -187,14 +197,29 @@ export const CustomersListView: React.FC = () => {
         }))
         .sort((a, b) => b.amount - a.amount);
 
+      const resolvedTotalLoans = custLoans.length > 0 ? custLoans.length : (c.activeLoansCount || 0);
+      const resolvedActiveLoans = custLoans.length > 0 ? activeCount : (c.activeLoansCount || 0);
+      const resolvedClosedLoans = custLoans.length > 0 ? closedCount : 0;
+      const resolvedOverdueLoans = custLoans.length > 0 ? overdueCount : 0;
+      const customerStatus: 'Overdue' | 'Active' | 'Closed' | 'No Loans' =
+        resolvedTotalLoans === 0
+          ? 'No Loans'
+          : resolvedOverdueLoans > 0
+            ? 'Overdue'
+            : resolvedActiveLoans > 0
+              ? 'Active'
+              : 'Closed';
+
       return {
         ...c,
         totalBorrowed: custLoans.length > 0 ? totalBorrowed : (c.totalBorrowed || 0),
         totalPaid,
         closingBalance: custLoans.length > 0 ? computedBalance : (c.closingBalance || 0),
-        activeLoansCount: custLoans.length > 0 ? activeCount : (c.activeLoansCount || 0),
-        closedLoansCount: custLoans.length > 0 ? custLoans.length - activeCount : 0,
-        totalLoansCount: custLoans.length > 0 ? custLoans.length : (c.activeLoansCount || 0),
+        activeLoansCount: resolvedActiveLoans,
+        closedLoansCount: resolvedClosedLoans,
+        overdueLoansCount: resolvedOverdueLoans,
+        totalLoansCount: resolvedTotalLoans,
+        customerStatus,
         companySplitsSummary,
       };
     });
@@ -205,6 +230,11 @@ export const CustomersListView: React.FC = () => {
     [enrichedCustomers]
   );
 
+  const totalPaidSum = useMemo(
+    () => enrichedCustomers.reduce((acc, c) => acc + (c.totalPaid || 0), 0),
+    [enrichedCustomers]
+  );
+
   const totalClosingSum = useMemo(
     () => enrichedCustomers.reduce((acc, c) => acc + (c.closingBalance || 0), 0),
     [enrichedCustomers]
@@ -212,6 +242,26 @@ export const CustomersListView: React.FC = () => {
 
   const totalActiveContracts = useMemo(
     () => enrichedCustomers.reduce((acc, c) => acc + (c.activeLoansCount || 0), 0),
+    [enrichedCustomers]
+  );
+
+  const totalOverdueContracts = useMemo(
+    () => enrichedCustomers.reduce((acc, c) => acc + (c.overdueLoansCount || 0), 0),
+    [enrichedCustomers]
+  );
+
+  const totalClosedContracts = useMemo(
+    () => enrichedCustomers.reduce((acc, c) => acc + (c.closedLoansCount || 0), 0),
+    [enrichedCustomers]
+  );
+
+  const activeCustomersCount = useMemo(
+    () => enrichedCustomers.filter((c) => (c.activeLoansCount || 0) > 0).length,
+    [enrichedCustomers]
+  );
+
+  const closedCustomersCount = useMemo(
+    () => enrichedCustomers.filter((c) => c.customerStatus === 'Closed').length,
     [enrichedCustomers]
   );
 
@@ -252,6 +302,12 @@ export const CustomersListView: React.FC = () => {
         if (statusFilter === 'WITH_ACTIVE' && (c.activeLoansCount || 0) <= 0) {
           return false;
         }
+        if (statusFilter === 'OVERDUE' && c.customerStatus !== 'Overdue') {
+          return false;
+        }
+        if (statusFilter === 'CLOSED' && c.customerStatus !== 'Closed') {
+          return false;
+        }
         if (statusFilter === 'CLOSING_DUE' && (c.closingBalance || 0) <= 0) {
           return false;
         }
@@ -269,7 +325,10 @@ export const CustomersListView: React.FC = () => {
         } else if (sortKey === 'closingBalance') {
           cmp = (a.closingBalance || 0) - (b.closingBalance || 0);
         } else if (sortKey === 'activeLoansCount') {
-          cmp = (a.activeLoansCount || 0) - (b.activeLoansCount || 0);
+          cmp = (a.totalLoansCount || 0) - (b.totalLoansCount || 0);
+        } else if (sortKey === 'customerStatus') {
+          const order: Record<string, number> = { Overdue: 0, Active: 1, Closed: 2, 'No Loans': 3 };
+          cmp = (order[a.customerStatus] ?? 4) - (order[b.customerStatus] ?? 4);
         }
         return sortDir === 'asc' ? cmp : -cmp;
       });
@@ -290,8 +349,18 @@ export const CustomersListView: React.FC = () => {
     [filteredAndSorted]
   );
 
-  const filteredActiveLoans = useMemo(
+  const filteredTotalLoans = useMemo(
     () => filteredAndSorted.reduce((sum, c) => sum + (c.totalLoansCount || 0), 0),
+    [filteredAndSorted]
+  );
+
+  const filteredActiveLoansCount = useMemo(
+    () => filteredAndSorted.reduce((sum, c) => sum + (c.activeLoansCount || 0), 0),
+    [filteredAndSorted]
+  );
+
+  const filteredClosedLoansCount = useMemo(
+    () => filteredAndSorted.reduce((sum, c) => sum + (c.closedLoansCount || 0), 0),
     [filteredAndSorted]
   );
 
@@ -709,8 +778,8 @@ export const CustomersListView: React.FC = () => {
         </div>
       </div>
 
-      {/* ─── 3 Executive Metric Cards ─── */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+      {/* ─── 4 Executive Metric Cards ─── */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <div className={`${styles.kpiCard} ${styles.kpiMaroon}`}>
           <div className="flex items-center justify-between gap-2">
             <span className="text-[10px] font-bold text-[#701A35] uppercase tracking-wider font-mono">
@@ -728,12 +797,15 @@ export const CustomersListView: React.FC = () => {
             />
           </div>
           <div className={`${styles.kpiFooter} text-[11px] text-slate-600 font-medium flex items-center justify-between gap-2`}>
-            <span>Sum across all borrower facilities</span>
-            {totalClosingSum > 0 && (
-              <span className="font-mono text-[10px] text-slate-500">
-                Bal: ₹{totalClosingSum.toLocaleString('en-IN')}
-              </span>
-            )}
+            <span className="font-mono text-[10px]">
+              Paid: <strong className="text-emerald-600">₹{totalPaidSum.toLocaleString('en-IN')}</strong>
+            </span>
+            <span className="font-mono text-[10px]">
+              Bal:{' '}
+              <strong className={totalClosingSum > 0 ? 'text-rose-500' : 'text-emerald-600'}>
+                ₹{totalClosingSum.toLocaleString('en-IN')}
+              </strong>
+            </span>
           </div>
         </div>
 
@@ -748,12 +820,46 @@ export const CustomersListView: React.FC = () => {
           </div>
           <div className="flex items-baseline gap-1.5">
             <span className="text-xl sm:text-2xl font-black font-mono text-emerald-700 leading-none tracking-tight tabular-nums">
-              {loans.length}
+              {totalActiveContracts}
             </span>
             <span className="text-xs font-bold text-emerald-800">Loans</span>
           </div>
           <div className={`${styles.kpiFooter} text-[11px] text-emerald-800 font-semibold flex items-center justify-between gap-2`}>
-            <span>{totalActiveContracts} currently active</span>
+            <span>
+              {totalActiveContracts > 0
+                ? `${activeCustomersCount} active ${activeCustomersCount === 1 ? 'borrower' : 'borrowers'}`
+                : '0 currently active'}
+            </span>
+            {totalOverdueContracts > 0 && (
+              <span className="font-mono text-[10px] text-rose-500 font-bold">
+                {totalOverdueContracts} overdue
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className={`${styles.kpiCard} ${styles.kpiSlate}`}>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-bold text-slate-700 uppercase tracking-wider font-mono">
+              Closed Contracts
+            </span>
+            <div className="w-7 h-7 rounded-lg bg-slate-200/80 text-slate-700 flex items-center justify-center shrink-0">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+            </div>
+          </div>
+          <div className="flex items-baseline gap-1.5">
+            <span className="text-xl sm:text-2xl font-black font-mono text-slate-800 leading-none tracking-tight tabular-nums">
+              {totalClosedContracts}
+            </span>
+            <span className="text-xs font-bold text-slate-600">Loans</span>
+          </div>
+          <div className={`${styles.kpiFooter} text-[11px] text-slate-600 font-semibold flex items-center justify-between gap-2`}>
+            <span>
+              {closedCustomersCount} settled {closedCustomersCount === 1 ? 'borrower' : 'borrowers'}
+            </span>
+            <span className="font-mono text-[10px] opacity-80">
+              {effectiveLoans.length} total
+            </span>
           </div>
         </div>
 
@@ -783,7 +889,7 @@ export const CustomersListView: React.FC = () => {
         <div className={`${styles.customersSurface} p-3 sm:p-4 rounded-2xl space-y-3`}>
           <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
             {/* Search Input */}
-            <div className={`${styles.searchInputWrap} md:col-span-5`}>
+            <div className={`${styles.searchInputWrap} md:col-span-4`}>
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
@@ -820,12 +926,14 @@ export const CustomersListView: React.FC = () => {
             </div>
 
             {/* Quick Status Pills */}
-            <div className="md:col-span-4 flex md:justify-end overflow-x-auto">
+            <div className="md:col-span-5 flex md:justify-end overflow-x-auto">
               <div className={`${styles.filterGroup} w-full sm:w-auto justify-between sm:justify-start`}>
                 {([
                   { id: 'ALL', label: 'All' },
                   { id: 'WITH_ACTIVE', label: 'Active' },
-                  { id: 'CLOSING_DUE', label: 'Closing Due' },
+                  { id: 'OVERDUE', label: 'Overdue' },
+                  { id: 'CLOSED', label: 'Closed' },
+                  { id: 'CLOSING_DUE', label: 'Due' },
                 ] as const).map((tab) => (
                   <button
                     key={tab.id}
@@ -952,14 +1060,15 @@ export const CustomersListView: React.FC = () => {
             <table className={styles.excelTable}>
               <colgroup>
                 <col style={{ width: '3.5%' }} />
-                <col style={{ width: '19%' }} />
+                <col style={{ width: '18%' }} />
+                <col style={{ width: '8.5%' }} />
                 <col style={{ width: '9.5%' }} />
-                <col style={{ width: '10.5%' }} />
                 <col style={{ width: '9.5%' }} />
-                <col style={{ width: '10.5%' }} />
+                <col style={{ width: '9.5%' }} />
                 <col style={{ width: '6.5%' }} />
-                <col style={{ width: '24%' }} />
-                <col style={{ width: '7%' }} />
+                <col style={{ width: '9%' }} />
+                <col style={{ width: '19.5%' }} />
+                <col style={{ width: '6.5%' }} />
               </colgroup>
               <thead>
                 <tr className={`${styles.excelHeaderRow} text-[10px] font-mono uppercase tracking-wider select-none`}>
@@ -1034,6 +1143,17 @@ export const CustomersListView: React.FC = () => {
                     <span className="inline-flex items-center justify-center gap-1">
                       <span>Loans</span>
                       {sortKey === 'activeLoansCount' && (sortDir === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />)}
+                    </span>
+                  </th>
+                  <th
+                    onClick={() => handleSort('customerStatus')}
+                    className={`${styles.excelTh} ${styles.excelThSortable} ${
+                      sortKey === 'customerStatus' ? styles.excelThActive : ''
+                    } text-center cursor-pointer`}
+                  >
+                    <span className="inline-flex items-center justify-center gap-1">
+                      <span>Status</span>
+                      {sortKey === 'customerStatus' && (sortDir === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />)}
                     </span>
                   </th>
                   <th className={`${styles.excelTh} text-left`}>
@@ -1136,18 +1256,22 @@ export const CustomersListView: React.FC = () => {
                         >
                           {c.totalLoansCount || 0}
                         </span>
-                        {(c.totalLoansCount || 0) > 0 && (
-                          <span className={`font-mono text-[9.5px] font-bold whitespace-nowrap ${
-                            c.activeLoansCount === 0 ? 'text-slate-500' : 'text-emerald-600'
-                          }`}>
-                            {c.activeLoansCount === 0
-                              ? 'Closed'
-                              : c.closedLoansCount > 0
-                                ? `${c.activeLoansCount}A · ${c.closedLoansCount}C`
-                                : 'Active'}
+                        {(c.totalLoansCount || 0) > 0 && c.activeLoansCount > 0 && c.closedLoansCount > 0 && (
+                          <span className="font-mono text-[9.5px] font-bold whitespace-nowrap text-slate-500">
+                            {c.activeLoansCount}A · {c.closedLoansCount}C
                           </span>
                         )}
                       </div>
+                    </td>
+
+                    <td className={`${styles.excelTd} text-center whitespace-nowrap`}>
+                      {c.customerStatus === 'No Loans' ? (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-500 border border-slate-200">
+                          No Loans
+                        </span>
+                      ) : (
+                        <StatusPill status={c.customerStatus} size="xs" />
+                      )}
                     </td>
 
                     <td className={styles.excelTd}>
@@ -1208,7 +1332,10 @@ export const CustomersListView: React.FC = () => {
                     ₹{filteredClosingBalance.toLocaleString('en-IN')}
                   </td>
                   <td className={`${styles.excelFootTd} text-center text-slate-800 tabular-nums`}>
-                    {filteredActiveLoans}
+                    {filteredTotalLoans}
+                  </td>
+                  <td className={`${styles.excelFootTd} text-center text-[10.5px] text-slate-600 whitespace-nowrap`}>
+                    {filteredActiveLoansCount}A · {filteredClosedLoansCount}C
                   </td>
                   <td className={styles.excelFootTd} />
                   <td className={styles.excelFootTd} />
