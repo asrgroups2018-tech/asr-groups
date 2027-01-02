@@ -7,6 +7,7 @@ import styles from './LoansListView.module.css';
 import { useApp } from '@/lib/store';
 import { Loan } from '@/lib/types';
 import { isPaidStatus } from '@/lib/utils/statusMapping';
+import { computeLoanInterestSplit } from '@/lib/utils/interestSplit';
 import {
   CreditCard,
   Plus,
@@ -137,6 +138,7 @@ export const LoansListView: React.FC = () => {
   const router = useRouter();
   const {
     loans,
+    companies,
     setSelectedLoanId,
     deleteLoan,
     updateLoanOpeningBalance,
@@ -484,10 +486,42 @@ export const LoansListView: React.FC = () => {
     () => filteredAndSortedLoans.reduce((sum, l) => sum + (l.disbursedAmount || 0), 0),
     [filteredAndSortedLoans]
   );
-  const totalInterestAmount = useMemo(
-    () => filteredAndSortedLoans.reduce((sum, l) => sum + (l.interestAmount || 0), 0),
-    [filteredAndSortedLoans]
-  );
+  const loanInterestSplitById = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof computeLoanInterestSplit>>();
+    filteredAndSortedLoans.forEach((l) => {
+      map.set(
+        l.id,
+        computeLoanInterestSplit({
+          totalAmount: l.totalAmount,
+          disbursedAmount: l.disbursedAmount,
+          interestAmount: l.interestAmount,
+          splits: l.splits,
+          companies,
+        })
+      );
+    });
+    return map;
+  }, [filteredAndSortedLoans, companies]);
+
+  const { totalInterestAmount, totalAsrInterestAmount, totalOutsideInterestAmount } = useMemo(() => {
+    let total = 0;
+    let asr = 0;
+    let outside = 0;
+    filteredAndSortedLoans.forEach((l) => {
+      const loanInt = Math.max(0, Math.round(Number(l.interestAmount || 0)));
+      total += loanInt;
+      const split = loanInterestSplitById.get(l.id);
+      if (split) {
+        asr += split.asrInterest;
+        outside += split.outsideInterest;
+      }
+    });
+    return {
+      totalInterestAmount: total,
+      totalAsrInterestAmount: asr,
+      totalOutsideInterestAmount: outside,
+    };
+  }, [filteredAndSortedLoans, loanInterestSplitById]);
   const totalCollectedAmount = useMemo(
     () => filteredAndSortedLoans.reduce((sum, l) => sum + (l.totalCollected || 0), 0),
     [filteredAndSortedLoans]
@@ -663,15 +697,23 @@ export const LoansListView: React.FC = () => {
               <TrendingUp className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
             </div>
           </div>
-          <div className="flex items-baseline min-w-0">
+          <div className="flex items-baseline justify-between gap-2 min-w-0 flex-wrap">
             <MoneyDisplay
               amount={totalInterestAmount}
               size="lg"
               amountClassName="text-[#701A35] font-black text-base sm:text-xl leading-none tracking-tight"
             />
+            <span className="text-[10px] font-mono font-bold text-amber-800/90 tabular-nums">
+              {totalPortfolioAmount > 0 ? ((totalInterestAmount / totalPortfolioAmount) * 100).toFixed(1) : 0}% margin
+            </span>
           </div>
-          <div className={`${styles.kpiFooter} text-[10px] sm:text-[11px] text-amber-800 font-semibold leading-tight`}>
-            {totalPortfolioAmount > 0 ? ((totalInterestAmount / totalPortfolioAmount) * 100).toFixed(1) : 0}% portfolio margin
+          <div className={`${styles.kpiFooter} flex items-center justify-between gap-2 flex-wrap text-[10px] font-mono font-bold leading-tight`}>
+            <span className="text-emerald-700 dark:text-emerald-300 tabular-nums">
+              ASR: ₹{totalAsrInterestAmount.toLocaleString('en-IN')}
+            </span>
+            <span className="text-purple-700 dark:text-purple-300 tabular-nums">
+              Outside: ₹{totalOutsideInterestAmount.toLocaleString('en-IN')}
+            </span>
           </div>
         </div>
 
@@ -1119,16 +1161,16 @@ export const LoansListView: React.FC = () => {
             <table className={styles.excelTable}>
               <colgroup>
                 <col style={{ width: '3.5%' }} />
-                <col style={{ width: '17.5%' }} />
-                <col style={{ width: '7.5%' }} />
-                <col style={{ width: '7.5%' }} />
+                <col style={{ width: '16.5%' }} />
+                <col style={{ width: '8%' }} />
                 <col style={{ width: '9.5%' }} />
                 <col style={{ width: '9.5%' }} />
-                <col style={{ width: '5%' }} />
-                <col style={{ width: '12%' }} />
-                <col style={{ width: '8.5%' }} />
-                <col style={{ width: '10.5%' }} />
-                <col style={{ width: '9%' }} />
+                <col style={{ width: '8%' }} />
+                <col style={{ width: '4.5%' }} />
+                <col style={{ width: '15.5%' }} />
+                <col style={{ width: '7.5%' }} />
+                <col style={{ width: '9.5%' }} />
+                <col style={{ width: '8%' }} />
               </colgroup>
               <thead>
                 <tr className={`${styles.excelHeaderRow} text-[10px] font-mono uppercase tracking-wider select-none`}>
@@ -1164,7 +1206,7 @@ export const LoansListView: React.FC = () => {
                   <th
                     onClick={() => handleSort('interestAmount')}
                     className={`${styles.excelTh} ${styles.excelThSortable} text-right cursor-pointer leading-tight`}
-                    title="Sort by Upfront Interest (ASR Profit)"
+                    title="Sort by Upfront Interest (ASR & Outside Split)"
                   >
                     Interest (₹)
                   </th>
@@ -1320,12 +1362,37 @@ export const LoansListView: React.FC = () => {
                           )}
                         </td>
 
-                        {/* Cell 3: Interest Amount */}
+                        {/* Cell 3: Interest Amount + Dynamic ASR vs Outside Ownership Breakdown */}
                         <td className={`${styles.excelTd} text-right font-mono`}>
                           {loan.interestAmount != null && loan.interestAmount > 0 ? (
-                            <span className="inline-block px-1.5 py-0.5 rounded-md bg-amber-100/90 text-amber-950 border border-amber-300/80 font-mono text-[11px] font-bold whitespace-nowrap">
-                              ₹{loan.interestAmount.toLocaleString('en-IN')}
-                            </span>
+                            (() => {
+                              const splitInfo = loanInterestSplitById.get(loan.id);
+                              return (
+                                <div className="flex flex-col items-end gap-0.5 min-w-0">
+                                  <span className="inline-block px-1.5 py-0.5 rounded-md bg-amber-100/90 text-amber-950 border border-amber-300/80 font-mono text-[11px] font-bold">
+                                    ₹{loan.interestAmount.toLocaleString('en-IN')}
+                                  </span>
+                                  {splitInfo && splitInfo.ownershipKind === 'MIXED' ? (
+                                    <div className="flex flex-col items-end text-[9px] font-bold tabular-nums leading-tight">
+                                      <span className="text-emerald-700 dark:text-emerald-300">
+                                        ASR ₹{splitInfo.asrInterest.toLocaleString('en-IN')}
+                                      </span>
+                                      <span className="text-purple-700 dark:text-purple-300">
+                                        Out ₹{splitInfo.outsideInterest.toLocaleString('en-IN')}
+                                      </span>
+                                    </div>
+                                  ) : splitInfo && splitInfo.ownershipKind === 'OUTSIDE' ? (
+                                    <span className="text-[9.5px] font-bold text-purple-700 dark:text-purple-300 leading-tight">
+                                      Outside
+                                    </span>
+                                  ) : splitInfo && splitInfo.ownershipKind === 'ASR' ? (
+                                    <span className="text-[9.5px] font-bold text-emerald-700 dark:text-emerald-300 leading-tight">
+                                      ASR Own
+                                    </span>
+                                  ) : null}
+                                </div>
+                              );
+                            })()
                           ) : (
                             <span className="text-slate-400 font-mono text-xs font-bold">—</span>
                           )}

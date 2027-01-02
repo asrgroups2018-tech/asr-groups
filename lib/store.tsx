@@ -913,6 +913,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       status?: string;
       frequency?: string;
       startDate?: string;
+      disbursedAmount?: number | null;
+      interestAmount?: number | null;
       openingBalance?: number;
       openingBalanceType?: 'DEBIT' | 'CREDIT';
       installments: {

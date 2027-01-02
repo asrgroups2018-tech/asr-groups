@@ -1145,6 +1145,8 @@ export interface CompanyFundedLoanExport {
   loanTotalAmount: number;
   splitPercent: number;
   companyFundedAmount: number;
+  companyPrincipalAmount: number;
+  companyInterestAmount: number;
   companyCollectedAmount: number;
   companyBalanceAmount: number;
 }
@@ -1168,6 +1170,8 @@ export interface CompanyExportRow {
   openingBalance: number;
   openingBalanceType: 'DEBIT' | 'CREDIT';
   totalFunded: number;
+  totalPrincipal: number;
+  totalInterest: number;
   totalCollected: number;
   totalBalanceDue: number;
   activeLoansCount: number;
@@ -1230,6 +1234,8 @@ export async function exportCompaniesToExcel(
     'Opening Bal (INR)',
     'Bal Type',
     'Total Funded (INR)',
+    'Principal Given (INR)',
+    'Interest Earned (INR)',
     'Collected (INR)',
     'Balance Due (INR)',
     'Funded Loans',
@@ -1237,6 +1243,14 @@ export async function exportCompaniesToExcel(
 
   const colCount = headers.length;
   const totalFunded = rows.reduce((sum, r) => sum + (Number(r.totalFunded) || 0), 0);
+  const totalPrincipal = rows.reduce((sum, r) => sum + (Number(r.totalPrincipal) || 0), 0);
+  const totalInterest = rows.reduce((sum, r) => sum + (Number(r.totalInterest) || 0), 0);
+  const asrInterest = rows
+    .filter((r) => !r.isOutsideParty)
+    .reduce((sum, r) => sum + (Number(r.totalInterest) || 0), 0);
+  const outsideInterest = rows
+    .filter((r) => r.isOutsideParty)
+    .reduce((sum, r) => sum + (Number(r.totalInterest) || 0), 0);
   const totalCollected = rows.reduce((sum, r) => sum + (Number(r.totalCollected) || 0), 0);
   const totalBalance = rows.reduce((sum, r) => sum + (Number(r.totalBalanceDue) || 0), 0);
   const totalOpening = rows.reduce((sum, r) => sum + (Number(r.openingBalance) || 0), 0);
@@ -1252,7 +1266,7 @@ export async function exportCompaniesToExcel(
 
   ws.mergeCells(2, 1, 2, colCount);
   const subtitleCell = ws.getCell('A2');
-  subtitleCell.value = `Exported ${new Date().toLocaleString('en-IN')}${subtitleTag ? `   •   ${subtitleTag}` : ''}   •   ${rows.length} ${rows.length === 1 ? 'Company' : 'Companies'}   •   Funded: ₹${totalFunded.toLocaleString('en-IN')}   •   Collected: ₹${totalCollected.toLocaleString('en-IN')}   •   Balance Due: ₹${totalBalance.toLocaleString('en-IN')}`;
+  subtitleCell.value = `Exported ${new Date().toLocaleString('en-IN')}${subtitleTag ? `   •   ${subtitleTag}` : ''}   •   ${rows.length} ${rows.length === 1 ? 'Company' : 'Companies'}   •   Funded: ₹${totalFunded.toLocaleString('en-IN')}   •   Principal: ₹${totalPrincipal.toLocaleString('en-IN')}   •   Interest: ₹${totalInterest.toLocaleString('en-IN')} (ASR ₹${asrInterest.toLocaleString('en-IN')} | Out ₹${outsideInterest.toLocaleString('en-IN')})   •   Collected: ₹${totalCollected.toLocaleString('en-IN')}   •   Balance Due: ₹${totalBalance.toLocaleString('en-IN')}`;
   subtitleCell.font = { name: 'Calibri', size: 10, italic: true, bold: true, color: { argb: 'FF701A35' } };
   subtitleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFAF3E4' } };
   subtitleCell.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
@@ -1271,6 +1285,8 @@ export async function exportCompaniesToExcel(
     'left',
     'right',
     'center',
+    'right',
+    'right',
     'right',
     'right',
     'right',
@@ -1327,6 +1343,8 @@ export async function exportCompaniesToExcel(
       Number(r.openingBalance) || 0,
       r.openingBalance > 0 ? (r.openingBalanceType === 'CREDIT' ? 'Cr' : 'Dr') : '—',
       Number(r.totalFunded) || 0,
+      Number(r.totalPrincipal) || 0,
+      Number(r.totalInterest) || 0,
       Number(r.totalCollected) || 0,
       Number(r.totalBalanceDue) || 0,
       Number(r.activeLoansCount) || 0,
@@ -1358,14 +1376,17 @@ export async function exportCompaniesToExcel(
         fillArgb = r.isOutsideParty ? 'FFF5F3FF' : 'FFECFDF5';
         fontColor = r.isOutsideParty ? 'FF6D28D9' : 'FF047857';
         isBold = true;
-      } else if (colIdx === 7 || colIdx === 9 || colIdx === 10 || colIdx === 11) {
+      } else if (colIdx === 7 || colIdx === 9 || colIdx === 10 || colIdx === 11 || colIdx === 12 || colIdx === 13) {
         cell.numFmt = '"₹"#,##0';
         const amt = Number(val) || 0;
-        isBold = amt > 0 || colIdx === 11;
-        if (colIdx === 10) fontColor = amt > 0 ? 'FF047857' : 'FF94A3B8';
-        else if (colIdx === 11) fontColor = amt > 0 ? 'FFBE123C' : 'FF047857';
+        isBold = amt > 0 || colIdx === 13;
+        if (colIdx === 11) {
+          fillArgb = amt > 0 ? (r.isOutsideParty ? 'FFF5F3FF' : 'FFECFDF5') : baseFill;
+          fontColor = amt > 0 ? (r.isOutsideParty ? 'FF6D28D9' : 'FF047857') : 'FF94A3B8';
+        } else if (colIdx === 12) fontColor = amt > 0 ? 'FF047857' : 'FF94A3B8';
+        else if (colIdx === 13) fontColor = amt > 0 ? 'FFBE123C' : 'FF047857';
         else fontColor = amt > 0 ? 'FF0F172A' : 'FF94A3B8';
-      } else if (colIdx === 12) {
+      } else if (colIdx === 14) {
         isBold = Number(val) > 0;
         fontColor = Number(val) > 0 ? 'FF047857' : 'FF94A3B8';
       }
@@ -1402,19 +1423,21 @@ export async function exportCompaniesToExcel(
   if (rows.length > 0) {
     footerRow.getCell(8).value = { formula: `SUM(H${firstDataRow}:H${lastDataRow})`, result: totalOpening };
     footerRow.getCell(10).value = { formula: `SUM(J${firstDataRow}:J${lastDataRow})`, result: totalFunded };
-    footerRow.getCell(11).value = { formula: `SUM(K${firstDataRow}:K${lastDataRow})`, result: totalCollected };
-    footerRow.getCell(12).value = { formula: `SUM(L${firstDataRow}:L${lastDataRow})`, result: totalBalance };
-    footerRow.getCell(13).value = { formula: `SUM(M${firstDataRow}:M${lastDataRow})`, result: totalLoans };
+    footerRow.getCell(11).value = { formula: `SUM(K${firstDataRow}:K${lastDataRow})`, result: totalPrincipal };
+    footerRow.getCell(12).value = { formula: `SUM(L${firstDataRow}:L${lastDataRow})`, result: totalInterest };
+    footerRow.getCell(13).value = { formula: `SUM(M${firstDataRow}:M${lastDataRow})`, result: totalCollected };
+    footerRow.getCell(14).value = { formula: `SUM(N${firstDataRow}:N${lastDataRow})`, result: totalBalance };
+    footerRow.getCell(15).value = { formula: `SUM(O${firstDataRow}:O${lastDataRow})`, result: totalLoans };
   }
-  [8, 10, 11, 12].forEach((c) => {
+  [8, 10, 11, 12, 13, 14].forEach((c) => {
     footerRow.getCell(c).numFmt = '"₹"#,##0';
   });
 
-  [12, 26, 19, 24, 28, 28, 36, 18, 10, 18, 18, 18, 13].forEach((w, idx) => {
+  [12, 26, 19, 24, 28, 28, 36, 18, 10, 18, 19, 19, 18, 18, 13].forEach((w, idx) => {
     ws.getColumn(idx + 1).width = w;
   });
 
-  // Sheet 2: Detailed Borrower Loan Portfolio (To whom each company gave, how much, collected, & balance)
+  // Sheet 2: Detailed Borrower Loan Portfolio (To whom each company gave, principal, interest, collected, & balance)
   const wsLoans = workbook.addWorksheet('Funded Loans Ledger', {
     views: [{ state: 'frozen', ySplit: 3, activeCell: 'A4' }],
     pageSetup: { orientation: 'landscape', fitToPage: true },
@@ -1431,6 +1454,8 @@ export async function exportCompaniesToExcel(
     'Facility Total (INR)',
     'Share %',
     'Company Funded (INR)',
+    'Company Principal (INR)',
+    'Company Interest (INR)',
     'Collected (INR)',
     'Balance Due (INR)',
     'Status',
@@ -1442,7 +1467,7 @@ export async function exportCompaniesToExcel(
 
   wsLoans.mergeCells(1, 1, 1, loanHeaders.length);
   const lTitle = wsLoans.getCell('A1');
-  lTitle.value = 'ASR GROUP — COMPANY-WISE FUNDED BORROWER LOANS, COLLECTIONS & BALANCES';
+  lTitle.value = 'ASR GROUP — COMPANY-WISE FUNDED BORROWER LOANS, INTEREST SPLITS & BALANCES';
   lTitle.font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FFEED8A1' } };
   lTitle.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF5C142B' } };
   lTitle.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
@@ -1450,7 +1475,7 @@ export async function exportCompaniesToExcel(
 
   wsLoans.mergeCells(2, 1, 2, loanHeaders.length);
   const lSub = wsLoans.getCell('A2');
-  lSub.value = `Borrower allocations across ${rows.length} ${rows.length === 1 ? 'company' : 'companies'}   •   Total Funded: ₹${totalFunded.toLocaleString('en-IN')}   •   Collected: ₹${totalCollected.toLocaleString('en-IN')}   •   Balance Due: ₹${totalBalance.toLocaleString('en-IN')}`;
+  lSub.value = `Borrower allocations across ${rows.length} ${rows.length === 1 ? 'company' : 'companies'}   •   Total Funded: ₹${totalFunded.toLocaleString('en-IN')}   •   Principal: ₹${totalPrincipal.toLocaleString('en-IN')}   •   Interest: ₹${totalInterest.toLocaleString('en-IN')} (ASR ₹${asrInterest.toLocaleString('en-IN')} | Outside ₹${outsideInterest.toLocaleString('en-IN')})   •   Collected: ₹${totalCollected.toLocaleString('en-IN')}   •   Balance Due: ₹${totalBalance.toLocaleString('en-IN')}`;
   lSub.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF701A35' } };
   lSub.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFAF3E4' } };
   lSub.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
@@ -1459,7 +1484,7 @@ export async function exportCompaniesToExcel(
   const lHeaderRow = wsLoans.getRow(3);
   lHeaderRow.height = 26;
   const loanAligns: Array<'left' | 'center' | 'right'> = [
-    'center', 'left', 'center', 'center', 'left', 'left', 'center', 'right', 'center', 'right', 'right', 'right', 'center',
+    'center', 'left', 'center', 'center', 'left', 'left', 'center', 'right', 'center', 'right', 'right', 'right', 'right', 'right', 'center',
   ];
   loanHeaders.forEach((h, idx) => {
     const cell = lHeaderRow.getCell(idx + 1);
@@ -1490,6 +1515,8 @@ export async function exportCompaniesToExcel(
       fl.loanTotalAmount,
       `${fl.splitPercent}%`,
       fl.companyFundedAmount,
+      fl.companyPrincipalAmount,
+      fl.companyInterestAmount,
       fl.companyCollectedAmount,
       fl.companyBalanceAmount,
       fl.status,
@@ -1504,7 +1531,7 @@ export async function exportCompaniesToExcel(
         left: { style: 'thin', color: { argb: 'FFE5DDD0' } },
         right: { style: 'thin', color: { argb: 'FFE5DDD0' } },
       };
-      if (cIdx === 7 || cIdx === 9 || cIdx === 10 || cIdx === 11) {
+      if (cIdx === 7 || cIdx === 9 || cIdx === 10 || cIdx === 11 || cIdx === 12 || cIdx === 13) {
         cell.numFmt = '"₹"#,##0';
         const amt = Number(val) || 0;
         cell.font = {
@@ -1513,13 +1540,19 @@ export async function exportCompaniesToExcel(
           bold: true,
           color: {
             argb:
-              cIdx === 10 && amt > 0
-                ? 'FF047857'
-                : cIdx === 11
-                  ? amt > 0
-                    ? 'FFBE123C'
+              cIdx === 11
+                ? amt > 0
+                  ? comp.isOutsideParty
+                    ? 'FF6D28D9'
                     : 'FF047857'
-                  : 'FF0F172A',
+                  : 'FF94A3B8'
+                : cIdx === 12 && amt > 0
+                  ? 'FF047857'
+                  : cIdx === 13
+                    ? amt > 0
+                      ? 'FFBE123C'
+                      : 'FF047857'
+                    : 'FF0F172A',
           },
         };
       } else {
@@ -1553,13 +1586,15 @@ export async function exportCompaniesToExcel(
     const endLoanRow = 3 + flattenedLoans.length;
     lFootRow.getCell(8).value = { formula: `SUM(H4:H${endLoanRow})`, result: flattenedLoans.reduce((s, x) => s + x.fl.loanTotalAmount, 0) };
     lFootRow.getCell(10).value = { formula: `SUM(J4:J${endLoanRow})`, result: flattenedLoans.reduce((s, x) => s + x.fl.companyFundedAmount, 0) };
-    lFootRow.getCell(11).value = { formula: `SUM(K4:K${endLoanRow})`, result: flattenedLoans.reduce((s, x) => s + x.fl.companyCollectedAmount, 0) };
-    lFootRow.getCell(12).value = { formula: `SUM(L4:L${endLoanRow})`, result: flattenedLoans.reduce((s, x) => s + x.fl.companyBalanceAmount, 0) };
+    lFootRow.getCell(11).value = { formula: `SUM(K4:K${endLoanRow})`, result: flattenedLoans.reduce((s, x) => s + x.fl.companyPrincipalAmount, 0) };
+    lFootRow.getCell(12).value = { formula: `SUM(L4:L${endLoanRow})`, result: flattenedLoans.reduce((s, x) => s + x.fl.companyInterestAmount, 0) };
+    lFootRow.getCell(13).value = { formula: `SUM(M4:M${endLoanRow})`, result: flattenedLoans.reduce((s, x) => s + x.fl.companyCollectedAmount, 0) };
+    lFootRow.getCell(14).value = { formula: `SUM(N4:N${endLoanRow})`, result: flattenedLoans.reduce((s, x) => s + x.fl.companyBalanceAmount, 0) };
   }
-  [8, 10, 11, 12].forEach((c) => {
+  [8, 10, 11, 12, 13, 14].forEach((c) => {
     lFootRow.getCell(c).numFmt = '"₹"#,##0';
   });
-  [14, 24, 15, 13, 28, 15, 13, 18, 10, 20, 18, 18, 13].forEach((w, idx) => {
+  [14, 24, 15, 13, 28, 15, 13, 18, 10, 20, 20, 20, 18, 18, 13].forEach((w, idx) => {
     wsLoans.getColumn(idx + 1).width = w;
   });
 
@@ -1705,13 +1740,21 @@ export async function exportCompaniesToPDF(
       comp.openingBalance > 0
         ? `${pdfMoney(comp.openingBalance)} ${comp.openingBalanceType === 'CREDIT' ? 'Cr' : 'Dr'}`
         : 'INR 0';
+    const yieldPct =
+      comp.totalFunded > 0 ? ((comp.totalInterest / comp.totalFunded) * 100).toFixed(1) : '0.0';
 
     let cursorY = drawKpiCards(73, [
       {
-        label: `${comp.shortCode} FUNDED LOANS`,
+        label: `${comp.shortCode} CAPITAL FUNDED`,
         value: pdfMoney(comp.totalFunded),
-        sub: `${comp.activeLoansCount || 0} Funded ${(comp.activeLoansCount || 0) === 1 ? 'Loan' : 'Loans'}`,
+        sub: `Prin: ${pdfMoney(comp.totalPrincipal)} · ${comp.activeLoansCount || 0} ${(comp.activeLoansCount || 0) === 1 ? 'Loan' : 'Loans'}`,
         accent: [112, 26, 53],
+      },
+      {
+        label: 'UPFRONT INTEREST EARNED',
+        value: pdfMoney(comp.totalInterest),
+        sub: `${yieldPct}% yield · ${comp.isOutsideParty ? 'Outside Share' : 'ASR Profit'}`,
+        accent: comp.isOutsideParty ? [109, 40, 217] : [180, 125, 30],
       },
       {
         label: 'COLLECTED / RECEIVED',
@@ -1720,16 +1763,10 @@ export async function exportCompaniesToPDF(
         accent: [4, 120, 87],
       },
       {
-        label: 'PENDING BALANCE DUE',
+        label: 'BALANCE DUE & OPENING',
         value: pdfMoney(comp.totalBalanceDue),
-        sub: comp.totalBalanceDue === 0 ? 'Fully settled' : 'Outstanding from borrowers',
+        sub: `Open: ${openStr} · ${comp.totalBalanceDue === 0 ? 'Settled' : 'Pending'}`,
         accent: comp.totalBalanceDue > 0 ? [190, 18, 60] : [4, 120, 87],
-      },
-      {
-        label: 'OPENING LEDGER BALANCE',
-        value: openStr,
-        sub: comp.ownerName ? `Owner: ${comp.ownerName}` : ownershipLabel,
-        accent: [29, 78, 216],
       },
     ]);
 
@@ -1834,10 +1871,12 @@ export async function exportCompaniesToPDF(
 
     cursorY = ((doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY || cursorY + 70) + 10;
 
-    // Section 3: Funded Loans Portfolio — To whom they gave, how much, collected & pending balance
+    // Section 3: Funded Loans Portfolio — To whom they gave, principal, interest, collected & balance
     const flRows = comp.fundedLoans || [];
     const sumFacility = flRows.reduce((s, f) => s + f.loanTotalAmount, 0);
     const sumFunded = flRows.reduce((s, f) => s + f.companyFundedAmount, 0);
+    const sumPrincipal = flRows.reduce((s, f) => s + f.companyPrincipalAmount, 0);
+    const sumInterest = flRows.reduce((s, f) => s + f.companyInterestAmount, 0);
     const sumCollected = flRows.reduce((s, f) => s + f.companyCollectedAmount, 0);
     const sumBalance = flRows.reduce((s, f) => s + f.companyBalanceAmount, 0);
 
@@ -1845,7 +1884,7 @@ export async function exportCompaniesToPDF(
       startY: cursorY,
       margin: { left: marginX, right: marginX, top: 72, bottom: 34 },
       head: [[
-        { content: `FUNDED LOANS PORTFOLIO — BORROWERS, FUNDED SHARE & PENDING BALANCES (${flRows.length} ${flRows.length === 1 ? 'Loan' : 'Loans'})`, colSpan: 11 },
+        { content: `FUNDED LOANS PORTFOLIO — BORROWERS, PRINCIPAL, INTEREST & BALANCES (${flRows.length} ${flRows.length === 1 ? 'Loan' : 'Loans'})`, colSpan: 13 },
       ], [
         '#',
         'Code',
@@ -1855,6 +1894,8 @@ export async function exportCompaniesToPDF(
         'Facility Total',
         'Share %',
         `${comp.shortCode} Funded`,
+        'Principal',
+        'Interest',
         'Collected',
         'Balance Due',
         'Status',
@@ -1869,11 +1910,13 @@ export async function exportCompaniesToPDF(
             pdfNum(fl.loanTotalAmount),
             `${fl.splitPercent}%`,
             pdfNum(fl.companyFundedAmount),
+            pdfNum(fl.companyPrincipalAmount),
+            pdfNum(fl.companyInterestAmount),
             pdfNum(fl.companyCollectedAmount),
             fl.companyBalanceAmount === 0 ? '0' : pdfNum(fl.companyBalanceAmount),
             fl.status || 'Active',
           ])
-        : [[{ content: 'No funded loans recorded for this company.', colSpan: 11, styles: { halign: 'center', fontStyle: 'italic' } }]],
+        : [[{ content: 'No funded loans recorded for this company.', colSpan: 13, styles: { halign: 'center', fontStyle: 'italic' } }]],
       foot: flRows.length > 0
         ? [[
             '',
@@ -1884,6 +1927,8 @@ export async function exportCompaniesToPDF(
             pdfNum(sumFacility),
             '',
             pdfNum(sumFunded),
+            pdfNum(sumPrincipal),
+            pdfNum(sumInterest),
             pdfNum(sumCollected),
             pdfNum(sumBalance),
             '',
@@ -1893,8 +1938,8 @@ export async function exportCompaniesToPDF(
       theme: 'grid',
       styles: {
         font: 'helvetica',
-        fontSize: 7.4,
-        cellPadding: { top: 4, right: 4.5, bottom: 4, left: 4.5 },
+        fontSize: 7.1,
+        cellPadding: { top: 3.8, right: 4, bottom: 3.8, left: 4 },
         lineColor: [226, 217, 200],
         lineWidth: 0.45,
         textColor: [30, 41, 59],
@@ -1905,48 +1950,55 @@ export async function exportCompaniesToPDF(
         fillColor: [92, 20, 43],
         textColor: [238, 216, 161],
         fontStyle: 'bold',
-        fontSize: 7.4,
+        fontSize: 7.1,
       },
       footStyles: {
         fillColor: [245, 233, 204],
         textColor: [92, 20, 43],
         fontStyle: 'bold',
-        fontSize: 7.8,
+        fontSize: 7.4,
       },
       alternateRowStyles: { fillColor: [251, 248, 242] },
       columnStyles: {
-        0: { cellWidth: 22, halign: 'center' },
-        1: { cellWidth: 52, halign: 'center', fontStyle: 'bold' },
-        2: { cellWidth: 144, fontStyle: 'bold', textColor: [92, 20, 43] },
-        3: { cellWidth: 68 },
-        4: { cellWidth: 60, halign: 'center' },
-        5: { cellWidth: 78, halign: 'right' },
-        6: { cellWidth: 46, halign: 'center' },
-        7: { cellWidth: 82, halign: 'right', fontStyle: 'bold' },
-        8: { cellWidth: 80, halign: 'right', fontStyle: 'bold' },
-        9: { cellWidth: 84, halign: 'right', fontStyle: 'bold' },
-        10: { cellWidth: 'auto', halign: 'center', fontStyle: 'bold' },
+        0: { cellWidth: 20, halign: 'center' },
+        1: { cellWidth: 46, halign: 'center', fontStyle: 'bold' },
+        2: { cellWidth: 112, fontStyle: 'bold', textColor: [92, 20, 43] },
+        3: { cellWidth: 56 },
+        4: { cellWidth: 54, halign: 'center' },
+        5: { cellWidth: 68, halign: 'right' },
+        6: { cellWidth: 40, halign: 'center' },
+        7: { cellWidth: 68, halign: 'right', fontStyle: 'bold' },
+        8: { cellWidth: 66, halign: 'right' },
+        9: { cellWidth: 64, halign: 'right', fontStyle: 'bold' },
+        10: { cellWidth: 64, halign: 'right', fontStyle: 'bold' },
+        11: { cellWidth: 68, halign: 'right', fontStyle: 'bold' },
+        12: { cellWidth: 'auto', halign: 'center', fontStyle: 'bold' },
       },
       didParseCell: (hookData) => {
         const col = hookData.column.index;
         if ((hookData.section === 'head' && hookData.row.index === 1) || hookData.section === 'foot') {
-          if ([0, 1, 4, 6, 10].includes(col)) hookData.cell.styles.halign = 'center';
-          if ([5, 7, 8, 9].includes(col)) hookData.cell.styles.halign = 'right';
+          if ([0, 1, 4, 6, 12].includes(col)) hookData.cell.styles.halign = 'center';
+          if ([5, 7, 8, 9, 10, 11].includes(col)) hookData.cell.styles.halign = 'right';
         }
         if (hookData.section === 'foot') {
-          if (col === 8) hookData.cell.styles.textColor = [4, 120, 87];
-          if (col === 9) hookData.cell.styles.textColor = sumBalance > 0 ? [190, 18, 60] : [4, 120, 87];
+          if (col === 9) hookData.cell.styles.textColor = comp.isOutsideParty ? [109, 40, 217] : [4, 120, 87];
+          if (col === 10) hookData.cell.styles.textColor = [4, 120, 87];
+          if (col === 11) hookData.cell.styles.textColor = sumBalance > 0 ? [190, 18, 60] : [4, 120, 87];
         }
         if (hookData.section === 'body' && flRows.length > 0) {
-          if (col === 8) {
+          if (col === 9) {
+            const val = Number(String(hookData.cell.raw || '').replace(/[^\d]/g, ''));
+            hookData.cell.styles.textColor = val > 0 ? (comp.isOutsideParty ? [109, 40, 217] : [4, 120, 87]) : [100, 116, 139];
+          }
+          if (col === 10) {
             const val = Number(String(hookData.cell.raw || '').replace(/[^\d]/g, ''));
             hookData.cell.styles.textColor = val > 0 ? [4, 120, 87] : [100, 116, 139];
           }
-          if (col === 9) {
+          if (col === 11) {
             const val = Number(String(hookData.cell.raw || '').replace(/[^\d]/g, ''));
             hookData.cell.styles.textColor = val > 0 ? [190, 18, 60] : [4, 120, 87];
           }
-          if (col === 10) {
+          if (col === 12) {
             const st = String(hookData.cell.raw || '').toLowerCase();
             if (st === 'closed' || st === 'paid' || st === 'cleared') {
               hookData.cell.styles.textColor = [5, 150, 105];
@@ -1969,6 +2021,14 @@ export async function exportCompaniesToPDF(
     renderCompanyDossier(rows[0], false);
   } else {
     const totalFunded = rows.reduce((sum, r) => sum + (Number(r.totalFunded) || 0), 0);
+    const totalPrincipal = rows.reduce((sum, r) => sum + (Number(r.totalPrincipal) || 0), 0);
+    const totalInterest = rows.reduce((sum, r) => sum + (Number(r.totalInterest) || 0), 0);
+    const asrInterest = rows
+      .filter((r) => !r.isOutsideParty)
+      .reduce((sum, r) => sum + (Number(r.totalInterest) || 0), 0);
+    const outsideInterest = rows
+      .filter((r) => r.isOutsideParty)
+      .reduce((sum, r) => sum + (Number(r.totalInterest) || 0), 0);
     const totalCollected = rows.reduce((sum, r) => sum + (Number(r.totalCollected) || 0), 0);
     const totalBalance = rows.reduce((sum, r) => sum + (Number(r.totalBalanceDue) || 0), 0);
     const totalLoans = rows.reduce((sum, r) => sum + (Number(r.activeLoansCount) || 0), 0);
@@ -1979,16 +2039,16 @@ export async function exportCompaniesToPDF(
       ? `${subtitleTag} (${rows.length} Companies)`
       : `${rows.length} Companies`;
     drawHeaderBanner(
-      'FUNDING COMPANIES — MASTER REGISTRY & DETAILED STATEMENTS',
+      'FUNDING COMPANIES — MASTER REGISTRY & INTEREST STATEMENTS',
       scopeText,
       `Generated ${generatedStr}`
     );
 
     const kpiEndY = drawKpiCards(73, [
-      { label: 'COMPANIES IN REPORT', value: `${rows.length} (${asrEntities} ASR · ${outsideEntities} Out)`, sub: 'Full Dossiers on next pages', accent: [112, 26, 53] },
-      { label: 'TOTAL FUNDED LOANS', value: pdfMoney(totalFunded), sub: `${totalLoans} Active Loan Splits`, accent: [180, 125, 30] },
-      { label: 'COLLECTED / RECEIVED', value: pdfMoney(totalCollected), sub: totalFunded > 0 ? `${Math.round((totalCollected / totalFunded) * 100)}% recovered` : '—', accent: [4, 120, 87] },
-      { label: 'PENDING BALANCE DUE', value: pdfMoney(totalBalance), sub: 'Remaining from borrowers', accent: totalBalance > 0 ? [190, 18, 60] : [4, 120, 87] },
+      { label: 'COMPANIES IN REPORT', value: `${rows.length} (${asrEntities} ASR · ${outsideEntities} Out)`, sub: `${totalLoans} Funded Loans · Full Dossiers Follow`, accent: [112, 26, 53] },
+      { label: 'TOTAL FUNDED & PRINCIPAL', value: pdfMoney(totalFunded), sub: `Principal Given: ${pdfMoney(totalPrincipal)}`, accent: [29, 78, 216] },
+      { label: 'UPFRONT INTEREST EARNED', value: pdfMoney(totalInterest), sub: `ASR: ${pdfNum(asrInterest)} · Outside: ${pdfNum(outsideInterest)}`, accent: [180, 125, 30] },
+      { label: 'COLLECTED & BALANCE DUE', value: pdfMoney(totalCollected), sub: `Pending Due: ${pdfMoney(totalBalance)}`, accent: totalBalance > 0 ? [190, 18, 60] : [4, 120, 87] },
     ]);
 
     autoTable(doc, {
@@ -2000,9 +2060,10 @@ export async function exportCompaniesToPDF(
         'Company Name',
         'Ownership',
         'Owner / Contact',
-        'GST / PAN',
         'Opening Bal',
         'Funded (INR)',
+        'Principal (INR)',
+        'Interest (INR)',
         'Collected (INR)',
         'Balance Due',
         'Loans',
@@ -2013,11 +2074,12 @@ export async function exportCompaniesToPDF(
         r.name,
         r.isOutsideParty ? 'Outside Party' : 'ASR GROUP',
         [r.ownerName, r.phone].filter(Boolean).join('\n') || '—',
-        [r.gstNumber ? `GST: ${r.gstNumber}` : '', r.panNumber ? `PAN: ${r.panNumber}` : ''].filter(Boolean).join('\n') || '—',
         r.openingBalance > 0
           ? `${pdfNum(r.openingBalance)} ${r.openingBalanceType === 'CREDIT' ? 'Cr' : 'Dr'}`
           : '—',
         pdfNum(r.totalFunded),
+        pdfNum(r.totalPrincipal),
+        pdfNum(r.totalInterest),
         pdfNum(r.totalCollected),
         r.totalBalanceDue === 0 ? '0' : pdfNum(r.totalBalanceDue),
         String(r.activeLoansCount || 0),
@@ -2029,8 +2091,9 @@ export async function exportCompaniesToPDF(
         '',
         '',
         '',
-        '',
         pdfNum(totalFunded),
+        pdfNum(totalPrincipal),
+        pdfNum(totalInterest),
         pdfNum(totalCollected),
         pdfNum(totalBalance),
         String(totalLoans),
@@ -2039,8 +2102,8 @@ export async function exportCompaniesToPDF(
       theme: 'grid',
       styles: {
         font: 'helvetica',
-        fontSize: 7.5,
-        cellPadding: { top: 4.5, right: 4.5, bottom: 4.5, left: 4.5 },
+        fontSize: 7.2,
+        cellPadding: { top: 4.2, right: 4, bottom: 4.2, left: 4 },
         lineColor: [226, 217, 200],
         lineWidth: 0.45,
         textColor: [30, 41, 59],
@@ -2051,44 +2114,52 @@ export async function exportCompaniesToPDF(
         fillColor: [92, 20, 43],
         textColor: [238, 216, 161],
         fontStyle: 'bold',
-        fontSize: 7.5,
+        fontSize: 7.2,
       },
       footStyles: {
         fillColor: [245, 233, 204],
         textColor: [92, 20, 43],
         fontStyle: 'bold',
-        fontSize: 8,
+        fontSize: 7.6,
       },
       alternateRowStyles: { fillColor: [251, 248, 242] },
       columnStyles: {
-        0: { cellWidth: 22, halign: 'center' },
-        1: { cellWidth: 44, halign: 'center', fontStyle: 'bold' },
+        0: { cellWidth: 20, halign: 'center' },
+        1: { cellWidth: 42, halign: 'center', fontStyle: 'bold' },
         2: { cellWidth: 112, fontStyle: 'bold', textColor: [92, 20, 43] },
-        3: { cellWidth: 66, halign: 'center' },
-        4: { cellWidth: 100 },
-        5: { cellWidth: 110 },
-        6: { cellWidth: 74, halign: 'right' },
-        7: { cellWidth: 76, halign: 'right', fontStyle: 'bold' },
-        8: { cellWidth: 72, halign: 'right', fontStyle: 'bold' },
-        9: { cellWidth: 76, halign: 'right', fontStyle: 'bold' },
-        10: { cellWidth: 38, halign: 'center', fontStyle: 'bold' },
+        3: { cellWidth: 64, halign: 'center' },
+        4: { cellWidth: 96 },
+        5: { cellWidth: 64, halign: 'right' },
+        6: { cellWidth: 68, halign: 'right', fontStyle: 'bold' },
+        7: { cellWidth: 68, halign: 'right' },
+        8: { cellWidth: 64, halign: 'right', fontStyle: 'bold' },
+        9: { cellWidth: 66, halign: 'right', fontStyle: 'bold' },
+        10: { cellWidth: 68, halign: 'right', fontStyle: 'bold' },
+        11: { cellWidth: 'auto', halign: 'center', fontStyle: 'bold' },
       },
       didParseCell: (hookData) => {
         const col = hookData.column.index;
         if (hookData.section === 'head' || hookData.section === 'foot') {
-          if ([0, 1, 3, 10].includes(col)) hookData.cell.styles.halign = 'center';
-          if ([6, 7, 8, 9].includes(col)) hookData.cell.styles.halign = 'right';
+          if ([0, 1, 3, 11].includes(col)) hookData.cell.styles.halign = 'center';
+          if ([5, 6, 7, 8, 9, 10].includes(col)) hookData.cell.styles.halign = 'right';
         }
         if (hookData.section === 'foot') {
-          if (col === 8) hookData.cell.styles.textColor = [4, 120, 87];
-          if (col === 9) hookData.cell.styles.textColor = totalBalance > 0 ? [190, 18, 60] : [4, 120, 87];
+          if (col === 8) hookData.cell.styles.textColor = [180, 83, 9];
+          if (col === 9) hookData.cell.styles.textColor = [4, 120, 87];
+          if (col === 10) hookData.cell.styles.textColor = totalBalance > 0 ? [190, 18, 60] : [4, 120, 87];
         }
         if (hookData.section === 'body') {
+          const rowItem = rows[hookData.row.index];
           if (col === 8) {
+            const val = Number(String(hookData.cell.raw || '').replace(/[^\d]/g, ''));
+            hookData.cell.styles.textColor =
+              val > 0 ? (rowItem?.isOutsideParty ? [109, 40, 217] : [4, 120, 87]) : [100, 116, 139];
+          }
+          if (col === 9) {
             const val = Number(String(hookData.cell.raw || '').replace(/[^\d]/g, ''));
             hookData.cell.styles.textColor = val > 0 ? [4, 120, 87] : [100, 116, 139];
           }
-          if (col === 9) {
+          if (col === 10) {
             const val = Number(String(hookData.cell.raw || '').replace(/[^\d]/g, ''));
             hookData.cell.styles.textColor = val > 0 ? [190, 18, 60] : [4, 120, 87];
           }

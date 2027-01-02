@@ -11,6 +11,7 @@ import {
   EditableLoanDraft,
   revalidateImportedLoanRow,
 } from '@/lib/utils/loanImportExcel';
+import { computeLoanInterestSplit } from '@/lib/utils/interestSplit';
 import { CompanySplitBadge } from '@/components/ui/CompanySplitBadge';
 import { MoneyDisplay } from '@/components/ui/MoneyDisplay';
 import { CustomSelect } from '@/components/ui/CustomSelect';
@@ -89,6 +90,29 @@ const ImportRowEditorCard: React.FC<ImportRowEditorCardProps> = ({
     const match = paymentModeOptions.find((o) => isChequePaymentMode(o.value));
     return match?.value || 'CHEQUE';
   }, [paymentModeOptions]);
+
+  const liveDraftBreakdown = useMemo(() => {
+    const activeSplits = Object.entries(editDraft.companyPcts)
+      .filter(([, pct]) => (Number(pct) || 0) > 0)
+      .map(([cid, pct]) => {
+        const comp = companies.find((c) => c.id === cid);
+        return {
+          companyId: cid,
+          companyCode: comp?.shortCode || cid,
+          companyName: comp?.name || cid,
+          isOutsideParty: comp?.isOutsideParty,
+          splitPercent: Number(pct) || 0,
+          splitAmount: Math.round(((Number(editDraft.totalAmount) || 0) * (Number(pct) || 0)) / 100),
+        };
+      });
+    return computeLoanInterestSplit({
+      totalAmount: editDraft.totalAmount,
+      disbursedAmount: editDraft.disbursedAmount,
+      interestAmount: editDraft.interestAmount,
+      splits: activeSplits,
+      companies,
+    });
+  }, [editDraft.companyPcts, editDraft.totalAmount, editDraft.disbursedAmount, editDraft.interestAmount, companies]);
 
   return (
   <div className="relative overflow-hidden rounded-xl border border-[#C5A059]/45 bg-[var(--surface)] shadow-[0_12px_34px_rgba(197,160,89,0.12)] p-3.5 sm:p-4 space-y-3.5 animate-in fade-in slide-in-from-top-1 duration-200">
@@ -173,7 +197,19 @@ const ImportRowEditorCard: React.FC<ImportRowEditorCardProps> = ({
           placeholder="e.g. 1,00,000"
           ariaLabel="Total Loan Amount"
           onCommit={(val) =>
-            setEditDraft((d) => (d ? { ...d, totalAmount: val } : d))
+            setEditDraft((d) => {
+              if (!d) return d;
+              const intAmt = Math.max(0, Number(d.interestAmount) || 0);
+              const nextDisb =
+                intAmt > 0 && val >= intAmt
+                  ? val - intAmt
+                  : d.disbursedAmount === null || intAmt === 0
+                    ? val > 0
+                      ? val
+                      : null
+                    : d.disbursedAmount;
+              return { ...d, totalAmount: val, disbursedAmount: nextDisb };
+            })
           }
           className="w-full h-8 px-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-muted)] text-[var(--foreground)] font-mono text-xs font-bold focus:outline-none focus:border-[#C5A059] focus:shadow-[0_0_0_3px_rgba(197,160,89,0.14)] transition"
         />
@@ -254,27 +290,51 @@ const ImportRowEditorCard: React.FC<ImportRowEditorCardProps> = ({
           placeholder="e.g. 85,000"
           ariaLabel="Principal Given"
           onCommit={(val) =>
-            setEditDraft((d) =>
-              d ? { ...d, disbursedAmount: val > 0 ? val : null } : d
-            )
+            setEditDraft((d) => {
+              if (!d) return d;
+              const tot = Number(d.totalAmount) || 0;
+              const nextDisb = val > 0 ? val : null;
+              const nextInt =
+                tot > 0 && val >= 0 && val <= tot
+                  ? tot - val > 0
+                    ? tot - val
+                    : null
+                  : d.interestAmount;
+              return { ...d, disbursedAmount: nextDisb, interestAmount: nextInt };
+            })
           }
           className="w-full h-8 px-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-muted)] text-[var(--foreground)] font-mono text-xs focus:outline-none focus:border-[#C5A059] focus:shadow-[0_0_0_3px_rgba(197,160,89,0.14)] transition"
         />
       </div>
       <div>
-        <label className="block text-[10px] font-mono uppercase font-bold text-slate-500 mb-1">
-          Interest (₹)
+        <label className="flex items-center justify-between gap-1 text-[10px] font-mono uppercase font-bold text-slate-500 mb-1">
+          <span>Upfront Interest (₹)</span>
+          {liveDraftBreakdown.totalInterest > 0 &&
+            (liveDraftBreakdown.ownershipKind === 'MIXED' ? (
+              <span className="text-[9px] text-[#C5A059] normal-case font-extrabold">
+                ASR ₹{liveDraftBreakdown.asrInterest.toLocaleString('en-IN')} · Out ₹{liveDraftBreakdown.outsideInterest.toLocaleString('en-IN')}
+              </span>
+            ) : liveDraftBreakdown.ownershipKind === 'OUTSIDE' ? (
+              <span className="text-[9px] text-purple-500 normal-case font-extrabold">Outside</span>
+            ) : liveDraftBreakdown.ownershipKind === 'ASR' ? (
+              <span className="text-[9px] text-emerald-500 normal-case font-extrabold">ASR Own</span>
+            ) : null)}
         </label>
         <DraftNumberInput
           value={editDraft.interestAmount ?? 0}
           commitOnChange
           showAmountWords
           placeholder="e.g. 15,000"
-          ariaLabel="Interest Amount"
+          ariaLabel="Upfront Interest Amount"
           onCommit={(val) =>
-            setEditDraft((d) =>
-              d ? { ...d, interestAmount: val > 0 ? val : null } : d
-            )
+            setEditDraft((d) => {
+              if (!d) return d;
+              const tot = Number(d.totalAmount) || 0;
+              const nextInt = val > 0 ? val : null;
+              const nextDisb =
+                tot > 0 && val >= 0 && val <= tot ? tot - val : d.disbursedAmount;
+              return { ...d, interestAmount: nextInt, disbursedAmount: nextDisb };
+            })
           }
           className="w-full h-8 px-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-muted)] text-[var(--foreground)] font-mono text-xs focus:outline-none focus:border-[#C5A059] focus:shadow-[0_0_0_3px_rgba(197,160,89,0.14)] transition"
         />
@@ -416,6 +476,7 @@ const ImportRowEditorCard: React.FC<ImportRowEditorCardProps> = ({
 
 interface ImportScheduleDropdownProps {
   row: ParsedNewLoanRow;
+  companies: ReturnType<typeof useApp>['companies'];
   emiSum: number;
   isEmiBalanced: boolean;
   paymentModeOptions: DropdownOption[];
@@ -426,6 +487,7 @@ interface ImportScheduleDropdownProps {
 
 const ImportScheduleDropdown: React.FC<ImportScheduleDropdownProps> = ({
   row,
+  companies,
   emiSum,
   isEmiBalanced,
   paymentModeOptions,
@@ -442,9 +504,124 @@ const ImportScheduleDropdown: React.FC<ImportScheduleDropdownProps> = ({
     return opts;
   };
 
+  const rowBreakdown = useMemo(
+    () =>
+      computeLoanInterestSplit({
+        totalAmount: row.totalAmount,
+        disbursedAmount: row.disbursedAmount,
+        interestAmount: row.interestAmount,
+        splits: row.splits.map((s) => ({
+          companyId: s.companyId,
+          companyCode: s.companyCode,
+          isOutsideParty: s.isOutsideParty,
+          splitPercent: s.splitPercent,
+          splitAmount: s.splitAmount,
+          principalAmount: s.principalAmount,
+          interestAmount: s.interestAmount,
+        })),
+        companies,
+      }),
+    [row.totalAmount, row.disbursedAmount, row.interestAmount, row.splits, companies]
+  );
+
+  const totInt = rowBreakdown.totalInterest;
+  const asrPct = totInt > 0 ? (rowBreakdown.asrInterest / totInt) * 100 : 0;
+  const outPct = totInt > 0 ? (rowBreakdown.outsideInterest / totInt) * 100 : 0;
+  const intRatePct = rowBreakdown.totalFunded > 0 ? (totInt / rowBreakdown.totalFunded) * 100 : 0;
+  const compCount = rowBreakdown.companyBreakdown.length;
+  const gridColsClass =
+    compCount === 1
+      ? 'sm:grid-cols-1'
+      : compCount === 2
+        ? 'sm:grid-cols-2'
+        : compCount === 3
+          ? 'sm:grid-cols-2 lg:grid-cols-3'
+          : 'sm:grid-cols-2 lg:grid-cols-4';
+
   return (
   <div className="relative overflow-hidden rounded-xl border border-[#C5A059]/35 bg-[var(--surface)]/95 shadow-[0_10px_28px_rgba(15,23,42,0.18)] p-3 sm:p-4 space-y-3 animate-in fade-in slide-in-from-top-1 duration-200">
     <div className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-indigo-500/60 via-[#C5A059] to-emerald-500/60" />
+
+    {/* Company Capital & Upfront Interest Split Cards (Dynamic ASR vs Outside) */}
+    {compCount > 0 && (
+      <div className="space-y-2 pb-2.5 border-b border-[var(--border)]">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-muted)]/65 px-2.5 py-1.5">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="text-[10px] font-bold uppercase tracking-wide text-[#701A35] dark:text-[#eed8a1]">
+              Upfront Interest Split
+            </span>
+            <span className="font-extrabold text-[#C5A059] tabular-nums">
+              ₹{totInt.toLocaleString('en-IN')} ({intRatePct.toFixed(1)}%)
+            </span>
+            <span className="hidden sm:inline text-[10.5px] opacity-75 tabular-nums">
+              · Capital ₹{rowBreakdown.totalFunded.toLocaleString('en-IN')} · Principal ₹{rowBreakdown.totalPrincipal.toLocaleString('en-IN')}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 tabular-nums text-[10.5px] font-bold">
+            <span className="rounded-md border border-emerald-500/30 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 px-2 py-0.5">
+              ASR ({asrPct.toFixed(0)}%): ₹{rowBreakdown.asrInterest.toLocaleString('en-IN')}
+            </span>
+            <span className="rounded-md border border-purple-500/30 bg-purple-500/12 text-purple-700 dark:text-purple-300 px-2 py-0.5">
+              Outside ({outPct.toFixed(0)}%): ₹{rowBreakdown.outsideInterest.toLocaleString('en-IN')}
+            </span>
+          </div>
+        </div>
+
+        <div className={`grid grid-cols-1 ${gridColsClass} gap-1.5`}>
+          {rowBreakdown.companyBreakdown.map((b) => (
+            <div
+              key={b.companyId}
+              className="rounded-lg border border-[var(--border-strong)] bg-[var(--surface-muted)]/45 px-2.5 py-1.5 space-y-1"
+            >
+              <div className="flex items-start justify-between gap-1.5">
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <span className="font-bold text-[11px] leading-snug block break-words text-[var(--foreground)]">
+                    {b.companyName}
+                  </span>
+                  <div className="flex items-center gap-1 flex-wrap">
+                    <span className="text-[9px] font-bold px-1.5 py-[1px] rounded bg-black/5 dark:bg-white/10">
+                      {b.companyCode}
+                    </span>
+                    <span
+                      className={`rounded-full px-1.5 py-[1px] text-[9px] font-bold ${
+                        b.isOutsideParty
+                          ? 'bg-purple-500/15 text-purple-700 dark:text-purple-300'
+                          : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      }`}
+                    >
+                      {b.isOutsideParty ? 'Outside' : 'ASR'}
+                    </span>
+                  </div>
+                </div>
+                <span className="text-[11px] font-extrabold text-[#C5A059] tabular-nums shrink-0 pt-0.5">
+                  {b.splitPercent.toFixed(1)}%
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5 pt-1 border-t border-[var(--border)] tabular-nums text-[10.5px]">
+                <div>
+                  <span className="block text-[8.5px] uppercase opacity-65 font-semibold">Capital</span>
+                  <span className="font-bold whitespace-nowrap">₹{b.fundedAmount.toLocaleString('en-IN')}</span>
+                </div>
+                <div>
+                  <span className="block text-[8.5px] uppercase opacity-65 font-semibold">Principal</span>
+                  <span className="font-semibold opacity-90 whitespace-nowrap">₹{b.principalAmount.toLocaleString('en-IN')}</span>
+                </div>
+                <div className="text-right">
+                  <span className="block text-[8.5px] uppercase opacity-65 font-semibold">Interest</span>
+                  <span
+                    className={`font-extrabold whitespace-nowrap ${
+                      b.isOutsideParty ? 'text-purple-600 dark:text-purple-300' : 'text-emerald-600 dark:text-emerald-300'
+                    }`}
+                  >
+                    ₹{b.interestAmount.toLocaleString('en-IN')}
+                  </span>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    )}
 
     {/* Dropdown Header Bar */}
     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -775,6 +952,47 @@ export const ImportLoansModal: React.FC<ImportLoansModalProps> = ({ isOpen, onCl
     () => selectedValidRows.reduce((s, r) => s + r.totalAmount, 0),
     [selectedValidRows]
   );
+
+  const selectedInterestSummary = useMemo(() => {
+    let totalPrincipal = 0;
+    let totalInterest = 0;
+    let asrInterest = 0;
+    let outsideInterest = 0;
+    const byRowNumber = new Map<number, ReturnType<typeof computeLoanInterestSplit>>();
+
+    parsedRows.forEach((row) => {
+      const breakdown = computeLoanInterestSplit({
+        totalAmount: row.totalAmount,
+        disbursedAmount: row.disbursedAmount,
+        interestAmount: row.interestAmount,
+        splits: row.splits.map((s) => ({
+          companyId: s.companyId,
+          companyCode: s.companyCode,
+          isOutsideParty: s.isOutsideParty,
+          splitPercent: s.splitPercent,
+          splitAmount: s.splitAmount,
+          principalAmount: s.principalAmount,
+          interestAmount: s.interestAmount,
+        })),
+        companies,
+      });
+      byRowNumber.set(row.rowNumber, breakdown);
+      if (row.isValid && selectedRowNumbers.has(row.rowNumber)) {
+        totalPrincipal += breakdown.totalPrincipal;
+        totalInterest += breakdown.totalInterest;
+        asrInterest += breakdown.asrInterest;
+        outsideInterest += breakdown.outsideInterest;
+      }
+    });
+
+    return {
+      totalPrincipal,
+      totalInterest,
+      asrInterest,
+      outsideInterest,
+      byRowNumber,
+    };
+  }, [parsedRows, selectedRowNumbers, companies]);
 
   const allValidSelected = validRows.length > 0 && selectedValidRows.length === validRows.length;
   const someValidSelected = selectedValidRows.length > 0 && selectedValidRows.length < validRows.length;
@@ -1386,11 +1604,32 @@ export const ImportLoansModal: React.FC<ImportLoansModalProps> = ({ isOpen, onCl
                     </span>
                   )}
                   <span className="text-slate-500 font-semibold">
-                    Import Volume:{' '}
+                    Volume:{' '}
                     <strong className="text-slate-900">
                       ₹{totalSelectedVolume.toLocaleString('en-IN')}
                     </strong>
                   </span>
+                  <span className="text-slate-500 font-semibold">
+                    Principal:{' '}
+                    <strong className="text-slate-900">
+                      ₹{selectedInterestSummary.totalPrincipal.toLocaleString('en-IN')}
+                    </strong>
+                  </span>
+                  {selectedInterestSummary.totalInterest > 0 && (
+                    <>
+                      <span className="px-2 py-0.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-700 dark:text-amber-300 font-bold">
+                        Interest: ₹{selectedInterestSummary.totalInterest.toLocaleString('en-IN')}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 font-bold">
+                        ASR: ₹{selectedInterestSummary.asrInterest.toLocaleString('en-IN')} (
+                        {((selectedInterestSummary.asrInterest / selectedInterestSummary.totalInterest) * 100).toFixed(0)}%)
+                      </span>
+                      <span className="px-2 py-0.5 rounded-lg bg-purple-500/15 border border-purple-500/30 text-purple-700 dark:text-purple-300 font-bold">
+                        Outside: ₹{selectedInterestSummary.outsideInterest.toLocaleString('en-IN')} (
+                        {((selectedInterestSummary.outsideInterest / selectedInterestSummary.totalInterest) * 100).toFixed(0)}%)
+                      </span>
+                    </>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -1441,13 +1680,14 @@ export const ImportLoansModal: React.FC<ImportLoansModalProps> = ({ isOpen, onCl
                     <table className={styles.excelTable}>
                       <colgroup>
                         <col style={{ width: '4%' }} />
-                        <col style={{ width: '21%' }} />
-                        <col style={{ width: '12%' }} />
-                        <col style={{ width: '8%' }} />
-                        <col style={{ width: '13%' }} />
-                        <col style={{ width: '17%' }} />
-                        <col style={{ width: '15%' }} />
+                        <col style={{ width: '19.5%' }} />
+                        <col style={{ width: '11%' }} />
                         <col style={{ width: '10%' }} />
+                        <col style={{ width: '6.5%' }} />
+                        <col style={{ width: '11%' }} />
+                        <col style={{ width: '16%' }} />
+                        <col style={{ width: '13%' }} />
+                        <col style={{ width: '9%' }} />
                       </colgroup>
                       <thead>
                         <tr className={`${styles.excelHeaderRow} text-[10px] font-mono uppercase tracking-wider select-none`}>
@@ -1470,7 +1710,8 @@ export const ImportLoansModal: React.FC<ImportLoansModalProps> = ({ isOpen, onCl
                             />
                           </th>
                           <th className={`${styles.excelTh} text-left`}>Borrower / Code</th>
-                          <th className={`${styles.excelTh} text-right`}>Loan Amount</th>
+                          <th className={`${styles.excelTh} text-right`}>Capital / Prin.</th>
+                          <th className={`${styles.excelTh} text-right`}>Interest (₹)</th>
                           <th className={`${styles.excelTh} text-center`}>EMIs</th>
                           <th className={`${styles.excelTh} text-center`}>Schedule</th>
                           <th className={`${styles.excelTh} text-left`}>Company Splits</th>
@@ -1566,6 +1807,49 @@ export const ImportLoansModal: React.FC<ImportLoansModalProps> = ({ isOpen, onCl
                                     size="sm"
                                     amountClassName="text-slate-900 font-bold block text-right"
                                   />
+                                  {(() => {
+                                    const bd = selectedInterestSummary.byRowNumber.get(row.rowNumber);
+                                    if (!bd || bd.totalPrincipal <= 0 || bd.totalPrincipal === row.totalAmount) return null;
+                                    return (
+                                      <span className="text-[9.5px] text-slate-500 font-semibold block mt-0.5 tabular-nums">
+                                        Prin: ₹{bd.totalPrincipal.toLocaleString('en-IN')}
+                                      </span>
+                                    );
+                                  })()}
+                                </td>
+
+                                <td className={`${styles.excelTd} text-right font-mono`}>
+                                  {(() => {
+                                    const bd = selectedInterestSummary.byRowNumber.get(row.rowNumber);
+                                    if (!bd || bd.totalInterest <= 0) {
+                                      return <span className="text-slate-400 font-mono text-xs font-bold">—</span>;
+                                    }
+                                    return (
+                                      <div className="flex flex-col items-end gap-0.5">
+                                        <span className="inline-block px-1.5 py-0.5 rounded-md bg-amber-100/90 text-amber-950 border border-amber-300/80 font-mono text-[11px] font-bold">
+                                          ₹{bd.totalInterest.toLocaleString('en-IN')}
+                                        </span>
+                                        {bd.ownershipKind === 'MIXED' ? (
+                                          <div className="flex flex-col items-end text-[9px] font-bold tabular-nums leading-tight">
+                                            <span className="text-emerald-700 dark:text-emerald-300">
+                                              ASR ₹{bd.asrInterest.toLocaleString('en-IN')}
+                                            </span>
+                                            <span className="text-purple-700 dark:text-purple-300">
+                                              Out ₹{bd.outsideInterest.toLocaleString('en-IN')}
+                                            </span>
+                                          </div>
+                                        ) : bd.ownershipKind === 'OUTSIDE' ? (
+                                          <span className="text-[9.5px] font-bold text-purple-700 dark:text-purple-300 leading-tight">
+                                            Outside
+                                          </span>
+                                        ) : bd.ownershipKind === 'ASR' ? (
+                                          <span className="text-[9.5px] font-bold text-emerald-700 dark:text-emerald-300 leading-tight">
+                                            ASR Own
+                                          </span>
+                                        ) : null}
+                                      </div>
+                                    );
+                                  })()}
                                 </td>
 
                                 <td className={`${styles.excelTd} text-center`}>
@@ -1660,7 +1944,7 @@ export const ImportLoansModal: React.FC<ImportLoansModalProps> = ({ isOpen, onCl
 
                               {isEditingRow && editDraft && (
                                 <tr className={styles.subScheduleDrawer}>
-                                  <td colSpan={8} className="p-3 sm:p-4">
+                                  <td colSpan={9} className="p-3 sm:p-4">
                                     <ImportRowEditorCard
                                       editDraft={editDraft}
                                       companies={companies}
@@ -1679,9 +1963,10 @@ export const ImportLoansModal: React.FC<ImportLoansModalProps> = ({ isOpen, onCl
 
                               {isExpanded && (
                                 <tr className={styles.subScheduleDrawer}>
-                                  <td colSpan={8} className="p-3 sm:p-4">
+                                  <td colSpan={9} className="p-3 sm:p-4">
                                     <ImportScheduleDropdown
                                       row={row}
+                                      companies={companies}
                                       emiSum={emiSum}
                                       isEmiBalanced={isEmiBalanced}
                                       paymentModeOptions={paymentModeOptions}
@@ -1824,11 +2109,30 @@ export const ImportLoansModal: React.FC<ImportLoansModalProps> = ({ isOpen, onCl
                             </div>
 
                             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border)]">
-                              <MoneyDisplay
-                                amount={row.totalAmount}
-                                size="sm"
-                                amountClassName="text-slate-900 font-bold"
-                              />
+                              <div>
+                                <MoneyDisplay
+                                  amount={row.totalAmount}
+                                  size="sm"
+                                  amountClassName="text-slate-900 font-bold"
+                                />
+                                {(() => {
+                                  const bd = selectedInterestSummary.byRowNumber.get(row.rowNumber);
+                                  if (!bd || bd.totalInterest <= 0) return null;
+                                  return (
+                                    <div className="text-[10.5px] font-mono mt-0.5 space-x-1.5 tabular-nums">
+                                      <span className="text-slate-500">
+                                        Prin: ₹{bd.totalPrincipal.toLocaleString('en-IN')}
+                                      </span>
+                                      <span className="text-amber-600 dark:text-amber-300 font-bold">
+                                        Int: ₹{bd.totalInterest.toLocaleString('en-IN')}
+                                      </span>
+                                      <span className="text-emerald-600 dark:text-emerald-300 font-bold">
+                                        (ASR ₹{bd.asrInterest.toLocaleString('en-IN')} · Out ₹{bd.outsideInterest.toLocaleString('en-IN')})
+                                      </span>
+                                    </div>
+                                  );
+                                })()}
+                              </div>
                               <div className="flex items-center gap-2 font-mono text-[11px] text-slate-500">
                                 <span>{row.startDate}</span>
                                 <span>·</span>
@@ -1911,6 +2215,7 @@ export const ImportLoansModal: React.FC<ImportLoansModalProps> = ({ isOpen, onCl
                             <div className="p-3 border-t border-[var(--border)] bg-[var(--surface-muted)]/60">
                               <ImportScheduleDropdown
                                 row={row}
+                                companies={companies}
                                 emiSum={emiSum}
                                 isEmiBalanced={isEmiBalanced}
                                 paymentModeOptions={paymentModeOptions}

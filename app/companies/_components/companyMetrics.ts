@@ -2,6 +2,7 @@ import type { Company, Loan } from '@/lib/types';
 import type { CompanyBankExport, CompanyExportRow, CompanyFundedLoanExport } from '@/lib/exportUtils';
 import { getDerivedLoanStatus } from '@/app/loans/_components/LoansListView';
 import { getInstallmentCompanyShare } from '@/lib/utils/exportScheduleReport';
+import { computeLoanInterestSplit } from '@/lib/utils/interestSplit';
 import {
   getCompanyShareForPaidAmount,
   getInstallmentPaidAmount,
@@ -16,6 +17,8 @@ export interface CompanyLoanMetricRow {
   loanTotalAmount: number;
   splitPercent: number;
   companyFundedAmount: number;
+  companyPrincipalAmount: number;
+  companyInterestAmount: number;
   companyCollectedAmount: number;
   companyBalanceAmount: number;
   derivedStatus: string;
@@ -25,6 +28,8 @@ export interface CompanyLoanMetricRow {
 
 export interface CompanyPortfolioMetrics {
   totalFunded: number;
+  totalPrincipal: number;
+  totalInterest: number;
   totalCollected: number;
   totalBalanceDue: number;
   loansCount: number;
@@ -57,6 +62,8 @@ export function computeCompanyLoansMetrics(
   const matchingLoans = loans.filter((l) => Boolean(findSplitForCompany(l, company)));
 
   let totalFunded = 0;
+  let totalPrincipal = 0;
+  let totalInterest = 0;
   let totalCollected = 0;
   let totalBalanceDue = 0;
   let activeLoansCount = 0;
@@ -80,6 +87,22 @@ export function computeCompanyLoansMetrics(
           ? (companyFundedAmount / loanTotalAmount) * 100
           : 0;
     const splitPercent = Math.round(rawPct * 100) / 100;
+
+    const interestBreakdown = computeLoanInterestSplit({
+      totalAmount: loanTotalAmount,
+      disbursedAmount: l.disbursedAmount,
+      interestAmount: l.interestAmount,
+      splits: l.splits,
+      companies: [company],
+    });
+    const codeUpper = company.shortCode?.toUpperCase() || '';
+    const bdRow = interestBreakdown.companyBreakdown.find(
+      (b) => b.companyId === company.id || b.companyCode.toUpperCase() === codeUpper
+    );
+    const companyInterestAmount = bdRow ? bdRow.interestAmount : 0;
+    const companyPrincipalAmount = bdRow
+      ? bdRow.principalAmount
+      : Math.max(0, companyFundedAmount - companyInterestAmount);
 
     const insts = l.installments || [];
     let compCollected = 0;
@@ -109,6 +132,8 @@ export function computeCompanyLoansMetrics(
     totalPaidEmis += paidEmis;
     totalScheduledEmis += emiCount;
     totalFunded += companyFundedAmount;
+    totalPrincipal += companyPrincipalAmount;
+    totalInterest += companyInterestAmount;
     totalCollected += compCollected;
     totalBalanceDue += companyBalanceAmount;
 
@@ -118,6 +143,8 @@ export function computeCompanyLoansMetrics(
       loanTotalAmount,
       splitPercent,
       companyFundedAmount,
+      companyPrincipalAmount,
+      companyInterestAmount,
       companyCollectedAmount: compCollected,
       companyBalanceAmount,
       derivedStatus,
@@ -127,12 +154,15 @@ export function computeCompanyLoansMetrics(
   });
 
   const resolvedFunded = matchingLoans.length > 0 ? totalFunded : Number(company.totalFunded || 0);
+  const resolvedPrincipal = matchingLoans.length > 0 ? totalPrincipal : resolvedFunded;
   const resolvedLoansCount =
     matchingLoans.length > 0 ? matchingLoans.length : Number(company.activeLoansCount || 0);
   const resolvedBalance = matchingLoans.length > 0 ? totalBalanceDue : resolvedFunded;
 
   return {
     totalFunded: resolvedFunded,
+    totalPrincipal: resolvedPrincipal,
+    totalInterest,
     totalCollected,
     totalBalanceDue: resolvedBalance,
     loansCount: resolvedLoansCount,
@@ -158,6 +188,8 @@ export function buildCompanyExportRow(company: Company, loans: Loan[]): CompanyE
     loanTotalAmount: row.loanTotalAmount,
     splitPercent: row.splitPercent,
     companyFundedAmount: row.companyFundedAmount,
+    companyPrincipalAmount: row.companyPrincipalAmount,
+    companyInterestAmount: row.companyInterestAmount,
     companyCollectedAmount: row.companyCollectedAmount,
     companyBalanceAmount: row.companyBalanceAmount,
   }));
@@ -207,6 +239,8 @@ export function buildCompanyExportRow(company: Company, loans: Loan[]): CompanyE
     openingBalance: Number(company.openingBalance) || 0,
     openingBalanceType: company.openingBalanceType === 'CREDIT' ? 'CREDIT' : 'DEBIT',
     totalFunded: metrics.totalFunded,
+    totalPrincipal: metrics.totalPrincipal,
+    totalInterest: metrics.totalInterest,
     totalCollected: metrics.totalCollected,
     totalBalanceDue: metrics.totalBalanceDue,
     activeLoansCount: metrics.loansCount,

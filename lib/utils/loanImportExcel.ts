@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs';
 import * as XLSX from 'xlsx';
 import { Company, Customer, Loan, RepaymentFrequency } from '@/lib/types';
+import { allocateExactRupeesByWeights, computeLoanInterestSplit } from '@/lib/utils/interestSplit';
 
 export interface ParsedNewLoanInstallment {
   dueDate: string;
@@ -41,6 +42,9 @@ export interface ParsedNewLoanRow {
     companyCode: string;
     splitPercent: number;
     splitAmount: number;
+    principalAmount?: number;
+    interestAmount?: number;
+    isOutsideParty?: boolean;
   }[];
   installments: ParsedNewLoanInstallment[];
   errors: string[];
@@ -103,13 +107,21 @@ function buildLiveExampleLoanRow(
       companyPercents[activeCompanies[0].shortCode.toUpperCase()] = 100;
     }
 
+    const computedInterest = loan.interestAmount ? Number(loan.interestAmount) : 0;
+    const computedDisbursed =
+      loan.disbursedAmount != null && Number(loan.disbursedAmount) > 0
+        ? Number(loan.disbursedAmount)
+        : computedInterest > 0 && total > computedInterest
+          ? total - computedInterest
+          : '';
+
     return {
       customerName: loan.customerName,
       place: loan.place || 'CHENNAI',
       codeNo: loan.codeNo || '',
       totalAmount: total,
-      disbursedAmount: loan.disbursedAmount ? Number(loan.disbursedAmount) : '',
-      interestAmount: loan.interestAmount ? Number(loan.interestAmount) : '',
+      disbursedAmount: computedDisbursed,
+      interestAmount: computedInterest > 0 ? computedInterest : '',
       openingBalance: Number(loan.openingBalance) || 0,
       openingBalanceType: loan.openingBalanceType || 'DEBIT',
       startDate: loan.startDate || today,
@@ -214,16 +226,16 @@ export async function downloadNewLoanExcelTemplate(
       section: 'terms',
     },
     {
-      header: 'Amount Paid Out',
-      exampleGuide: 'Optional · Example: 95000 (leave blank if full)',
-      width: 22,
+      header: 'Principal Given',
+      exampleGuide: 'Optional · Net cash paid (leave blank = Total - Interest)',
+      width: 24,
       align: 'right',
       section: 'terms',
     },
     {
-      header: 'Interest Amount',
-      exampleGuide: 'Optional · Example: 5000',
-      width: 18,
+      header: 'Upfront Interest',
+      exampleGuide: 'Optional · Split by company % (ASR vs Outside)',
+      width: 22,
       align: 'right',
       section: 'terms',
     },
@@ -301,8 +313,8 @@ export async function downloadNewLoanExcelTemplate(
 
   const companyCols = activeCompanies.map((c) => ({
     header: `${c.shortCode} (%)`,
-    exampleGuide: `${c.name} · Example: 50 (all companies = 100%)`,
-    width: Math.max(20, Math.min(28, c.name.length + 6)),
+    exampleGuide: `${c.name} (${c.isOutsideParty ? 'Outside' : 'ASR Own'}) · Total = 100%`,
+    width: Math.max(22, Math.min(30, c.name.length + 10)),
     align: 'right' as const,
     section: 'company' as const,
   }));
@@ -724,16 +736,10 @@ export function buildInstallmentSchedule(params: {
 
     const amountDue = idx === count - 1 ? totalAmount - equalAmount * (count - 1) : equalAmount;
     const rowSplits: Record<string, number> = {};
-    let allocated = 0;
-
+    const splitWeights = splits.map((s) => Math.max(0, Number(s.splitPercent) || Number(s.splitAmount) || 0));
+    const exactParts = allocateExactRupeesByWeights(amountDue, splitWeights);
     splits.forEach((s, splitIdx) => {
-      if (splitIdx === splits.length - 1) {
-        rowSplits[s.companyCode] = Math.max(0, amountDue - allocated);
-      } else {
-        const cut = Math.round((amountDue * s.splitPercent) / 100);
-        rowSplits[s.companyCode] = cut;
-        allocated += cut;
-      }
+      rowSplits[s.companyCode] = exactParts[splitIdx] || 0;
     });
 
     return {
@@ -875,10 +881,16 @@ export async function parseNewLoanExcelFile(
     ).trim();
 
     const rawTotal = parseExcelNumber(getFirstValue(record, ['TOTAL LOAN AMOUNT', 'LOAN AMOUNT']));
-    const rawDisbursedVal = getFirstValue(record, ['AMOUNT PAID OUT', 'PAID DISBURSED']);
-    const rawDisbursed = rawDisbursedVal !== '' ? parseExcelNumber(rawDisbursedVal) : null;
-    const rawInterestVal = getFirstValue(record, ['INTEREST AMOUNT', 'INTEREST']);
-    const rawInterest = rawInterestVal !== '' ? parseExcelNumber(rawInterestVal) : null;
+    const rawDisbursedVal = getFirstValue(record, [
+      'PRINCIPAL GIVEN',
+      'AMOUNT PAID OUT',
+      'PAID DISBURSED',
+      'NET DISBURSED',
+      'DISBURSED AMOUNT',
+    ]);
+    const parsedDisbursed = rawDisbursedVal !== '' ? Math.max(0, Math.round(parseExcelNumber(rawDisbursedVal))) : null;
+    const rawInterestVal = getFirstValue(record, ['UPFRONT INTEREST', 'INTEREST AMOUNT', 'INTEREST']);
+    const parsedInterest = rawInterestVal !== '' ? Math.max(0, Math.round(parseExcelNumber(rawInterestVal))) : null;
     const openingBalance = Math.max(
       0,
       parseExcelNumber(getFirstValue(record, ['OLD BALANCE', 'OPENING BALANCE']))
@@ -903,6 +915,29 @@ export async function parseNewLoanExcelFile(
 
     if (effectiveTotal <= 0) {
       errors.push('Total Loan Amount (or Old Balance) must be greater than zero.');
+    }
+
+    // Derive Principal Given & Upfront Interest cleanly when one is provided or both left blank
+    let resolvedInterest: number | null = parsedInterest !== null && parsedInterest > 0 ? parsedInterest : null;
+    let resolvedDisbursed: number | null = parsedDisbursed !== null && parsedDisbursed > 0 ? parsedDisbursed : null;
+
+    if (!isOpeningBalanceOnly && effectiveTotal > 0) {
+      if (parsedInterest !== null && parsedInterest > effectiveTotal) {
+        errors.push(
+          `Upfront Interest (₹${parsedInterest.toLocaleString('en-IN')}) cannot exceed Total Loan Amount (₹${effectiveTotal.toLocaleString('en-IN')}).`
+        );
+      } else if (parsedDisbursed !== null && parsedDisbursed > effectiveTotal) {
+        errors.push(
+          `Principal Given (₹${parsedDisbursed.toLocaleString('en-IN')}) cannot exceed Total Loan Amount (₹${effectiveTotal.toLocaleString('en-IN')}).`
+        );
+      } else if (resolvedInterest !== null && resolvedDisbursed === null) {
+        resolvedDisbursed = Math.max(0, effectiveTotal - resolvedInterest);
+      } else if (resolvedDisbursed !== null && resolvedInterest === null) {
+        const diff = effectiveTotal - resolvedDisbursed;
+        resolvedInterest = diff > 0 ? diff : null;
+      } else if (resolvedDisbursed === null && resolvedInterest === null) {
+        resolvedDisbursed = effectiveTotal;
+      }
     }
 
     const parsedStartDate = parseExcelDateIso(
@@ -959,30 +994,63 @@ export async function parseNewLoanExcelFile(
           `Company splits sum to ${inputSum.toLocaleString('en-IN')}; must total 100 (%) or ${effectiveTotal.toLocaleString('en-IN')} (INR).`
         );
       } else if (isPercentMode) {
-        let allocatedAmt = 0;
-        companyInputs.forEach((item, idx) => {
-          const pct = item.numericValue;
-          const amt =
-            idx === companyInputs.length - 1
-              ? effectiveTotal - allocatedAmt
-              : Math.round((effectiveTotal * pct) / 100);
-          allocatedAmt += amt;
-          splits.push({
+        const exactCapitals = allocateExactRupeesByWeights(
+          effectiveTotal,
+          companyInputs.map((item) => item.numericValue)
+        );
+        const interestBreakdown = computeLoanInterestSplit({
+          totalAmount: effectiveTotal,
+          disbursedAmount: resolvedDisbursed,
+          interestAmount: resolvedInterest,
+          splits: companyInputs.map((item, idx) => ({
             companyId: item.company.id,
             companyCode: item.company.shortCode,
-            splitPercent: pct,
-            splitAmount: amt,
+            companyName: item.company.name,
+            isOutsideParty: item.company.isOutsideParty,
+            splitPercent: item.numericValue,
+            splitAmount: exactCapitals[idx] || 0,
+          })),
+          companies,
+        });
+        interestBreakdown.companyBreakdown.forEach((b) => {
+          splits.push({
+            companyId: b.companyId,
+            companyCode: b.companyCode,
+            splitPercent: b.splitPercent,
+            splitAmount: b.fundedAmount,
+            principalAmount: b.principalAmount,
+            interestAmount: b.interestAmount,
+            isOutsideParty: b.isOutsideParty,
           });
         });
       } else {
-        companyInputs.forEach((item) => {
-          const amt = Math.round(item.numericValue);
-          const pct = effectiveTotal > 0 ? Number(((amt / effectiveTotal) * 100).toFixed(4)) : 0;
+        const interestBreakdown = computeLoanInterestSplit({
+          totalAmount: effectiveTotal,
+          disbursedAmount: resolvedDisbursed,
+          interestAmount: resolvedInterest,
+          splits: companyInputs.map((item) => {
+            const amt = Math.round(item.numericValue);
+            const pct = effectiveTotal > 0 ? Number(((amt / effectiveTotal) * 100).toFixed(4)) : 0;
+            return {
+              companyId: item.company.id,
+              companyCode: item.company.shortCode,
+              companyName: item.company.name,
+              isOutsideParty: item.company.isOutsideParty,
+              splitPercent: pct,
+              splitAmount: amt,
+            };
+          }),
+          companies,
+        });
+        interestBreakdown.companyBreakdown.forEach((b) => {
           splits.push({
-            companyId: item.company.id,
-            companyCode: item.company.shortCode,
-            splitPercent: pct,
-            splitAmount: amt,
+            companyId: b.companyId,
+            companyCode: b.companyCode,
+            splitPercent: b.splitPercent,
+            splitAmount: b.fundedAmount,
+            principalAmount: b.principalAmount,
+            interestAmount: b.interestAmount,
+            isOutsideParty: b.isOutsideParty,
           });
         });
       }
@@ -1015,8 +1083,8 @@ export async function parseNewLoanExcelFile(
       place: place || undefined,
       codeNo: codeNo || undefined,
       totalAmount: effectiveTotal,
-      disbursedAmount: rawDisbursed,
-      interestAmount: rawInterest,
+      disbursedAmount: resolvedDisbursed,
+      interestAmount: resolvedInterest,
       openingBalance,
       openingBalanceType,
       isOpeningBalanceOnly,
@@ -1095,6 +1163,33 @@ export function revalidateImportedLoanRow(
     }))
     .filter((entry): entry is { company: Company; pct: number } => Boolean(entry.company && entry.pct > 0));
 
+  const draftDisbursed =
+    draft.disbursedAmount !== null && draft.disbursedAmount > 0 ? Math.round(draft.disbursedAmount) : null;
+  const draftInterest =
+    draft.interestAmount !== null && draft.interestAmount > 0 ? Math.round(draft.interestAmount) : null;
+
+  let resolvedDisbursed: number | null = draftDisbursed;
+  let resolvedInterest: number | null = draftInterest;
+
+  if (!isOpeningBalanceOnly && effectiveTotal > 0) {
+    if (draftInterest !== null && draftInterest > effectiveTotal) {
+      errors.push(
+        `Upfront Interest (₹${draftInterest.toLocaleString('en-IN')}) cannot exceed Total Loan Amount (₹${effectiveTotal.toLocaleString('en-IN')}).`
+      );
+    } else if (draftDisbursed !== null && draftDisbursed > effectiveTotal) {
+      errors.push(
+        `Principal Given (₹${draftDisbursed.toLocaleString('en-IN')}) cannot exceed Total Loan Amount (₹${effectiveTotal.toLocaleString('en-IN')}).`
+      );
+    } else if (resolvedInterest !== null && resolvedDisbursed === null) {
+      resolvedDisbursed = Math.max(0, effectiveTotal - resolvedInterest);
+    } else if (resolvedDisbursed !== null && resolvedInterest === null) {
+      const diff = effectiveTotal - resolvedDisbursed;
+      resolvedInterest = diff > 0 ? diff : null;
+    } else if (resolvedDisbursed === null && resolvedInterest === null) {
+      resolvedDisbursed = effectiveTotal;
+    }
+  }
+
   const splits: ParsedNewLoanRow['splits'] = [];
   if (activeSplitEntries.length === 0) {
     errors.push('Assign at least one company percentage totaling 100%.');
@@ -1103,18 +1198,33 @@ export function revalidateImportedLoanRow(
     if (Math.abs(pctSum - 100) > 0.5) {
       errors.push(`Company splits currently total ${pctSum.toFixed(1)}% (must total 100%).`);
     } else if (effectiveTotal > 0) {
-      let allocated = 0;
-      activeSplitEntries.forEach((entry, idx) => {
-        const amt =
-          idx === activeSplitEntries.length - 1
-            ? effectiveTotal - allocated
-            : Math.round((effectiveTotal * entry.pct) / 100);
-        allocated += amt;
-        splits.push({
+      const exactCapitals = allocateExactRupeesByWeights(
+        effectiveTotal,
+        activeSplitEntries.map((e) => e.pct)
+      );
+      const interestBreakdown = computeLoanInterestSplit({
+        totalAmount: effectiveTotal,
+        disbursedAmount: resolvedDisbursed,
+        interestAmount: resolvedInterest,
+        splits: activeSplitEntries.map((entry, idx) => ({
           companyId: entry.company.id,
           companyCode: entry.company.shortCode,
+          companyName: entry.company.name,
+          isOutsideParty: entry.company.isOutsideParty,
           splitPercent: entry.pct,
-          splitAmount: amt,
+          splitAmount: exactCapitals[idx] || 0,
+        })),
+        companies,
+      });
+      interestBreakdown.companyBreakdown.forEach((b) => {
+        splits.push({
+          companyId: b.companyId,
+          companyCode: b.companyCode,
+          splitPercent: b.splitPercent,
+          splitAmount: b.fundedAmount,
+          principalAmount: b.principalAmount,
+          interestAmount: b.interestAmount,
+          isOutsideParty: b.isOutsideParty,
         });
       });
     }
@@ -1161,8 +1271,8 @@ export function revalidateImportedLoanRow(
     place: draft.place.trim() || undefined,
     codeNo: draft.codeNo.trim() || undefined,
     totalAmount: effectiveTotal,
-    disbursedAmount: draft.disbursedAmount !== null && draft.disbursedAmount > 0 ? draft.disbursedAmount : null,
-    interestAmount: draft.interestAmount !== null && draft.interestAmount > 0 ? draft.interestAmount : null,
+    disbursedAmount: resolvedDisbursed,
+    interestAmount: resolvedInterest,
     openingBalance,
     openingBalanceType: draft.openingBalanceType,
     isOpeningBalanceOnly,

@@ -16,6 +16,7 @@ import {
   Landmark,
   ShieldCheck,
   Wallet,
+  TrendingUp,
   Copy,
   Check,
   Plus,
@@ -921,6 +922,8 @@ export const CompanyDetailsView: React.FC<{ companyId?: string }> = ({
 
   const {
     totalFunded,
+    totalPrincipal,
+    totalInterest,
     totalCollected,
     totalBalanceDue,
     loansCount,
@@ -930,6 +933,9 @@ export const CompanyDetailsView: React.FC<{ companyId?: string }> = ({
     totalEmis,
     loanRows,
   } = portfolioMetrics;
+
+  const interestYieldPercent =
+    totalFunded > 0 ? ((totalInterest / totalFunded) * 100).toFixed(1) : '0.0';
 
   const recoveryPercent =
     totalFunded > 0 ? Math.round((totalCollected / totalFunded) * 100) : 0;
@@ -1143,8 +1149,8 @@ export const CompanyDetailsView: React.FC<{ companyId?: string }> = ({
         </div>
       </div>
 
-      {/* ─── Clear 4-Card Company Financial Summary (Funded / Collected / Balance Due / Loans) ─── */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3">
+      {/* ─── Clear 5-Card Company Financial Summary (Capital / Interest / Collected / Balance Due / Loans) ─── */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 sm:gap-3">
         <div className={`${styles.kpiCard} ${styles.kpiMaroon} ${styles.detailKpiCompact}`}>
           <div className="flex items-center justify-between gap-1">
             <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-[#701A35] font-mono leading-tight whitespace-nowrap">
@@ -1159,8 +1165,31 @@ export const CompanyDetailsView: React.FC<{ companyId?: string }> = ({
             size="lg"
             amountClassName="text-[#701A35] font-black text-sm sm:text-xl leading-none tracking-tight"
           />
-          <div className={`${styles.kpiFooter} text-[10px] text-slate-600 font-medium`}>
-            Across {loansCount} {loansCount === 1 ? 'loan' : 'loans'}
+          <div className={`${styles.kpiFooter} text-[10px] text-slate-600 font-medium tabular-nums`}>
+            {totalInterest > 0
+              ? `Prin: ₹${totalPrincipal.toLocaleString('en-IN')} · ${loansCount} ${loansCount === 1 ? 'loan' : 'loans'}`
+              : `Across ${loansCount} ${loansCount === 1 ? 'loan' : 'loans'}`}
+          </div>
+        </div>
+
+        <div className={`${styles.kpiCard} ${styles.kpiAmber} ${styles.detailKpiCompact}`}>
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-amber-900 font-mono leading-tight whitespace-nowrap">
+              Interest Earned
+            </span>
+            <div className="hidden sm:flex w-6 h-6 rounded-lg bg-amber-100 text-amber-800 items-center justify-center shrink-0">
+              <TrendingUp className="w-3.5 h-3.5" />
+            </div>
+          </div>
+          <MoneyDisplay
+            amount={totalInterest}
+            size="lg"
+            amountClassName="text-[#701A35] font-black text-sm sm:text-xl leading-none tracking-tight"
+          />
+          <div className={`${styles.kpiFooter} text-[10px] font-semibold tabular-nums ${
+            company.isOutsideParty ? 'text-purple-700 dark:text-purple-300' : 'text-emerald-700 dark:text-emerald-300'
+          }`}>
+            {interestYieldPercent}% yield · {company.isOutsideParty ? 'Outside share' : 'ASR profit'}
           </div>
         </div>
 
@@ -1546,15 +1575,16 @@ export const CompanyDetailsView: React.FC<{ companyId?: string }> = ({
                 <div className={styles.boxGridContainer}>
                   <table className={styles.portfolioTable}>
                     <colgroup>
-                      <col style={{ width: '20%' }} />
-                      <col style={{ width: '9.5%' }} />
-                      <col style={{ width: '11%' }} />
-                      <col style={{ width: '7%' }} />
-                      <col style={{ width: '11.5%' }} />
+                      <col style={{ width: '18.5%' }} />
+                      <col style={{ width: '8.5%' }} />
                       <col style={{ width: '10%' }} />
+                      <col style={{ width: '6.5%' }} />
                       <col style={{ width: '11%' }} />
-                      <col style={{ width: '10.5%' }} />
+                      <col style={{ width: '10%' }} />
                       <col style={{ width: '9.5%' }} />
+                      <col style={{ width: '10%' }} />
+                      <col style={{ width: '8.5%' }} />
+                      <col style={{ width: '7.5%' }} />
                     </colgroup>
                     <thead>
                       <tr className={`${styles.excelHeaderRow} text-[10px] font-mono uppercase tracking-wider`}>
@@ -1563,6 +1593,7 @@ export const CompanyDetailsView: React.FC<{ companyId?: string }> = ({
                         <th className={`${styles.excelTh} text-right whitespace-nowrap`}>Loan Total (₹)</th>
                         <th className={`${styles.excelTh} text-right whitespace-nowrap`}>Split %</th>
                         <th className={`${styles.excelTh} text-right whitespace-nowrap`}>{company.shortCode} Funded</th>
+                        <th className={`${styles.excelTh} text-right whitespace-nowrap`}>Interest (₹)</th>
                         <th className={`${styles.excelTh} text-right whitespace-nowrap`}>Collected (₹)</th>
                         <th className={`${styles.excelTh} text-right whitespace-nowrap`}>Balance Due</th>
                         <th className={`${styles.excelTh} text-center whitespace-nowrap`}>Status</th>
@@ -1605,6 +1636,27 @@ export const CompanyDetailsView: React.FC<{ companyId?: string }> = ({
                                 size="sm"
                                 amountClassName="text-slate-900 font-bold block text-right"
                               />
+                              {row.companyInterestAmount > 0 && (
+                                <span className="text-[9.5px] text-slate-500 font-semibold block mt-0.5 tabular-nums">
+                                  Prin: ₹{row.companyPrincipalAmount.toLocaleString('en-IN')}
+                                </span>
+                              )}
+                            </td>
+                            <td className={`${styles.excelTd} font-mono text-right whitespace-nowrap`}>
+                              {row.companyInterestAmount > 0 ? (
+                                <div className="flex flex-col items-end gap-0.5">
+                                  <span className="inline-block px-1.5 py-0.5 rounded-md bg-amber-100/90 text-amber-950 border border-amber-300/80 font-mono text-[11px] font-bold">
+                                    ₹{row.companyInterestAmount.toLocaleString('en-IN')}
+                                  </span>
+                                  <span className={`text-[9px] font-bold leading-tight ${
+                                    company.isOutsideParty ? 'text-purple-700 dark:text-purple-300' : 'text-emerald-700 dark:text-emerald-300'
+                                  }`}>
+                                    {company.isOutsideParty ? 'Outside' : 'ASR Own'}
+                                  </span>
+                                </div>
+                              ) : (
+                                <span className="text-slate-400 font-mono text-xs font-bold">—</span>
+                              )}
                             </td>
                             <td className={`${styles.excelTd} font-mono text-right whitespace-nowrap`}>
                               <MoneyDisplay
@@ -1661,6 +1713,13 @@ export const CompanyDetailsView: React.FC<{ companyId?: string }> = ({
                             amount={filteredLoanRows.reduce((s, r) => s + r.companyFundedAmount, 0)}
                             size="sm"
                             amountClassName="text-[#701A35] font-black block text-right"
+                          />
+                        </td>
+                        <td className={`${styles.excelTd} text-right whitespace-nowrap`}>
+                          <MoneyDisplay
+                            amount={filteredLoanRows.reduce((s, r) => s + r.companyInterestAmount, 0)}
+                            size="sm"
+                            amountClassName="text-amber-700 dark:text-amber-300 font-black block text-right"
                           />
                         </td>
                         <td className={`${styles.excelTd} text-right whitespace-nowrap`}>

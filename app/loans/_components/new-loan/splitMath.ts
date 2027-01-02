@@ -1,39 +1,8 @@
 import { Company } from '@/lib/types';
+import { allocateExactRupeesByWeights } from '@/lib/utils/interestSplit';
 import type { ScheduleStepRow } from './steps/ScheduleStep';
 
-/**
- * Distributes an integer Rupee total across buckets proportionally to non-negative weights
- * using the Largest Remainder (Hamilton) method so every share is a whole integer
- * (no paise) and the exact sum always equals targetTotal.
- */
-export function allocateExactRupeesByWeights(targetTotal: number, weights: number[]): number[] {
-  const count = weights.length;
-  if (count === 0) return [];
-
-  const totalInt = Math.round(Number(targetTotal) || 0);
-  if (totalInt === 0) return new Array(count).fill(0);
-
-  const safeWeights = weights.map((w) => Math.max(0, Number(w) || 0));
-  const weightSum = safeWeights.reduce((acc, w) => acc + w, 0);
-  const effectiveWeights = weightSum > 0 ? safeWeights : new Array(count).fill(1);
-  const effectiveSum = weightSum > 0 ? weightSum : count;
-
-  const exactShares = effectiveWeights.map((w) => (totalInt * w) / effectiveSum);
-  const baseFloors = exactShares.map((val) => Math.floor(val));
-  const allocated = baseFloors.reduce((acc, val) => acc + val, 0);
-  let remainder = totalInt - allocated;
-
-  const orderByFraction = exactShares
-    .map((val, idx) => ({ idx, frac: val - baseFloors[idx] }))
-    .sort((a, b) => (b.frac !== a.frac ? b.frac - a.frac : a.idx - b.idx));
-
-  for (let k = 0; k < orderByFraction.length && remainder > 0; k++) {
-    baseFloors[orderByFraction[k].idx] += 1;
-    remainder -= 1;
-  }
-
-  return baseFloors;
-}
+export { allocateExactRupeesByWeights };
 
 /**
  * Computes each selected company's exact whole-Rupee funding target keyed by company.id.

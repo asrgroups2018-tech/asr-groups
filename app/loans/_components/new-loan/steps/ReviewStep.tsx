@@ -17,6 +17,7 @@ import { formatDisplayDate } from '@/components/ui/DatePicker';
 import { LoanChequeRow } from './ChequesStep';
 import { ScheduleStepRow } from './ScheduleStep';
 import { computeTargetCompanyAmounts } from '../splitMath';
+import { computeLoanInterestSplit } from '@/lib/utils/interestSplit';
 import styles from '../NewLoanModal.module.css';
 
 interface ReviewStepProps {
@@ -131,6 +132,52 @@ export const ReviewStep: React.FC<ReviewStepProps> = ({
     [companyAllocations]
   );
 
+  const effectiveInterest = includeInterest && interestAmount > 0 ? interestAmount : 0;
+  const effectivePrincipal = includeTotalAmount
+    ? disbursedAmount > 0
+      ? disbursedAmount
+      : Math.max(0, totalAmount - effectiveInterest)
+    : 0;
+
+  const interestBreakdown = useMemo(
+    () =>
+      computeLoanInterestSplit({
+        totalAmount: includeTotalAmount ? totalAmount : totalCompanyAllocated,
+        disbursedAmount: effectivePrincipal,
+        interestAmount: effectiveInterest,
+        splits: companyAllocations.map(({ company, pct, amt }) => ({
+          companyId: company.id,
+          companyCode: company.shortCode,
+          companyName: company.name,
+          isOutsideParty: company.isOutsideParty,
+          splitPercent: pct,
+          splitAmount: amt,
+        })),
+        companies: selectedCompanies,
+      }),
+    [
+      includeTotalAmount,
+      totalAmount,
+      totalCompanyAllocated,
+      effectivePrincipal,
+      effectiveInterest,
+      companyAllocations,
+      selectedCompanies,
+    ]
+  );
+
+  const hasUpfrontInterest = interestBreakdown.totalInterest > 0;
+  const asrInterestPct = hasUpfrontInterest
+    ? (interestBreakdown.asrInterest / interestBreakdown.totalInterest) * 100
+    : 0;
+  const outsideInterestPct = hasUpfrontInterest
+    ? (interestBreakdown.outsideInterest / interestBreakdown.totalInterest) * 100
+    : 0;
+  const interestCapitalPct =
+    interestBreakdown.totalFunded > 0
+      ? (interestBreakdown.totalInterest / interestBreakdown.totalFunded) * 100
+      : 0;
+
   const scheduleMinWidth = Math.max(500, 350 + selectedCompanies.length * 112);
 
   return (
@@ -189,58 +236,89 @@ export const ReviewStep: React.FC<ReviewStepProps> = ({
           </div>
         </div>
 
-        {/* 4 Key Term KPI Tiles */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
-          <div className={`${styles.nlKpiTile} rounded-lg p-2.5`}>
-            <span className={`${styles.nlMuted} flex items-center gap-1 text-[10px] font-mono uppercase font-bold`}>
-              <Layers className="w-3 h-3 text-[#C5A059]" /> Repayment
+        {/* 4 Key Term KPI Tiles (Compact, Top-Aligned, No Vertical Gap) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-0.5 font-sans">
+          <div className={`${styles.nlKpiTile} rounded-xl px-3 py-2 space-y-1`}>
+            <span className={`${styles.nlMuted} flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide`}>
+              <Layers className="w-3.5 h-3.5 text-[#C5A059] shrink-0" /> Repayment Plan
             </span>
-            <div className={`${styles.nlTextStrong} font-mono font-bold text-xs mt-1`}>
+            <div className={`${styles.nlTextStrong} font-serif font-bold text-sm leading-tight`}>
               {installmentCount} × {frequency}
             </div>
-            <div className={`${styles.nlMuted} text-[10px] font-mono mt-0.5 truncate`}>{emiSummary}</div>
+            <div className={`${styles.nlMuted} text-[11px] font-medium tabular-nums`}>
+              {emiSummary}
+            </div>
           </div>
 
-          <div className={`${styles.nlKpiTile} rounded-lg p-2.5`}>
-            <span className={`${styles.nlMuted} flex items-center gap-1 text-[10px] font-mono uppercase font-bold`}>
-              <CalendarDays className="w-3 h-3 text-[#C5A059]" /> First Due
+          <div className={`${styles.nlKpiTile} rounded-xl px-3 py-2 space-y-1`}>
+            <span className={`${styles.nlMuted} flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide`}>
+              <CalendarDays className="w-3.5 h-3.5 text-[#C5A059] shrink-0" /> Schedule Window
             </span>
-            <div className={`${styles.nlTextStrong} font-mono font-bold text-xs mt-1`}>
+            <div className={`${styles.nlTextStrong} font-serif font-bold text-sm leading-tight`}>
               {formatDisplayDate(startDate) || startDate}
             </div>
-            <div className={`${styles.nlMuted} text-[10px] font-mono mt-0.5`}>
+            <div className={`${styles.nlMuted} text-[11px] font-medium`}>
               {scheduleRows.length > 0 && scheduleRows[scheduleRows.length - 1]?.dueDate
                 ? `Ends ${formatDisplayDate(scheduleRows[scheduleRows.length - 1].dueDate)}`
                 : 'Schedule ready'}
             </div>
           </div>
 
-          <div className={`${styles.nlKpiTile} rounded-lg p-2.5`}>
-            <span className={`${styles.nlMuted} flex items-center gap-1 text-[10px] font-mono uppercase font-bold`}>
-              <CreditCard className="w-3 h-3 text-[#C5A059]" /> Mode
+          <div className={`${styles.nlKpiTile} rounded-xl px-3 py-2 space-y-1`}>
+            <span className={`${styles.nlMuted} flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide`}>
+              <CreditCard className="w-3.5 h-3.5 text-[#C5A059] shrink-0" /> Payment Mode
             </span>
-            <div className={`${styles.nlTextStrong} font-mono font-bold text-xs mt-1 truncate`} title={paymentSummary}>
+            <div className={`${styles.nlTextStrong} font-serif font-bold text-sm leading-tight`}>
               {paymentSummary}
             </div>
-            <div className={`${styles.nlMuted} text-[10px] font-mono mt-0.5`}>
-              {chequeRows.length > 0 ? `${chequeRows.length} cheque(s) entered` : 'Per EMI plan'}
+            <div className={`${styles.nlMuted} text-[11px] font-medium`}>
+              {chequeRows.length > 0 ? `${chequeRows.length} cheque leaves mapped` : 'Per EMI schedule'}
             </div>
           </div>
 
-          <div className={`${styles.nlKpiTile} rounded-lg p-2.5`}>
-            <span className={`${styles.nlMuted} flex items-center gap-1 text-[10px] font-mono uppercase font-bold`}>
-              <Wallet className="w-3 h-3 text-[#C5A059]" /> Disbursement
-            </span>
-            <div className={`${styles.nlTextStrong} font-mono font-bold text-xs mt-1`}>
-              Net ₹{disbursedAmount.toLocaleString('en-IN')}
+          <div className={`${styles.nlKpiTile} rounded-xl px-3 py-2 space-y-1`}>
+            <div className="flex items-center justify-between gap-1.5">
+              <span className={`${styles.nlMuted} flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide`}>
+                <Wallet className="w-3.5 h-3.5 text-[#C5A059] shrink-0" /> Disbursement
+              </span>
+              {hasUpfrontInterest && (
+                <span className={`${styles.nlCodeBadge} text-[9.5px] font-bold px-1.5 py-0.5 rounded tabular-nums`}>
+                  {interestCapitalPct.toFixed(1)}% Int.
+                </span>
+              )}
             </div>
-            <div className={`text-[10px] font-mono mt-0.5 ${includeInterest && interestAmount > 0 ? styles.nlGoldText : styles.nlMuted}`}>
-              {includeInterest && interestAmount > 0
-                ? `Int. ₹${interestAmount.toLocaleString('en-IN')}`
-                : openingBalance > 0
-                ? `Op. ${openingBalanceType === 'CREDIT' ? 'Cr' : 'Dr'} ₹${openingBalance.toLocaleString('en-IN')}`
-                : 'No upfront interest'}
+            <div className={`${styles.nlTextStrong} font-serif font-bold text-sm leading-tight tabular-nums`}>
+              Net ₹{effectivePrincipal.toLocaleString('en-IN')}
             </div>
+            {hasUpfrontInterest ? (
+              <div className="text-[11px] leading-snug tabular-nums">
+                <span className={`${styles.nlGoldText} font-semibold block`}>
+                  Interest: ₹{interestBreakdown.totalInterest.toLocaleString('en-IN')}
+                </span>
+                <span className="flex flex-wrap items-center gap-x-2 text-[10.5px] font-semibold mt-0.5">
+                  {interestBreakdown.ownershipKind === 'MIXED' ? (
+                    <>
+                      <span className={styles.nlEmeraldText}>
+                        ASR: ₹{interestBreakdown.asrInterest.toLocaleString('en-IN')} ({asrInterestPct.toFixed(0)}%)
+                      </span>
+                      <span className={styles.nlPurpleText}>
+                        Outside: ₹{interestBreakdown.outsideInterest.toLocaleString('en-IN')} ({outsideInterestPct.toFixed(0)}%)
+                      </span>
+                    </>
+                  ) : interestBreakdown.ownershipKind === 'OUTSIDE' ? (
+                    <span className={styles.nlPurpleText}>Outside Party (100%)</span>
+                  ) : (
+                    <span className={styles.nlEmeraldText}>ASR Internal (100%)</span>
+                  )}
+                </span>
+              </div>
+            ) : (
+              <div className={`text-[11px] font-medium ${styles.nlMuted}`}>
+                {openingBalance > 0
+                  ? `Opening ${openingBalanceType === 'CREDIT' ? 'Credit' : 'Debit'}: ₹${openingBalance.toLocaleString('en-IN')}`
+                  : 'No upfront interest deducted'}
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -250,7 +328,9 @@ export const ReviewStep: React.FC<ReviewStepProps> = ({
         <div className="flex items-center justify-between gap-2">
           <span className={`${styles.nlHeading} text-xs sm:text-sm font-bold flex items-center gap-1.5`}>
             <Building2 className="w-3.5 h-3.5 text-[#C5A059]" />
-            <span>Funding Distribution</span>
+            <span>
+              {hasUpfrontInterest ? 'Funding & Interest Distribution' : 'Funding Distribution'}
+            </span>
           </span>
           <span className={`${styles.nlCodeBadge} text-[10px] px-2 py-0.5 rounded font-bold tabular-nums`}>
             {selectedCompanies.length} {selectedCompanies.length === 1 ? 'Company' : 'Companies'}
@@ -258,55 +338,84 @@ export const ReviewStep: React.FC<ReviewStepProps> = ({
         </div>
 
         <div className={`${styles.nlTableWrap} rounded-lg overflow-x-auto`}>
-          <table className="w-full min-w-[470px] table-fixed text-left border-collapse text-xs font-sans tabular-nums">
+          <table
+            className={`w-full ${
+              hasUpfrontInterest ? 'min-w-[600px]' : 'min-w-[470px]'
+            } table-fixed text-left border-collapse text-xs font-sans tabular-nums`}
+          >
             <thead>
               <tr className={`${styles.nlTableHead} divide-x ${styles.nlTableDivider} text-[11px] font-bold uppercase tracking-wide`}>
                 <th className="px-2.5 py-2">Company</th>
-                <th className="px-2 py-2 w-[80px] text-center">Group</th>
-                <th className="px-2.5 py-2 w-[156px]">Share (%)</th>
-                <th className={`${styles.nlHeading} px-2.5 py-2 w-[124px] text-right font-bold`}>Funded (₹)</th>
+                <th className="px-2 py-2 w-[78px] text-center">Group</th>
+                <th className="px-2.5 py-2 w-[140px]">Share (%)</th>
+                {hasUpfrontInterest && (
+                  <>
+                    <th className="px-2.5 py-2 w-[108px] text-right">Principal (₹)</th>
+                    <th className={`${styles.nlGoldText} px-2.5 py-2 w-[106px] text-right font-bold`}>Interest (₹)</th>
+                  </>
+                )}
+                <th className={`${styles.nlHeading} px-2.5 py-2 w-[114px] text-right font-bold`}>Funded (₹)</th>
               </tr>
             </thead>
             <tbody className={`divide-y ${styles.nlTableDivider}`}>
-              {companyAllocations.map(({ company, pct, amt }) => (
-                <tr key={company.id} className={`hover:bg-[#C5A059]/6 divide-x ${styles.nlTableDivider} transition-colors`}>
-                  <td className="px-2.5 py-1.5">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <span className={`${styles.nlTextStrong} font-semibold text-xs truncate`}>
-                        {company.name}
-                      </span>
-                      <span className={`${styles.nlCodeBadge} text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0`}>
-                        {company.shortCode}
-                      </span>
-                    </div>
-                  </td>
-                  <td className="px-2 py-1.5 text-center">
-                    <span
-                      className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                        company.isOutsideParty ? styles.nlGroupBadgeOutside : styles.nlGroupBadgeAsr
-                      }`}
-                    >
-                      {company.isOutsideParty ? 'Outside' : 'ASR'}
-                    </span>
-                  </td>
-                  <td className="px-2.5 py-1.5">
-                    <div className="flex items-center gap-2">
-                      <div className={`${styles.nlProgressTrack} flex-1 h-2 rounded-full overflow-hidden`}>
-                        <div
-                          className={`${styles.nlProgressFill} h-full rounded-full transition-all`}
-                          style={{ width: `${Math.min(100, Math.max(0, pct))}%` }}
-                        />
+              {companyAllocations.map(({ company, pct, amt }) => {
+                const bRow = interestBreakdown.companyBreakdown.find((b) => b.companyId === company.id);
+                const principalShare = bRow?.principalAmount ?? amt;
+                const interestShare = bRow?.interestAmount ?? 0;
+                return (
+                  <tr key={company.id} className={`hover:bg-[#C5A059]/6 divide-x ${styles.nlTableDivider} transition-colors`}>
+                    <td className="px-2.5 py-1.5">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className={`${styles.nlTextStrong} font-semibold text-xs truncate`}>
+                          {company.name}
+                        </span>
+                        <span className={`${styles.nlCodeBadge} text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0`}>
+                          {company.shortCode}
+                        </span>
                       </div>
-                      <span className={`${styles.nlGoldText} text-xs font-bold tabular-nums w-[42px] text-right`}>
-                        {pct.toFixed(1)}%
+                    </td>
+                    <td className="px-2 py-1.5 text-center">
+                      <span
+                        className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          company.isOutsideParty ? styles.nlGroupBadgeOutside : styles.nlGroupBadgeAsr
+                        }`}
+                      >
+                        {company.isOutsideParty ? 'Outside' : 'ASR'}
                       </span>
-                    </div>
-                  </td>
-                  <td className={`${styles.nlHeading} px-2.5 py-1.5 text-right font-bold tabular-nums`}>
-                    ₹{amt.toLocaleString('en-IN')}
-                  </td>
-                </tr>
-              ))}
+                    </td>
+                    <td className="px-2.5 py-1.5">
+                      <div className="flex items-center gap-2">
+                        <div className={`${styles.nlProgressTrack} flex-1 h-2 rounded-full overflow-hidden`}>
+                          <div
+                            className={`${styles.nlProgressFill} h-full rounded-full transition-all`}
+                            style={{ width: `${Math.min(100, Math.max(0, pct))}%` }}
+                          />
+                        </div>
+                        <span className={`${styles.nlGoldText} text-xs font-bold tabular-nums w-[42px] text-right`}>
+                          {pct.toFixed(1)}%
+                        </span>
+                      </div>
+                    </td>
+                    {hasUpfrontInterest && (
+                      <>
+                        <td className={`${styles.nlText} px-2.5 py-1.5 text-right font-medium tabular-nums`}>
+                          ₹{principalShare.toLocaleString('en-IN')}
+                        </td>
+                        <td
+                          className={`px-2.5 py-1.5 text-right font-bold tabular-nums ${
+                            company.isOutsideParty ? styles.nlPurpleText : styles.nlEmeraldText
+                          }`}
+                        >
+                          ₹{interestShare.toLocaleString('en-IN')}
+                        </td>
+                      </>
+                    )}
+                    <td className={`${styles.nlHeading} px-2.5 py-1.5 text-right font-bold tabular-nums`}>
+                      ₹{amt.toLocaleString('en-IN')}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
             <tfoot className={`${styles.nlTableFoot} text-xs font-bold tabular-nums`}>
               <tr className={`divide-x ${styles.nlTableDivider}`}>
@@ -316,6 +425,16 @@ export const ReviewStep: React.FC<ReviewStepProps> = ({
                 <td className={`${styles.nlGoldText} px-2.5 py-2 text-right font-bold tabular-nums`}>
                   {totalPctAllocated.toFixed(1)}%
                 </td>
+                {hasUpfrontInterest && (
+                  <>
+                    <td className={`${styles.nlTextStrong} px-2.5 py-2 text-right font-bold tabular-nums`}>
+                      ₹{interestBreakdown.totalPrincipal.toLocaleString('en-IN')}
+                    </td>
+                    <td className={`${styles.nlGoldText} px-2.5 py-2 text-right font-bold tabular-nums`}>
+                      ₹{interestBreakdown.totalInterest.toLocaleString('en-IN')}
+                    </td>
+                  </>
+                )}
                 <td className={`${styles.nlHeading} px-2.5 py-2 text-right font-bold tabular-nums`}>
                   ₹{totalCompanyAllocated.toLocaleString('en-IN')}
                 </td>
@@ -323,6 +442,50 @@ export const ReviewStep: React.FC<ReviewStepProps> = ({
             </tfoot>
           </table>
         </div>
+
+        {hasUpfrontInterest && (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 font-sans">
+            <div className={`${styles.nlKpiTile} rounded-xl px-3 py-2 flex items-center justify-between gap-2`}>
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className={`${styles.nlGroupBadgeAsr} rounded-full px-2 py-0.5 text-[10px] font-bold shrink-0`}>
+                  ASR Interest
+                </span>
+                <span className={`${styles.nlEmeraldText} text-[11px] font-bold tabular-nums`}>
+                  {asrInterestPct.toFixed(1)}%
+                </span>
+              </div>
+              <span className={`${styles.nlEmeraldText} font-bold text-xs tabular-nums`}>
+                ₹{interestBreakdown.asrInterest.toLocaleString('en-IN')}
+              </span>
+            </div>
+            <div className={`${styles.nlKpiTile} rounded-xl px-3 py-2 flex items-center justify-between gap-2`}>
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className={`${styles.nlGroupBadgeOutside} rounded-full px-2 py-0.5 text-[10px] font-bold shrink-0`}>
+                  Outside Interest
+                </span>
+                <span className={`${styles.nlPurpleText} text-[11px] font-bold tabular-nums`}>
+                  {outsideInterestPct.toFixed(1)}%
+                </span>
+              </div>
+              <span className={`${styles.nlPurpleText} font-bold text-xs tabular-nums`}>
+                ₹{interestBreakdown.outsideInterest.toLocaleString('en-IN')}
+              </span>
+            </div>
+            <div className={`${styles.nlKpiTile} rounded-xl px-3 py-2 flex items-center justify-between gap-2`}>
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className={`${styles.nlMuted} text-[10.5px] uppercase font-bold tracking-wide shrink-0`}>
+                  Total Interest
+                </span>
+                <span className={`${styles.nlCodeBadge} rounded px-1.5 py-0.5 text-[10px] font-bold tabular-nums`}>
+                  {interestCapitalPct.toFixed(1)}%
+                </span>
+              </div>
+              <span className={`${styles.nlGoldText} font-bold text-xs tabular-nums`}>
+                ₹{interestBreakdown.totalInterest.toLocaleString('en-IN')}
+              </span>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* EMI Schedule Breakdown Table with Dedicated Company Split Columns */}

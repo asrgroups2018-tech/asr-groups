@@ -19,6 +19,7 @@ import {
   Wallet,
   ShieldCheck,
   Landmark,
+  TrendingUp,
   ArrowUp,
   ArrowDown,
 } from 'lucide-react';
@@ -46,6 +47,7 @@ type CompanySortKey =
   | 'ownership'
   | 'openingBalance'
   | 'totalFunded'
+  | 'totalInterest'
   | 'totalCollected'
   | 'totalBalanceDue'
   | 'activeLoansCount';
@@ -83,6 +85,8 @@ export const CompaniesListView: React.FC = () => {
       return {
         ...c,
         totalFunded: m.totalFunded,
+        totalPrincipal: m.totalPrincipal,
+        totalInterest: m.totalInterest,
         totalCollected: m.totalCollected,
         totalBalanceDue: m.totalBalanceDue,
         activeLoansCount: m.loansCount,
@@ -129,6 +133,8 @@ export const CompaniesListView: React.FC = () => {
         cmp = (a.openingBalance || 0) - (b.openingBalance || 0);
       } else if (sortKey === 'totalFunded') {
         cmp = (a.totalFunded || 0) - (b.totalFunded || 0);
+      } else if (sortKey === 'totalInterest') {
+        cmp = (a.totalInterest || 0) - (b.totalInterest || 0);
       } else if (sortKey === 'totalCollected') {
         cmp = (a.totalCollected || 0) - (b.totalCollected || 0);
       } else if (sortKey === 'totalBalanceDue') {
@@ -142,6 +148,16 @@ export const CompaniesListView: React.FC = () => {
 
   const totalPortfolioFunded = useMemo(
     () => enrichedCompanies.reduce((sum, c) => sum + (c.totalFunded || 0), 0),
+    [enrichedCompanies]
+  );
+
+  const totalPortfolioPrincipal = useMemo(
+    () => enrichedCompanies.reduce((sum, c) => sum + (c.totalPrincipal || 0), 0),
+    [enrichedCompanies]
+  );
+
+  const totalPortfolioInterest = useMemo(
+    () => enrichedCompanies.reduce((sum, c) => sum + (c.totalInterest || 0), 0),
     [enrichedCompanies]
   );
 
@@ -162,6 +178,10 @@ export const CompaniesListView: React.FC = () => {
     () => asrCompanies.reduce((sum, c) => sum + (c.totalFunded || 0), 0),
     [asrCompanies]
   );
+  const asrTotalInterest = useMemo(
+    () => asrCompanies.reduce((sum, c) => sum + (c.totalInterest || 0), 0),
+    [asrCompanies]
+  );
   const asrTotalBalance = useMemo(
     () => asrCompanies.reduce((sum, c) => sum + (c.totalBalanceDue || 0), 0),
     [asrCompanies]
@@ -171,6 +191,10 @@ export const CompaniesListView: React.FC = () => {
     () => outsideCompanies.reduce((sum, c) => sum + (c.totalFunded || 0), 0),
     [outsideCompanies]
   );
+  const outsideTotalInterest = useMemo(
+    () => outsideCompanies.reduce((sum, c) => sum + (c.totalInterest || 0), 0),
+    [outsideCompanies]
+  );
   const outsideTotalBalance = useMemo(
     () => outsideCompanies.reduce((sum, c) => sum + (c.totalBalanceDue || 0), 0),
     [outsideCompanies]
@@ -178,6 +202,16 @@ export const CompaniesListView: React.FC = () => {
 
   const filteredTotalFunded = useMemo(
     () => filteredAndSorted.reduce((sum, c) => sum + (c.totalFunded || 0), 0),
+    [filteredAndSorted]
+  );
+
+  const filteredTotalPrincipal = useMemo(
+    () => filteredAndSorted.reduce((sum, c) => sum + (c.totalPrincipal || 0), 0),
+    [filteredAndSorted]
+  );
+
+  const filteredTotalInterest = useMemo(
+    () => filteredAndSorted.reduce((sum, c) => sum + (c.totalInterest || 0), 0),
     [filteredAndSorted]
   );
 
@@ -429,8 +463,8 @@ export const CompaniesListView: React.FC = () => {
         </div>
       </div>
 
-      {/* ─── 3 Glowing Executive KPI Cards ─── */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+      {/* ─── 4 Glowing Executive KPI Cards (Including Dynamic Upfront Interest Split) ─── */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
         <div className={`${styles.kpiCard} ${styles.kpiMaroon}`}>
           <div className="flex items-center justify-between gap-2">
             <span className="text-[10px] font-bold text-[#701A35] uppercase tracking-wider font-mono">
@@ -448,8 +482,39 @@ export const CompaniesListView: React.FC = () => {
             />
           </div>
           <div className={`${styles.kpiFooter} text-[10px] font-mono text-slate-600 font-semibold flex flex-col gap-0.5`}>
-            <span>{enrichedCompanies.length} Entities · {asrCompanies.length} ASR + {outsideCompanies.length} Out</span>
+            <span>Prin: ₹{totalPortfolioPrincipal.toLocaleString('en-IN')} · {asrCompanies.length} ASR + {outsideCompanies.length} Out</span>
             <span className="text-emerald-700">Paid: ₹{totalPortfolioCollected.toLocaleString('en-IN')} · <strong className="text-rose-600">Bal: ₹{totalPortfolioBalance.toLocaleString('en-IN')}</strong></span>
+          </div>
+        </div>
+
+        <div className={`${styles.kpiCard} ${styles.kpiAmber}`}>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-bold text-amber-900 uppercase tracking-wider font-mono">
+              Interest Earnings
+            </span>
+            <div className="w-7 h-7 rounded-lg bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
+              <TrendingUp className="w-3.5 h-3.5" />
+            </div>
+          </div>
+          <div className="flex items-baseline justify-between gap-2 flex-wrap">
+            <MoneyDisplay
+              amount={totalPortfolioInterest}
+              size="lg"
+              amountClassName="text-[#701A35] font-black text-xl sm:text-2xl leading-none tracking-tight"
+            />
+            <span className="text-[10px] font-mono font-bold text-amber-800 tabular-nums">
+              {totalPortfolioFunded > 0 ? ((totalPortfolioInterest / totalPortfolioFunded) * 100).toFixed(1) : '0.0'}% yield
+            </span>
+          </div>
+          <div className={`${styles.kpiFooter} text-[10px] font-mono font-bold flex flex-col gap-0.5`}>
+            <span className="text-emerald-700 dark:text-emerald-300 tabular-nums">
+              ASR Own: ₹{asrTotalInterest.toLocaleString('en-IN')} (
+              {totalPortfolioInterest > 0 ? ((asrTotalInterest / totalPortfolioInterest) * 100).toFixed(0) : 0}%)
+            </span>
+            <span className="text-purple-700 dark:text-purple-300 tabular-nums">
+              Outside: ₹{outsideTotalInterest.toLocaleString('en-IN')} (
+              {totalPortfolioInterest > 0 ? ((outsideTotalInterest / totalPortfolioInterest) * 100).toFixed(0) : 0}%)
+            </span>
           </div>
         </div>
 
@@ -471,7 +536,7 @@ export const CompaniesListView: React.FC = () => {
           </div>
           <div className={`${styles.kpiFooter} text-[10px] font-mono text-emerald-800 font-bold flex flex-col gap-0.5`}>
             <span className="break-words">{asrCompanies.length} {asrCompanies.length === 1 ? 'Co.' : 'Cos.'}{asrCompanies.length > 0 ? ` · ${asrCompanies.map((c) => c.shortCode).join(' · ')}` : ''}</span>
-            <span className="text-rose-700">Balance Due: ₹{asrTotalBalance.toLocaleString('en-IN')}</span>
+            <span className="text-amber-700 dark:text-amber-300">Int: ₹{asrTotalInterest.toLocaleString('en-IN')} · <span className="text-rose-700">Bal: ₹{asrTotalBalance.toLocaleString('en-IN')}</span></span>
           </div>
         </div>
 
@@ -493,7 +558,7 @@ export const CompaniesListView: React.FC = () => {
           </div>
           <div className={`${styles.kpiFooter} text-[10px] font-mono text-purple-800 font-bold flex flex-col gap-0.5`}>
             <span className="break-words">{outsideCompanies.length} {outsideCompanies.length === 1 ? 'Co.' : 'Cos.'}{outsideCompanies.length > 0 ? ` · ${outsideCompanies.map((c) => c.shortCode).join(' · ')}` : ''}</span>
-            <span className="text-rose-700">Balance Due: ₹{outsideTotalBalance.toLocaleString('en-IN')}</span>
+            <span className="text-amber-700 dark:text-amber-300">Int: ₹{outsideTotalInterest.toLocaleString('en-IN')} · <span className="text-rose-700">Bal: ₹{outsideTotalBalance.toLocaleString('en-IN')}</span></span>
           </div>
         </div>
       </div>
@@ -640,15 +705,16 @@ export const CompaniesListView: React.FC = () => {
           <table className={styles.excelTable}>
             <colgroup>
               <col style={{ width: '3.5%' }} />
-              <col style={{ width: '7.5%' }} />
-              <col style={{ width: '19.5%' }} />
-              <col style={{ width: '11%' }} />
-              <col style={{ width: '11.5%' }} />
-              <col style={{ width: '11%' }} />
+              <col style={{ width: '8.5%' }} />
+              <col style={{ width: '16%' }} />
+              <col style={{ width: '9.5%' }} />
               <col style={{ width: '10%' }} />
               <col style={{ width: '11%' }} />
-              <col style={{ width: '7%' }} />
-              <col style={{ width: '8%' }} />
+              <col style={{ width: '10.5%' }} />
+              <col style={{ width: '9.5%' }} />
+              <col style={{ width: '10%' }} />
+              <col style={{ width: '5.5%' }} />
+              <col style={{ width: '6%' }} />
             </colgroup>
             <thead>
               <tr className={`${styles.excelHeaderRow} text-[10px] font-mono uppercase tracking-wider select-none`}>
@@ -720,6 +786,17 @@ export const CompaniesListView: React.FC = () => {
                   <span className="inline-flex items-center justify-end gap-1">
                     <span>Funded (₹)</span>
                     {sortKey === 'totalFunded' && (sortDir === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />)}
+                  </span>
+                </th>
+                <th
+                  onClick={() => handleSort('totalInterest')}
+                  className={`${styles.excelTh} ${styles.excelThSortable} ${
+                    sortKey === 'totalInterest' ? styles.excelThActive : ''
+                  } text-right cursor-pointer`}
+                >
+                  <span className="inline-flex items-center justify-end gap-1">
+                    <span>Interest (₹)</span>
+                    {sortKey === 'totalInterest' && (sortDir === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />)}
                   </span>
                 </th>
                 <th
@@ -835,6 +912,35 @@ export const CompaniesListView: React.FC = () => {
                         size="sm"
                         amountClassName="text-slate-900 font-bold block text-right"
                       />
+                      {(c.totalInterest || 0) > 0 && (
+                        <span className="text-[9.5px] text-slate-500 font-semibold block mt-0.5 tabular-nums">
+                          Prin: ₹{(c.totalPrincipal || 0).toLocaleString('en-IN')}
+                        </span>
+                      )}
+                    </td>
+
+                    <td className={`${styles.excelTd} text-right font-mono`}>
+                      {(c.totalInterest || 0) > 0 ? (
+                        <div className="flex flex-col items-end gap-0.5">
+                          <span className="inline-block px-1.5 py-0.5 rounded-md bg-amber-100/90 text-amber-950 border border-amber-300/80 font-mono text-[11px] font-bold">
+                            ₹{(c.totalInterest || 0).toLocaleString('en-IN')}
+                          </span>
+                          <span
+                            className={`text-[9px] font-bold leading-tight ${
+                              c.isOutsideParty
+                                ? 'text-purple-700 dark:text-purple-300'
+                                : 'text-emerald-700 dark:text-emerald-300'
+                            }`}
+                          >
+                            {c.isOutsideParty ? 'Outside' : 'ASR Own'} ·{' '}
+                            {(c.totalFunded || 0) > 0
+                              ? `${(((c.totalInterest || 0) / (c.totalFunded || 1)) * 100).toFixed(1)}%`
+                              : '0%'}
+                          </span>
+                        </div>
+                      ) : (
+                        <span className="text-slate-400 font-mono text-xs font-bold">—</span>
+                      )}
                     </td>
 
                     <td className={`${styles.excelTd} text-right font-mono`}>
@@ -918,6 +1024,18 @@ export const CompaniesListView: React.FC = () => {
                     amount={filteredTotalFunded}
                     size="sm"
                     amountClassName="text-[#701A35] font-black block text-right"
+                  />
+                  {filteredTotalInterest > 0 && (
+                    <span className="text-[9.5px] text-slate-500 font-semibold block mt-0.5 tabular-nums">
+                      Prin: ₹{filteredTotalPrincipal.toLocaleString('en-IN')}
+                    </span>
+                  )}
+                </td>
+                <td className={`${styles.excelTd} text-right text-amber-700`}>
+                  <MoneyDisplay
+                    amount={filteredTotalInterest}
+                    size="sm"
+                    amountClassName="text-amber-700 dark:text-amber-300 font-black block text-right"
                   />
                 </td>
                 <td className={`${styles.excelTd} text-right text-emerald-600`}>

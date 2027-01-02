@@ -14,6 +14,7 @@ import {
   isPaidStatus,
   isPartialStatus,
 } from '@/lib/utils/statusMapping';
+import { computeLoanInterestSplit } from '@/lib/utils/interestSplit';
 import { ClientProfilePanel } from '@/components/customers/ClientProfilePanel';
 import { MoneyDisplay } from '@/components/ui/MoneyDisplay';
 import { AmountInput } from '@/components/ui/AmountInput';
@@ -341,7 +342,36 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
   const [status, setStatus] = useState<TopLoanStatus>('Active');
   const [disbursedAmount, setDisbursedAmount] = useState<number | ''>('');
   const [interestAmount, setInterestAmount] = useState<number | ''>('');
+  const latestDisbursedRef = useRef<number | ''>('');
+  const latestInterestRef = useRef<number | ''>('');
   const [openingBalance, setOpeningBalance] = useState<number>(0);
+
+  const handleDisbursedUpdate = (value: string | number) => {
+    const activeCap = scheduledEmiAmount > 0 ? scheduledEmiAmount : capitalAmount;
+    const num = Math.max(0, Math.round(Number(value) || 0));
+    const nextDisb: number | '' = num > 0 ? num : '';
+    latestDisbursedRef.current = nextDisb;
+    setDisbursedAmount(nextDisb);
+    if (activeCap > 0 && num <= activeCap) {
+      const nextInt = activeCap - num;
+      const nextIntVal: number | '' = nextInt > 0 ? nextInt : '';
+      latestInterestRef.current = nextIntVal;
+      setInterestAmount(nextIntVal);
+    }
+  };
+
+  const handleInterestUpdate = (value: string | number) => {
+    const activeCap = scheduledEmiAmount > 0 ? scheduledEmiAmount : capitalAmount;
+    const num = Math.max(0, Math.round(Number(value) || 0));
+    const nextInt: number | '' = num > 0 ? num : '';
+    latestInterestRef.current = nextInt;
+    setInterestAmount(nextInt);
+    if (activeCap > 0 && num <= activeCap) {
+      const nextPrincipal = activeCap - num;
+      latestDisbursedRef.current = nextPrincipal;
+      setDisbursedAmount(nextPrincipal);
+    }
+  };
   const [openingBalanceType, setOpeningBalanceType] = useState<'DEBIT' | 'CREDIT'>('DEBIT');
 
   // Spreadsheet Rows
@@ -465,8 +495,12 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
     setStartDate(formatToIso(loan.startDate) || new Date().toISOString().slice(0, 10));
     setFrequency((loan.frequency as RepaymentFrequency) || 'Monthly');
     setStatus(normalizeLoanStatus(loan.status));
-    setDisbursedAmount(loan.disbursedAmount != null ? loan.disbursedAmount : '');
-    setInterestAmount(loan.interestAmount != null ? loan.interestAmount : '');
+    const initDisbursed = loan.disbursedAmount != null ? loan.disbursedAmount : '';
+    const initInterest = loan.interestAmount != null ? loan.interestAmount : '';
+    setDisbursedAmount(initDisbursed);
+    setInterestAmount(initInterest);
+    latestDisbursedRef.current = initDisbursed;
+    latestInterestRef.current = initInterest;
     const loanOpeningBalance = loan.openingBalance ?? (loan as Loan & { opening_balance?: number }).opening_balance;
     setOpeningBalance(Number(loanOpeningBalance ?? 0));
     setOpeningBalanceType(loan.openingBalanceType === 'CREDIT' ? 'CREDIT' : 'DEBIT');
@@ -656,6 +690,35 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
       return sums;
     }, {});
   }, [linkedCompanyColumns, rows]);
+
+  const liveInterestBreakdown = useMemo(() => {
+    const totalAllocated = linkedCompanyColumns.reduce((sum, col) => sum + (companySums[col.key] || 0), 0);
+    const activeCapital = totalAllocated > 0 ? totalAllocated : scheduledEmiAmount > 0 ? scheduledEmiAmount : capitalAmount;
+    const liveInterestNum = interestAmount !== '' && interestAmount !== null ? Math.max(0, Number(interestAmount) || 0) : 0;
+    const liveDisbursedNum =
+      disbursedAmount !== '' && disbursedAmount !== null
+        ? Math.max(0, Number(disbursedAmount) || 0)
+        : Math.max(0, activeCapital - liveInterestNum);
+
+    return computeLoanInterestSplit({
+      totalAmount: activeCapital,
+      disbursedAmount: liveDisbursedNum,
+      interestAmount: liveInterestNum,
+      splits: linkedCompanyColumns.map((col) => {
+        const amt = companySums[col.key] || 0;
+        const dirComp = companies.find((c) => c.shortCode.toUpperCase() === col.key);
+        return {
+          companyId: dirComp?.id || col.key,
+          companyCode: col.key,
+          companyName: dirComp?.name || col.label,
+          isOutsideParty: dirComp?.isOutsideParty ?? col.isOutside,
+          splitPercent: totalAllocated > 0 ? Number(((amt / totalAllocated) * 100).toFixed(2)) : 0,
+          splitAmount: amt,
+        };
+      }),
+      companies,
+    });
+  }, [linkedCompanyColumns, companySums, interestAmount, disbursedAmount, scheduledEmiAmount, capitalAmount, companies]);
 
   const visibleCompanyColumns = useMemo(() => {
     if (categoryFilter === 'ASR_ONLY') return linkedCompanyColumns.filter((column) => !column.isOutside);
@@ -2376,6 +2439,32 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
       }
     }
 
+    const finalInterestRaw = latestInterestRef.current !== undefined ? latestInterestRef.current : interestAmount;
+    const finalDisbursedRaw = latestDisbursedRef.current !== undefined ? latestDisbursedRef.current : disbursedAmount;
+    const finalInterestNum =
+      finalInterestRaw !== '' && finalInterestRaw !== null ? Math.max(0, Math.round(Number(finalInterestRaw) || 0)) : 0;
+    const finalDisbursedNum =
+      finalDisbursedRaw !== '' && finalDisbursedRaw !== null
+        ? Math.max(0, Math.round(Number(finalDisbursedRaw) || 0))
+        : Math.max(0, flushedEmiTotal - finalInterestNum);
+
+    if (flushedEmiTotal > 0 && finalInterestNum > flushedEmiTotal) {
+      showToast(
+        'Interest Exceeds Capital',
+        `Upfront Interest (₹${finalInterestNum.toLocaleString('en-IN')}) cannot exceed Scheduled Capital (₹${flushedEmiTotal.toLocaleString('en-IN')}).`,
+        'warning'
+      );
+      return;
+    }
+    if (flushedEmiTotal > 0 && finalDisbursedNum > flushedEmiTotal) {
+      showToast(
+        'Principal Exceeds Capital',
+        `Principal Given (₹${finalDisbursedNum.toLocaleString('en-IN')}) cannot exceed Scheduled Capital (₹${flushedEmiTotal.toLocaleString('en-IN')}).`,
+        'warning'
+      );
+      return;
+    }
+
     setIsSaving(true);
 
     const payload = {
@@ -2386,8 +2475,13 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
       status,
       frequency,
       startDate: startDate || new Date().toISOString().slice(0, 10),
-      disbursedAmount: disbursedAmount !== '' && disbursedAmount !== null ? Number(disbursedAmount) : null,
-      interestAmount: interestAmount !== '' && interestAmount !== null ? Number(interestAmount) : null,
+      disbursedAmount:
+        finalDisbursedRaw !== '' && finalDisbursedRaw !== null
+          ? finalDisbursedNum
+          : finalInterestNum > 0 && flushedEmiTotal > 0
+          ? Math.max(0, flushedEmiTotal - finalInterestNum)
+          : null,
+      interestAmount: finalInterestNum > 0 ? finalInterestNum : null,
       openingBalance,
       openingBalanceType,
       installments: rowsToSave.map((r) => {
@@ -2764,13 +2858,13 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
         {(isDesktopDetailsOpen || isPropsExpanded) && (
         <div className={`${styles.metaSection} ${styles.metaControlWrap} ${styles.metaTwoCardsGrid} px-3 sm:px-4 py-2 text-xs animate-in fade-in duration-150`}>
           {/* Card 1: Borrower & Loan Terms */}
-          <div className={`${styles.metaGroupBox} min-w-0 flex flex-col justify-between`}>
+          <div className={`${styles.metaGroupBox} min-w-0`}>
             <div className={styles.metaGroupHeader}>
               <span>Borrower &amp; Schedule Terms</span>
-              <span className="font-mono text-[9px] font-semibold opacity-75 normal-case">Identity · Timing · Status</span>
+              <span className="font-sans text-[10px] font-semibold opacity-75 normal-case">Identity · Timing · Status</span>
             </div>
 
-            <div className="space-y-2.5">
+            <div className="space-y-1.5">
               {/* Row 1: Borrower Name + Code No */}
               <div className={styles.metaSubGrid2}>
                 <div className="min-w-0">
@@ -2872,10 +2966,10 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
           </div>
 
           {/* Card 2: Capital & Ledger Balances */}
-          <div className={`${styles.metaGroupBox} min-w-0 flex flex-col justify-between`}>
+          <div className={`${styles.metaGroupBox} min-w-0`}>
             <div className={styles.metaGroupHeader}>
               <span>Capital &amp; Ledger Balances</span>
-              <span className="font-mono text-[9px] font-semibold opacity-75 normal-case">Principal · Interest · Closing</span>
+              <span className="font-sans text-[10px] font-semibold opacity-75 normal-case">Principal · Interest · Split</span>
             </div>
 
             <div className="space-y-1.5">
@@ -2889,14 +2983,8 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                     value={disbursedAmount}
                     numeric
                     placeholder="e.g. 8,50,000"
-                    onCommit={(value) => {
-                      const raw = String(value ?? '').trim();
-                      const val = raw === '' ? '' : Number(value) || 0;
-                      setDisbursedAmount(val);
-                      if (raw !== '' && typeof val === 'number' && val > 0 && capitalAmount > 0 && val <= capitalAmount) {
-                        setInterestAmount(capitalAmount - val);
-                      }
-                    }}
+                    onLiveDraft={handleDisbursedUpdate}
+                    onCommit={handleDisbursedUpdate}
                     className={`${styles.metaInput} font-mono font-bold`}
                   />
                 </div>
@@ -2904,20 +2992,24 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
                 <div className="min-w-0">
                   <label className={styles.metaLabel}>
                     <span>Interest (₹)</span>
-                    <span className="text-[9px] text-[#C5A059] font-extrabold">ASR Profit</span>
+                    {liveInterestBreakdown.ownershipKind === 'OUTSIDE' ? (
+                      <span className="text-[9px] text-purple-600 dark:text-purple-400 font-extrabold">Outside Party</span>
+                    ) : liveInterestBreakdown.ownershipKind === 'MIXED' ? (
+                      <span className="text-[9px] text-[#C5A059] font-extrabold tabular-nums">
+                        ASR ₹{liveInterestBreakdown.asrInterest.toLocaleString('en-IN')} · Out ₹{liveInterestBreakdown.outsideInterest.toLocaleString('en-IN')}
+                      </span>
+                    ) : liveInterestBreakdown.ownershipKind === 'ASR' ? (
+                      <span className="text-[9px] text-emerald-600 dark:text-emerald-400 font-extrabold">ASR Profit</span>
+                    ) : (
+                      <span className="text-[9px] opacity-70 font-bold">Upfront</span>
+                    )}
                   </label>
                   <FastGridCellInput
                     value={interestAmount}
                     numeric
                     placeholder="e.g. 1,50,000"
-                    onCommit={(value) => {
-                      const raw = String(value ?? '').trim();
-                      const val = raw === '' ? '' : Number(value) || 0;
-                      setInterestAmount(val);
-                      if (raw !== '' && typeof val === 'number' && val > 0 && capitalAmount > 0 && val <= capitalAmount) {
-                        setDisbursedAmount(capitalAmount - val);
-                      }
-                    }}
+                    onLiveDraft={handleInterestUpdate}
+                    onCommit={handleInterestUpdate}
                     className={`${styles.metaInput} ${styles.metaAccentGold} font-mono font-bold`}
                   />
                 </div>
@@ -2979,6 +3071,126 @@ export const EditLoanExcelModal: React.FC<EditLoanExcelModalProps> = ({
               </div>
             </div>
           </div>
+
+          {/* Responsive Company Split & Interest Cards Strip (Single-Line Summary Banner + Balanced Grid) */}
+          {linkedCompanyColumns.length > 0 && (() => {
+            const totInt = liveInterestBreakdown.totalInterest;
+            const asrPct = totInt > 0 ? (liveInterestBreakdown.asrInterest / totInt) * 100 : 0;
+            const outPct = totInt > 0 ? (liveInterestBreakdown.outsideInterest / totInt) * 100 : 0;
+            const intRatePct =
+              liveInterestBreakdown.totalFunded > 0
+                ? (totInt / liveInterestBreakdown.totalFunded) * 100
+                : 0;
+            const compCount = liveInterestBreakdown.companyBreakdown.length;
+            const desktopGridCols =
+              compCount === 1
+                ? 'sm:grid-cols-1'
+                : compCount === 2
+                ? 'sm:grid-cols-2'
+                : compCount === 3
+                ? 'sm:grid-cols-2 lg:grid-cols-3'
+                : 'sm:grid-cols-2 lg:grid-cols-4';
+
+            return (
+              <div className="col-span-full space-y-2 font-sans">
+                {/* Compact Full-Width Upfront Interest Split Banner (Zero Vertical Void) */}
+                <div className={`${styles.metaGroupBox} flex flex-wrap items-center justify-between gap-2 py-1.5 px-2.5`}>
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <span className="text-[10px] font-bold uppercase tracking-wide text-[#701A35] dark:text-[#eed8a1]">
+                      Upfront Interest Split
+                    </span>
+                    <span className="text-[11px] font-extrabold text-[#C5A059] tabular-nums">
+                      ₹{totInt.toLocaleString('en-IN')} ({intRatePct.toFixed(1)}%)
+                    </span>
+                    <span className="hidden sm:inline text-[10px] opacity-65 tabular-nums">
+                      · Capital ₹{liveInterestBreakdown.totalFunded.toLocaleString('en-IN')} · Principal ₹{liveInterestBreakdown.totalPrincipal.toLocaleString('en-IN')}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 tabular-nums">
+                    <div className="rounded-md border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 inline-flex items-center gap-1.5">
+                      <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                        ASR ({asrPct.toFixed(0)}%)
+                      </span>
+                      <span className="text-[11px] font-extrabold text-emerald-700 dark:text-emerald-300">
+                        ₹{liveInterestBreakdown.asrInterest.toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                    <div className="rounded-md border border-purple-500/25 bg-purple-500/10 px-2 py-0.5 inline-flex items-center gap-1.5">
+                      <span className="text-[10px] font-bold text-purple-700 dark:text-purple-300">
+                        Outside ({outPct.toFixed(0)}%)
+                      </span>
+                      <span className="text-[11px] font-extrabold text-purple-700 dark:text-purple-300">
+                        ₹{liveInterestBreakdown.outsideInterest.toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Compact Balanced Company Cards Grid (2x4 for 8 Companies, Responsive Mobile/Desktop) */}
+                <div className={`grid grid-cols-1 ${desktopGridCols} gap-1.5`}>
+                  {liveInterestBreakdown.companyBreakdown.map((row) => (
+                    <div
+                      key={row.companyId}
+                      className={`${styles.metaGroupBox} flex flex-col justify-between gap-1.5 py-1.5 px-2.5 transition-colors hover:border-[#C5A059]/45`}
+                    >
+                      <div className="flex items-start justify-between gap-1.5">
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <span className="font-bold text-[11px] leading-snug block break-words">
+                            {row.companyName}
+                          </span>
+                          <div className="flex items-center gap-1 flex-wrap">
+                            <span className="text-[9px] font-bold px-1.5 py-[1px] rounded bg-black/5 dark:bg-white/10">
+                              {row.companyCode}
+                            </span>
+                            <span
+                              className={`rounded-full px-1.5 py-[1px] text-[9px] font-bold ${
+                                row.isOutsideParty
+                                  ? 'bg-purple-500/15 text-purple-700 dark:text-purple-300'
+                                  : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              }`}
+                            >
+                              {row.isOutsideParty ? 'Outside' : 'ASR'}
+                            </span>
+                          </div>
+                        </div>
+                        <span className="text-[11px] font-extrabold text-[#C5A059] tabular-nums shrink-0 pt-0.5">
+                          {row.splitPercent.toFixed(1)}%
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-1.5 pt-1 border-t border-black/10 dark:border-white/10 tabular-nums">
+                        <div className="min-w-0">
+                          <span className="block text-[8.5px] uppercase opacity-65 font-semibold">Capital</span>
+                          <span className="text-[10.5px] font-bold block whitespace-nowrap">
+                            ₹{row.fundedAmount.toLocaleString('en-IN')}
+                          </span>
+                        </div>
+                        <div className="min-w-0">
+                          <span className="block text-[8.5px] uppercase opacity-65 font-semibold">Principal</span>
+                          <span className="text-[10.5px] font-semibold opacity-90 block whitespace-nowrap">
+                            ₹{row.principalAmount.toLocaleString('en-IN')}
+                          </span>
+                        </div>
+                        <div className="min-w-0 text-right">
+                          <span className="block text-[8.5px] uppercase opacity-65 font-semibold">Interest</span>
+                          <span
+                            className={`text-[10.5px] font-extrabold block whitespace-nowrap ${
+                              row.isOutsideParty
+                                ? 'text-purple-700 dark:text-purple-300'
+                                : 'text-emerald-700 dark:text-emerald-300'
+                            }`}
+                          >
+                            ₹{row.interestAmount.toLocaleString('en-IN')}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
         </div>
         )}
 

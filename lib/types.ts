@@ -471,6 +471,8 @@ export interface LoanCompanySplit {
   isOutsideParty?: boolean;
   splitPercent: number; // e.g. 50%
   splitAmount: number; // e.g. ₹5,00,000
+  principalAmount?: number; // Company share of net principal disbursed
+  interestAmount?: number; // Company share of upfront interest earned
 }
 
 // 4. Per-Installment Per-Company Share

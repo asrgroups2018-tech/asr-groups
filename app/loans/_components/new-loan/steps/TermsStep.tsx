@@ -121,10 +121,10 @@ export const TermsStep: React.FC<TermsStepProps> = ({
               value={totalAmount}
               onChange={(val) => {
                 setTotalAmount(val);
-                if (!includeInterest) {
-                  setInterestAmount(0);
+                if (!includeInterest || interestAmount <= 0) {
+                  if (!includeInterest) setInterestAmount(0);
                   setDisbursedAmount(val);
-                } else if (interestAmount > 0 && val > interestAmount) {
+                } else if (val > interestAmount) {
                   setDisbursedAmount(val - interestAmount);
                 } else if (disbursedAmount > val) {
                   setDisbursedAmount(val);
@@ -138,10 +138,10 @@ export const TermsStep: React.FC<TermsStepProps> = ({
               presets={[500000, 1000000, 2000000, 5000000]}
               onPresetClick={(val) => {
                 setTotalAmount(val);
-                if (!includeInterest) {
-                  setInterestAmount(0);
+                if (!includeInterest || interestAmount <= 0) {
+                  if (!includeInterest) setInterestAmount(0);
                   setDisbursedAmount(val);
-                } else if (interestAmount > 0 && val > interestAmount) {
+                } else if (val > interestAmount) {
                   setDisbursedAmount(val - interestAmount);
                 } else if (disbursedAmount > val) {
                   setDisbursedAmount(val);
@@ -247,6 +247,8 @@ export const TermsStep: React.FC<TermsStepProps> = ({
                 if (!nextValue) {
                   setInterestAmount(0);
                   setDisbursedAmount(totalAmount);
+                } else if (disbursedAmount <= 0 && totalAmount > 0) {
+                  setDisbursedAmount(Math.max(0, totalAmount - interestAmount));
                 }
               }}
               className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-bold transition-all cursor-pointer ${

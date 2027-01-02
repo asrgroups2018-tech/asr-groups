@@ -104,7 +104,9 @@ export const SCHEMA_STATEMENTS = [
     loan_id TEXT NOT NULL REFERENCES loans(id) ON DELETE CASCADE,
     company_id TEXT NOT NULL REFERENCES companies(id),
     split_percent REAL NOT NULL DEFAULT 0,
-    split_amount REAL NOT NULL DEFAULT 0
+    split_amount REAL NOT NULL DEFAULT 0,
+    principal_amount REAL NOT NULL DEFAULT 0,
+    interest_amount REAL NOT NULL DEFAULT 0
   );`,
   `CREATE INDEX IF NOT EXISTS idx_loan_splits_loan ON loan_company_splits(loan_id);`,
   `CREATE INDEX IF NOT EXISTS idx_loan_splits_company ON loan_company_splits(company_id);`,
@@ -565,6 +567,8 @@ export function initializeSchema(client: Client): Promise<void> {
         'ALTER TABLE companies ADD COLUMN upi_id TEXT',
         'ALTER TABLE companies ADD COLUMN extra_banks_json TEXT',
         'ALTER TABLE companies ADD COLUMN notes TEXT',
+        'ALTER TABLE loan_company_splits ADD COLUMN principal_amount REAL NOT NULL DEFAULT 0',
+        'ALTER TABLE loan_company_splits ADD COLUMN interest_amount REAL NOT NULL DEFAULT 0',
       ]) {
         try {
           await client.execute(statement);

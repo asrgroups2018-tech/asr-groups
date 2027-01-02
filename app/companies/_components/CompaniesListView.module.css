@@ -481,6 +481,41 @@
     inset 0 1px 0 rgba(221, 214, 254, 0.24);
 }
 
+.kpiAmber {
+  background: linear-gradient(145deg, rgba(217, 119, 6, 0.09) 0%, var(--surface) 76%);
+  border: 1px solid rgba(217, 119, 6, 0.26);
+  box-shadow: 0 2px 6px rgb(15 23 42 / 5%);
+}
+.kpiAmber::before {
+  background: linear-gradient(90deg, #b45309, #f59e0b);
+}
+.kpiAmber::after {
+  background: radial-gradient(circle at 82% 18%, rgba(245, 158, 11, 0.22), transparent 62%);
+}
+.kpiAmber:hover {
+  border-color: rgba(217, 119, 6, 0.68);
+  box-shadow:
+    0 10px 26px rgba(180, 83, 9, 0.18),
+    0 0 18px rgba(245, 158, 11, 0.24),
+    inset 0 1px 0 rgba(254, 243, 199, 0.5);
+}
+
+:global(html[data-theme='dark']) .kpiAmber {
+  background: linear-gradient(145deg, rgba(217, 119, 6, 0.16) 0%, var(--surface) 78%);
+  border-color: rgba(251, 191, 36, 0.32);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24);
+}
+:global(html[data-theme='dark']) .kpiAmber::after {
+  background: radial-gradient(circle at 82% 18%, rgba(251, 191, 36, 0.22), transparent 64%);
+}
+:global(html[data-theme='dark']) .kpiAmber:hover {
+  border-color: rgba(252, 211, 77, 0.68);
+  box-shadow:
+    0 12px 28px rgba(180, 83, 9, 0.32),
+    0 0 22px rgba(251, 191, 36, 0.28),
+    inset 0 1px 0 rgba(254, 243, 199, 0.22);
+}
+
 /* ── Filter & Search Bar ── */
 .searchInputWrap {
   position: relative;

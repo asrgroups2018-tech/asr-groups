@@ -18,8 +18,49 @@ import {
   isPaidStatus,
   isBounceStatus,
 } from '@/lib/utils/statusMapping';
+import { computeLoanInterestSplit } from '@/lib/utils/interestSplit';
 
 let schemaInitialized = false;
+
+function buildLoanCompanySplitInsertStatements(params: {
+  loanId: string;
+  splits: {
+    companyId: string;
+    companyCode?: string;
+    isOutsideParty?: boolean;
+    splitPercent: number;
+    splitAmount: number;
+  }[];
+  totalAmount: number;
+  disbursedAmount?: number | null;
+  interestAmount?: number | null;
+}) {
+  const breakdown = computeLoanInterestSplit({
+    totalAmount: params.totalAmount,
+    disbursedAmount: params.disbursedAmount,
+    interestAmount: params.interestAmount,
+    splits: params.splits.map((sp) => ({
+      companyId: sp.companyId,
+      companyCode: sp.companyCode || sp.companyId,
+      isOutsideParty: sp.isOutsideParty,
+      splitPercent: sp.splitPercent,
+      splitAmount: sp.splitAmount,
+    })),
+  });
+  return breakdown.companyBreakdown.map((row) => ({
+    sql: `INSERT INTO loan_company_splits (id, loan_id, company_id, split_percent, split_amount, principal_amount, interest_amount)
+          VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    args: [
+      `LCS-${params.loanId}-${row.companyId}`,
+      params.loanId,
+      row.companyId,
+      row.splitPercent,
+      row.fundedAmount,
+      row.principalAmount,
+      row.interestAmount,
+    ],
+  }));
+}
 
 function auditActor(actor?: AuditActor) {
   return {
@@ -101,6 +142,7 @@ export async function getLoans(query?: string, customerId?: string): Promise<Loa
     {
       sql: `
         SELECT lcs.id, lcs.loan_id, lcs.company_id, lcs.split_percent, lcs.split_amount,
+               lcs.principal_amount, lcs.interest_amount,
                comp.short_code as company_code, comp.name as company_name, comp.is_outside_party
         FROM loan_company_splits lcs
         LEFT JOIN companies comp ON comp.id = lcs.company_id${childCustomerFilter}
@@ -149,6 +191,8 @@ export async function getLoans(query?: string, customerId?: string): Promise<Loa
       isOutsideParty: Boolean(r.is_outside_party),
       splitPercent: Number(r.split_percent || 0),
       splitAmount: Number(r.split_amount || 0),
+      principalAmount: r.principal_amount != null ? Number(r.principal_amount || 0) : undefined,
+      interestAmount: r.interest_amount != null ? Number(r.interest_amount || 0) : undefined,
     });
   });
 
@@ -246,6 +290,24 @@ export async function getLoans(query?: string, customerId?: string): Promise<Loa
 
     const instSum = installments.reduce((sum, ins) => sum + (ins.amountDue || 0), 0);
     const totalAmount = installments.length > 0 ? instSum : Number(row.total_amount || 0);
+    const disbursedAmountVal = row.disbursed_amount != null ? Number(row.disbursed_amount) : null;
+    const interestAmountVal = row.interest_amount != null ? Number(row.interest_amount) : null;
+    const enrichedBreakdown = computeLoanInterestSplit({
+      totalAmount,
+      disbursedAmount: disbursedAmountVal,
+      interestAmount: interestAmountVal,
+      splits,
+    });
+    const enrichedSplits: LoanCompanySplit[] = splits.map((sp) => {
+      const match = enrichedBreakdown.companyBreakdown.find((b) => b.companyId === sp.companyId);
+      return match
+        ? {
+            ...sp,
+            principalAmount: match.principalAmount,
+            interestAmount: match.interestAmount,
+          }
+        : sp;
+    });
     const openingBalance = Math.max(0, Number(row.opening_balance || 0));
     const openingBalanceType = String(row.opening_balance_type || 'DEBIT').toUpperCase() === 'CREDIT' ? 'CREDIT' : 'DEBIT';
     const openingSigned = openingBalanceType === 'CREDIT' ? -openingBalance : openingBalance;
@@ -262,8 +324,8 @@ export async function getLoans(query?: string, customerId?: string): Promise<Loa
       place: String(row.customer_place || 'CHENNAI'),
       codeNo: row.code_no ? String(row.code_no) : undefined,
       totalAmount,
-      disbursedAmount: row.disbursed_amount != null ? Number(row.disbursed_amount) : null,
-      interestAmount: row.interest_amount != null ? Number(row.interest_amount) : null,
+      disbursedAmount: disbursedAmountVal,
+      interestAmount: interestAmountVal,
       openingBalance,
       openingBalanceType: openingBalanceType as 'DEBIT' | 'CREDIT',
       isOpeningBalanceOnly: Boolean(Number(row.is_opening_balance_only || 0)),
@@ -272,7 +334,7 @@ export async function getLoans(query?: string, customerId?: string): Promise<Loa
       frequency: (row.frequency as any) || 'Monthly',
       status: (row.loan_status as any) || 'Active',
       createdAt: String(row.loan_created_at || new Date().toISOString().slice(0, 10)),
-      splits,
+      splits: enrichedSplits,
       installments,
       nextDueDate,
       totalCollected,
@@ -385,14 +447,25 @@ export async function createLoan(data: {
     },
   ];
 
-  // Loan Company Splits
-  for (const sp of data.splits) {
-    statements.push({
-      sql: `INSERT INTO loan_company_splits (id, loan_id, company_id, split_percent, split_amount)
-            VALUES (?, ?, ?, ?, ?)`,
-      args: [`LCS-${loanId}-${sp.companyId}`, loanId, sp.companyId, sp.splitPercent, sp.splitAmount],
-    });
-  }
+  // Loan Company Splits (including persisted principal & interest breakdown)
+  statements.push(
+    ...buildLoanCompanySplitInsertStatements({
+      loanId,
+      splits: data.splits.map((sp) => {
+        const comp = companyIdMap.get(sp.companyId);
+        return {
+          companyId: sp.companyId,
+          companyCode: comp?.shortCode || sp.companyId,
+          isOutsideParty: comp?.isOutsideParty,
+          splitPercent: sp.splitPercent,
+          splitAmount: sp.splitAmount,
+        };
+      }),
+      totalAmount: data.totalAmount,
+      disbursedAmount: data.disbursedAmount,
+      interestAmount: data.interestAmount,
+    })
+  );
 
   // Installments and Installment Company Splits
   for (let seq = 0; seq < data.installments.length; seq++) {
@@ -1241,15 +1314,31 @@ export async function updateFullLoan(
   }
 
   const totalCompanyAllocated = Array.from(companyTotals.values()).reduce((sum, amt) => sum + amt, 0);
+  const resolvedDisbursed =
+    data.disbursedAmount !== undefined ? data.disbursedAmount : currentLoan.disbursedAmount ?? null;
+  const resolvedInterest =
+    data.interestAmount !== undefined ? data.interestAmount : currentLoan.interestAmount ?? null;
 
-  for (const [compId, compAmt] of companyTotals.entries()) {
-    const splitPercent = totalCompanyAllocated > 0 ? Number(((compAmt / totalCompanyAllocated) * 100).toFixed(2)) : 0;
-    statements.push({
-      sql: `INSERT INTO loan_company_splits (id, loan_id, company_id, split_percent, split_amount)
-            VALUES (?, ?, ?, ?, ?)`,
-      args: [`LCS-${canonicalLoanId}-${compId}`, canonicalLoanId, compId, splitPercent, compAmt],
-    });
-  }
+  statements.push(
+    ...buildLoanCompanySplitInsertStatements({
+      loanId: canonicalLoanId,
+      splits: Array.from(companyTotals.entries()).map(([compId, compAmt]) => {
+        const comp = companies.find((c) => c.id === compId);
+        const splitPercent =
+          totalCompanyAllocated > 0 ? Number(((compAmt / totalCompanyAllocated) * 100).toFixed(2)) : 0;
+        return {
+          companyId: compId,
+          companyCode: comp?.shortCode || compId,
+          isOutsideParty: comp?.isOutsideParty,
+          splitPercent,
+          splitAmount: compAmt,
+        };
+      }),
+      totalAmount: newTotalAmount,
+      disbursedAmount: resolvedDisbursed,
+      interestAmount: resolvedInterest,
+    })
+  );
 
   // 8. Execute all statements in single atomic batch
   await client.batch(statements, 'write');
@@ -1383,16 +1472,23 @@ export async function mergeLoans(targetLoanId: string, sourceLoanId: string, act
     },
   ];
 
-  for (const row of instSplitsRes.rows) {
-    const compId = String(row.company_id);
-    const amt = Number(row.total_amt || 0);
-    const splitPct = newTotal > 0 ? Number(((amt / newTotal) * 100).toFixed(2)) : 0;
-    recomputeStatements.push({
-      sql: `INSERT INTO loan_company_splits (id, loan_id, company_id, split_percent, split_amount)
-            VALUES (?, ?, ?, ?, ?)`,
-      args: [`LCS-${targetLoanId}-${compId}`, targetLoanId, compId, splitPct, amt],
-    });
-  }
+  recomputeStatements.push(
+    ...buildLoanCompanySplitInsertStatements({
+      loanId: targetLoanId,
+      splits: instSplitsRes.rows.map((row) => {
+        const compId = String(row.company_id);
+        const amt = Number(row.total_amt || 0);
+        return {
+          companyId: compId,
+          splitPercent: newTotal > 0 ? Number(((amt / newTotal) * 100).toFixed(2)) : 0,
+          splitAmount: amt,
+        };
+      }),
+      totalAmount: newTotal,
+      disbursedAmount: targetLoan.disbursedAmount,
+      interestAmount: targetLoan.interestAmount,
+    })
+  );
 
   await client.batch(recomputeStatements, 'write');
 
@@ -1504,16 +1600,23 @@ export async function splitLoan(
     args: [loanId],
   });
 
-  for (const row of parentSplitsRes.rows) {
-    const compId = String(row.company_id);
-    const amt = Number(row.total_amt || 0);
-    const splitPct = parentNewTotal > 0 ? Number(((amt / parentNewTotal) * 100).toFixed(2)) : 0;
-    recomputeStatements.push({
-      sql: `INSERT INTO loan_company_splits (id, loan_id, company_id, split_percent, split_amount)
-            VALUES (?, ?, ?, ?, ?)`,
-      args: [`LCS-${loanId}-${compId}`, loanId, compId, splitPct, amt],
-    });
-  }
+  recomputeStatements.push(
+    ...buildLoanCompanySplitInsertStatements({
+      loanId,
+      splits: parentSplitsRes.rows.map((row) => {
+        const compId = String(row.company_id);
+        const amt = Number(row.total_amt || 0);
+        return {
+          companyId: compId,
+          splitPercent: parentNewTotal > 0 ? Number(((amt / parentNewTotal) * 100).toFixed(2)) : 0,
+          splitAmount: amt,
+        };
+      }),
+      totalAmount: parentNewTotal,
+      disbursedAmount: parentLoan.disbursedAmount,
+      interestAmount: parentLoan.interestAmount,
+    })
+  );
 
   // Calculate splits for New Loan
   const newSplitsRes = await client.execute({
@@ -1524,16 +1627,21 @@ export async function splitLoan(
     args: [newLoanId],
   });
 
-  for (const row of newSplitsRes.rows) {
-    const compId = String(row.company_id);
-    const amt = Number(row.total_amt || 0);
-    const splitPct = newTotalAmount > 0 ? Number(((amt / newTotalAmount) * 100).toFixed(2)) : 0;
-    recomputeStatements.push({
-      sql: `INSERT INTO loan_company_splits (id, loan_id, company_id, split_percent, split_amount)
-            VALUES (?, ?, ?, ?, ?)`,
-      args: [`LCS-${newLoanId}-${compId}`, newLoanId, compId, splitPct, amt],
-    });
-  }
+  recomputeStatements.push(
+    ...buildLoanCompanySplitInsertStatements({
+      loanId: newLoanId,
+      splits: newSplitsRes.rows.map((row) => {
+        const compId = String(row.company_id);
+        const amt = Number(row.total_amt || 0);
+        return {
+          companyId: compId,
+          splitPercent: newTotalAmount > 0 ? Number(((amt / newTotalAmount) * 100).toFixed(2)) : 0,
+          splitAmount: amt,
+        };
+      }),
+      totalAmount: newTotalAmount,
+    })
+  );
 
   await client.batch(recomputeStatements, 'write');
 
@@ -1709,13 +1817,17 @@ export async function commitReviewedImport(
       }
     });
 
-    for (const [compId, compAmt] of companyTotals.entries()) {
-      const splitPct = totalAmt > 0 ? Number(((compAmt / totalAmt) * 100).toFixed(2)) : 0;
-      statements.push({
-        sql: `INSERT INTO loan_company_splits (id, loan_id, company_id, split_percent, split_amount) VALUES (?, ?, ?, ?, ?)`,
-        args: [`LCS-${newLoanId}-${compId}`, newLoanId, compId, splitPct, compAmt],
-      });
-    }
+    statements.push(
+      ...buildLoanCompanySplitInsertStatements({
+        loanId: newLoanId,
+        splits: Array.from(companyTotals.entries()).map(([compId, compAmt]) => ({
+          companyId: compId,
+          splitPercent: totalAmt > 0 ? Number(((compAmt / totalAmt) * 100).toFixed(2)) : 0,
+          splitAmount: compAmt,
+        })),
+        totalAmount: totalAmt,
+      })
+    );
   }
 
   // Execute in batches
